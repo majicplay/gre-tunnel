@@ -52,7 +52,7 @@ sudo bash gre-tunnel.sh --peer 2 speed-test send
 sudo bash gre-tunnel.sh --peer 2 mtu-test
 ```
 
-The speed test runs from Kharej against Iran's tunnel-bound listener. Setup and upgrade install `iperf3` on Iran through APT or DNF, and Kharej installs it on its first test. Automatic MTU uses the route and GRE overhead. The CLI MTU test checks the running tunnel up to its configured MTU.
+Optional speed testing requires `iperf3` to be installed separately on both servers. When it is available on Iran, setup or upgrade configures the tunnel-bound listener. Automatic MTU uses the route and GRE overhead. The CLI MTU test checks the running tunnel up to its configured MTU.
 
 ## Tune GRE latency under load
 
