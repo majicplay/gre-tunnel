@@ -26,8 +26,19 @@ If you already have the file on the server, run `sudo bash gre-tunnel.sh`.
 
 Setup starts each tunnel immediately, enables its own service at boot, and pings the peer three times. Select **4** and enter a tunnel number to retest it. Use **9** to remove that tunnel and its boot service. Run removal on both ends if you want it gone from both servers. The original single tunnel, if present, appears as `legacy`. Use a different pair from `legacy` when adding a numbered tunnel.
 
-## Automatic MTU
+## Dashboard tools
 
-Each tunnel starts with the outgoing route's MTU and allows for GRE overhead. When the public peer answers ICMP, bounded probes can lower that estimate for a smaller path. The dashboard shows the applied MTU, and automatic sizing runs again when the tunnel starts. To override it, enter a size in bytes during setup. The tunnel ping test reports reachability, loss, and round-trip time.
+| Menu | What it shows or changes |
+| --- | --- |
+| **4 Ping** | Three pings to the tunnel peer, with packet loss and latency. |
+| **5 Tunnel controls** | Start, stop, restart, or view service logs. |
+| **6 Speed test** | TCP throughput across the selected GRE tunnel. |
+| **7 MTU test** | Largest IPv4 packet confirmed without fragmentation, up to the current tunnel MTU. |
+| **8 Bandwidth** | Three live RX/TX samples in Mbps and interface totals. |
+| **10 IP forwarding** | Enable IPv4 or IPv6 forwarding for the whole server and keep it enabled after reboot. |
+
+For a speed test, install `iperf3` on both servers. Open **6 → Listen** on one end and **6 → Send** or **6 → Receive** on the other. Select the same tunnel on both ends. The listener binds to that tunnel's IPv4 and closes after one test or two minutes.
+
+Automatic MTU uses the outgoing route and GRE overhead. If the peer answers ICMP, probes can lower that estimate. The separate MTU test checks the running tunnel and reports the largest size it confirmed. Enter a size in bytes during setup to override automatic MTU.
 
 Use `bash gre-tunnel.sh --help` for non-interactive commands. For example, `sudo bash gre-tunnel.sh --peer 2 test` tests only tunnel 2.
