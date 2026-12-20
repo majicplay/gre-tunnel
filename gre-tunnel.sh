@@ -4,16 +4,22 @@ set -euo pipefail
 interface=gre-tunnel
 owner=gre-tunnel.sh
 service=gre-tunnel.service
-unit_file=/etc/systemd/system/$service
-installed_script=/usr/local/lib/gre-tunnel/gre-tunnel.sh
+unit_dir=/etc/systemd/system
+script_dir=/usr/local/lib/gre-tunnel
+net_dir=/sys/class/net
+unit_file=$unit_dir/$service
+installed_script=$script_dir/$owner
 unit_marker='# Installed by gre-tunnel.sh'
+peer_number=legacy
+default_a=10.200.0.1
+default_b=10.200.0.2
 
 usage() {
     cat <<'EOF'
 Usage:
   sudo bash gre-tunnel.sh
-  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4]
-  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4]]
+  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU]]
+  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU]]]
   sudo bash gre-tunnel.sh install ROLE
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
@@ -23,16 +29,34 @@ Usage:
   sudo bash gre-tunnel.sh down
   sudo bash gre-tunnel.sh uninstall
 
+Place --peer NUMBER before a command to select a numbered tunnel. Use the
+same number on both ends. Without --peer, commands address the original tunnel.
 Use role a (Kharej) or b (Iran). Reverse the endpoint arguments on the
 other server. Endpoints must both be IPv4 or both be routed IPv6.
-The inner IPv4 addresses default to 10.200.0.1 (Kharej) and 10.200.0.2 (Iran).
-If overriding them, pass A_IPV4 and B_IPV4 in the same order on both servers.
-Use addresses that aren't already in use on either network.
+Each number has a different default IPv4 pair. If overriding the pair, pass
+A_IPV4 and B_IPV4 in the same order on both ends and use unused addresses.
+MTU defaults to auto. A numeric MTU is an override in bytes.
 Run without arguments to open the dashboard. Guided setup detects the local
 endpoint from the route to the peer. Installation starts the tunnel, enables
 it at boot on a systemd server, and tests ping to the peer's tunnel IPv4.
 Use down to stop it for this boot, or uninstall to remove startup at boot.
 EOF
+}
+
+valid_peer_number() {
+    [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 16384 ))
+}
+
+select_peer() {
+    valid_peer_number "$1" || die 'Use a tunnel number from 1 to 16384.'
+    peer_number=$1
+    interface=gre-iran$peer_number
+    service=gre-tunnel-iran$peer_number.service
+    unit_file=$unit_dir/$service
+    installed_script=$script_dir/$interface.sh
+    local block=$(( (peer_number - 1) * 4 ))
+    default_a="10.200.$((block / 256)).$((block % 256 + 1))"
+    default_b="10.200.$((block / 256)).$((block % 256 + 2))"
 }
 
 die() {
@@ -64,17 +88,17 @@ endpoint_family() {
 detect_endpoint() {
     local route
     local source_pattern='[[:space:]]src[[:space:]]+([^[:space:]]+)'
-    local device_pattern='[[:space:]]dev[[:space:]]+(lo|gre-tunnel)([[:space:]]|$)'
+    local device_pattern='[[:space:]]dev[[:space:]]+(lo|gre-tunnel|gre-iran[0-9]+)([[:space:]]|$)'
     route=$(ip "$1" -o route get "$2" 2>/dev/null) || return 1
     [[ ! $route =~ $device_pattern && $route =~ $source_pattern ]] || return 1
     printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
 host_addresses() {
-    ip -o "$1" address show scope global | awk -v tunnel="$interface" '
+    ip -o "$1" address show scope global | awk '
         {
             split($2, name, "@")
-            if (name[1] == tunnel) next
+            if (name[1] ~ /^(gre-tunnel|gre-iran[0-9]+)$/) next
             sub(/\/.*/, "", $4)
             printf "%s%s", separator, $4
             separator = ", "
@@ -83,9 +107,53 @@ host_addresses() {
 }
 
 read_tunnel() {
-    local marker
+    local device=${1:-$interface} marker
     IFS=' ' read -r marker tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4 \
-        2>/dev/null < "/sys/class/net/$interface/ifalias" && [[ $marker == "$owner" ]]
+        2>/dev/null < "$net_dir/$device/ifalias" && [[ $marker == "$owner" ]]
+}
+
+link_mtu() {
+    local link pattern='[[:space:]]mtu[[:space:]]+([0-9]+)'
+    link=$(ip -o link show dev "$1" 2>/dev/null) || return 1
+    [[ $link =~ $pattern ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+probe_size() {
+    ping -n "$1" -I "$2" -c 1 -W 1 -M do -s "$4" "$3" >/dev/null 2>&1
+}
+
+auto_mtu() {
+    local family=$1 local_ip=$2 remote_ip=$3 device=$4 route=$5
+    local path_mtu route_mtu='[[:space:]]mtu[[:space:]]+(lock[[:space:]]+)?([0-9]+)'
+    local overhead=24 ping_headers=28 low high trial probes
+    # Default IP6GRE adds IPv6, GRE, and the encapsulation-limit option.
+    if [[ $family == -6 ]]; then
+        overhead=52
+        ping_headers=48
+    fi
+    path_mtu=$(link_mtu "$device") || die "Could not read the MTU for $device. Enter a manual MTU."
+    if [[ $route =~ $route_mtu ]] && (( BASH_REMATCH[2] < path_mtu )); then
+        path_mtu=${BASH_REMATCH[2]}
+    fi
+    # Probe only when the peer answers. Otherwise keep Linux's route estimate.
+    if (( path_mtu > 1280 )) && command -v ping >/dev/null &&
+        ! probe_size "$family" "$local_ip" "$remote_ip" "$((path_mtu - ping_headers))" &&
+        probe_size "$family" "$local_ip" "$remote_ip" "$((1280 - ping_headers))"; then
+        low=1280
+        high=$path_mtu
+        for ((probes=0; probes<8 && high-low>1; probes++)); do
+            trial=$(((low + high) / 2))
+            if probe_size "$family" "$local_ip" "$remote_ip" "$((trial - ping_headers))"; then
+                low=$trial
+            else
+                high=$trial
+            fi
+        done
+        path_mtu=$low
+    fi
+    (( path_mtu - overhead >= 68 )) || die 'The route MTU is too small for GRE.'
+    printf '%s\n' "$((path_mtu - overhead))"
 }
 
 test_tunnel() {
@@ -102,7 +170,8 @@ test_tunnel() {
 }
 
 status() {
-    dashboard
+    printf '\n%-8s %-6s %-10s %-7s %s\n' 'Tunnel' 'Link' 'Boot' 'MTU' 'Peer endpoint / Tunnel IPv4'
+    tunnel_row || printf 'Tunnel %s is not configured.\n' "$peer_number"
     if ip link show dev "$interface" >/dev/null 2>&1; then
         printf '\nInterface details\n'
         ip -d link show dev "$interface"
@@ -121,20 +190,25 @@ lock_changes() {
 remove_interface() {
     lock_changes /run/gre-tunnel.lock
     if ip link show dev "$interface" >/dev/null 2>&1; then
-        [[ $(cat "/sys/class/net/$interface/ifalias") == "$owner "* ]] || die "$interface is managed outside this script."
+        [[ $(cat "$net_dir/$interface/ifalias") == "$owner "* ]] || die "$interface is managed outside this script."
         ip link delete dev "$interface"
     fi
     printf 'Tunnel %s is down.\n' "$interface"
 }
 
 up() {
-    (( $# == 3 || $# == 5 )) || die 'See --help for the up command.'
+    (( $# == 3 || $# == 5 || $# == 6 )) || die 'See --help for the up command.'
     local role=$1 local_endpoint=$2 peer_endpoint=$3
-    local a_ipv4=${4-10.200.0.1} b_ipv4=${5-10.200.0.2}
-    local inner_local inner_peer family mode local_addresses peer_route signature
+    local a_ipv4=${4-$default_a} b_ipv4=${5-$default_b} requested_mtu=${6-auto}
+    local inner_local inner_peer family mode local_addresses peer_route underlay mtu signature
+    local device_pattern='[[:space:]]dev[[:space:]]+([^[:space:]]+)'
 
     ipv4 "$a_ipv4" && ipv4 "$b_ipv4" || die 'Both inner addresses must be unicast IPv4 addresses without a prefix.'
     [[ $a_ipv4 != "$b_ipv4" ]] || die 'Choose two different inner IPv4 addresses.'
+    if [[ $requested_mtu != auto ]]; then
+        [[ $requested_mtu =~ ^[1-9][0-9]{2,4}$ ]] && (( requested_mtu >= 576 && requested_mtu <= 65535 )) ||
+            die 'Enter auto or an MTU from 576 to 65535 bytes.'
+    fi
     case ${role,,} in
         a|kharej) inner_local=$a_ipv4; inner_peer=$b_ipv4 ;;
         b|iran) inner_local=$b_ipv4; inner_peer=$a_ipv4 ;;
@@ -152,23 +226,33 @@ up() {
         die 'Choose inner IPv4 addresses different from the server endpoints.'
     fi
 
+    (( EUID == 0 )) || die 'Run this command with sudo.'
+    local_addresses=$(ip -o "$family" address show to "$local_endpoint")
+    [[ -n $local_addresses ]] || die "$local_endpoint must be assigned to this server."
+    peer_route=$(ip -o "$family" route get "$peer_endpoint" from "$local_endpoint") || die 'The peer endpoint needs an existing route from the local endpoint.'
+    [[ $peer_route =~ $device_pattern ]] || die 'The peer endpoint route has no network interface.'
+    underlay=${BASH_REMATCH[1]}
+    case $underlay in
+        lo) die 'The peer endpoint must be on the other server.' ;;
+        gre-tunnel|gre-iran[0-9]*) die 'The peer endpoint must be reachable outside the managed GRE tunnels.' ;;
+    esac
+    mtu=$requested_mtu
+    if [[ $mtu == auto ]]; then
+        mtu=$(auto_mtu "$family" "$local_endpoint" "$peer_endpoint" "$underlay" "$peer_route")
+    fi
+
     lock_changes /run/gre-tunnel.lock
+    assert_unique "$a_ipv4" "$b_ipv4" "$local_endpoint" "$peer_endpoint"
     signature="$owner $mode $local_endpoint $peer_endpoint $inner_local $inner_peer"
     if ip link show dev "$interface" >/dev/null 2>&1; then
-        [[ $(cat "/sys/class/net/$interface/ifalias") == "$signature" ]] || die "$interface already exists with a different configuration. Check status before removing it."
+        [[ $(cat "$net_dir/$interface/ifalias") == "$signature" ]] || die "$interface already exists with a different configuration. Check its details and stop it before reconfiguring."
+        ip link set dev "$interface" mtu "$mtu"
         ip -4 address replace "$inner_local" peer "$inner_peer/32" dev "$interface"
         ip link set dev "$interface" up
     else
-        local_addresses=$(ip -o "$family" address show to "$local_endpoint")
-        [[ -n $local_addresses ]] || die "$local_endpoint must be assigned to this server."
-        peer_route=$(ip "$family" route get "$peer_endpoint" from "$local_endpoint") || die 'The peer endpoint needs an existing route from the local endpoint.'
-        case " $peer_route " in
-            *' dev lo '*|*' dev lo'$'\n'*) die 'The peer endpoint must be on the other server.' ;;
-            *" dev $interface "*|*" dev $interface"$'\n'*) die 'The peer endpoint must be reachable outside the GRE tunnel.' ;;
-        esac
-
         ip "$family" tunnel add "$interface" mode "$mode" local "$local_endpoint" remote "$peer_endpoint" || die 'Could not create GRE. Check for an existing tunnel using these endpoints and GRE support on this server.'
-        if ! ip -4 address add "$inner_local" peer "$inner_peer/32" dev "$interface" ||
+        if ! ip link set dev "$interface" mtu "$mtu" ||
+           ! ip -4 address add "$inner_local" peer "$inner_peer/32" dev "$interface" ||
            ! ip link set dev "$interface" up ||
            ! ip link set dev "$interface" alias "$signature"; then
             ip link delete dev "$interface"
@@ -176,13 +260,51 @@ up() {
         fi
     fi
 
-    printf 'Tunnel %s ready. Local IPv4 %s, peer IPv4 %s.\n' "$interface" "$inner_local" "$inner_peer"
+    printf 'Tunnel %s ready. Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' "$interface" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
 }
 
 managed_unit() {
-    local first_line
-    [[ -f $unit_file && ! -L $unit_file ]] &&
-        IFS= read -r first_line < "$unit_file" && [[ $first_line == "$unit_marker" ]]
+    local file=${1:-$unit_file} first_line
+    [[ -f $file && ! -L $file ]] &&
+        IFS= read -r first_line < "$file" && [[ $first_line == "$unit_marker" ]]
+}
+
+read_saved_tunnel() {
+    local file=$1 line
+    managed_unit "$file" || return 1
+    while IFS= read -r line; do
+        if [[ $line == ExecStart=*' up '* ]]; then
+            IFS=' ' read -r saved_role saved_local saved_remote saved_a saved_b saved_mtu <<< "${line#* up }"
+            saved_a=${saved_a:-10.200.0.1}
+            saved_b=${saved_b:-10.200.0.2}
+            saved_mtu=${saved_mtu:-auto}
+            return 0
+        fi
+    done < "$file"
+    return 1
+}
+
+assert_unique() {
+    local a_ipv4=$1 b_ipv4=$2 local_endpoint=$3 peer_endpoint=$4 entry
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+
+    for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
+        [[ $entry != "$unit_file" ]] && read_saved_tunnel "$entry" || continue
+        if [[ $a_ipv4 == "$saved_a" || $a_ipv4 == "$saved_b" || $b_ipv4 == "$saved_a" || $b_ipv4 == "$saved_b" ]]; then
+            die "An inner IPv4 address is already reserved by ${entry##*/}. Choose a different tunnel number or IPv4 pair."
+        fi
+        if [[ $local_endpoint == "$saved_local" && $peer_endpoint == "$saved_remote" ]]; then
+            die "These endpoints already belong to ${entry##*/}."
+        fi
+    done
+
+    for entry in "$net_dir"/gre-tunnel "$net_dir"/gre-iran*; do
+        [[ ${entry##*/} != "$interface" && -d $entry ]] && read_tunnel "${entry##*/}" || continue
+        if [[ $a_ipv4 == "$tunnel_ipv4" || $a_ipv4 == "$tunnel_peer_ipv4" || $b_ipv4 == "$tunnel_ipv4" || $b_ipv4 == "$tunnel_peer_ipv4" ]]; then
+            die "An inner IPv4 address is in use by ${entry##*/}. Choose a different number or IPv4 pair."
+        fi
+    done
 }
 
 require_systemd() {
@@ -193,12 +315,18 @@ require_systemd() {
 install_service() (
     lock_changes /run/gre-tunnel-service.lock
     require_systemd
-    local fragment script_tmp='' unit_tmp=''
+    local fragment script_tmp='' unit_tmp='' peer_option=''
     fragment=$(systemctl show --property=FragmentPath --value "$service" 2>/dev/null) || fragment=''
     if [[ -e $unit_file || -L $unit_file || -n $fragment ]]; then
         [[ -z $fragment || $fragment == "$unit_file" ]] && managed_unit || die "$service is managed outside this script."
     fi
 
+    if (( $# == 3 )); then
+        set -- "$@" "$default_a" "$default_b"
+    fi
+    if [[ $peer_number != legacy ]]; then
+        peer_option=" --peer $peer_number"
+    fi
     # Reuse the normal setup path to validate the arguments and check the live tunnel.
     (up "$@")
 
@@ -211,7 +339,7 @@ install_service() (
     cat > "$unit_tmp" <<EOF
 $unit_marker
 [Unit]
-Description=Point-to-point GRE tunnel
+Description=Point-to-point GRE tunnel ($interface)
 Wants=network-online.target
 After=network-online.target
 StartLimitIntervalSec=0
@@ -219,8 +347,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/bash $installed_script up $*
-ExecStop=/bin/bash $installed_script _remove-interface
+ExecStart=/bin/bash $installed_script$peer_option up $*
+ExecStop=/bin/bash $installed_script$peer_option _remove-interface
 Restart=on-failure
 RestartSec=15s
 
@@ -233,6 +361,9 @@ EOF
     systemctl daemon-reload
     systemctl enable --now "$service"
     printf '%s is enabled at boot.\n' "$service"
+    if [[ $peer_number != legacy ]]; then
+        printf 'Use tunnel number %s on the other server.\n' "$peer_number"
+    fi
     if ! (test_tunnel); then
         printf 'Setup is saved. You can retry the ping test from the dashboard.\n'
     fi
@@ -263,7 +394,8 @@ down() {
 uninstall_service() {
     lock_changes /run/gre-tunnel-service.lock
     if [[ ! -e $unit_file && ! -L $unit_file ]]; then
-        printf '%s is not installed by this script.\n' "$service"
+        remove_interface
+        printf 'No boot service was installed for %s.\n' "$interface"
         return
     fi
     managed_unit || die "$service is managed outside this script."
@@ -281,7 +413,7 @@ configure() {
     if (( $# <= 1 )); then
         (( EUID == 0 )) || die 'Run this command with sudo.'
         [[ -t 0 ]] || die 'Use explicit arguments in a non-interactive shell. See --help.'
-        local role=${1-} local_name peer_name local_endpoint peer_endpoint family detected candidates a_ipv4 b_ipv4
+        local role=${1-} local_name peer_name local_endpoint peer_endpoint family detected candidates a_ipv4 b_ipv4 mtu
         if [[ -z $role ]]; then
             read -r -p 'This server (a for Kharej, b for Iran): ' role
         fi
@@ -290,7 +422,7 @@ configure() {
             b|iran) local_name=Iran; peer_name=Kharej ;;
             *) die 'Use role a (Kharej) or b (Iran).' ;;
         esac
-        printf '\nConfigure %s -> %s\n' "$local_name" "$peer_name"
+        printf '\nConfigure %s -> %s (tunnel %s)\n' "$local_name" "$peer_name" "$peer_number"
         read -r -p "$peer_name endpoint IPv4 or IPv6: " peer_endpoint
         family=$(endpoint_family "$peer_endpoint") || die 'Enter the peer endpoint as an IPv4 or IPv6 address.'
         if detected=$(detect_endpoint "$family" "$peer_endpoint"); then
@@ -302,50 +434,103 @@ configure() {
             printf 'Could not detect a source IP for that peer.\nAssigned addresses in this family: %s\n' "${candidates:-None}"
             read -r -p "$local_name endpoint IP: " local_endpoint
         fi
-        read -r -p 'Inner IPv4 for Kharej [10.200.0.1]: ' a_ipv4
-        read -r -p 'Inner IPv4 for Iran [10.200.0.2]: ' b_ipv4
-        set -- "$role" "$local_endpoint" "$peer_endpoint" "${a_ipv4:-10.200.0.1}" "${b_ipv4:-10.200.0.2}"
+        read -r -p "Inner IPv4 for Kharej [$default_a]: " a_ipv4
+        read -r -p "Inner IPv4 for Iran [$default_b]: " b_ipv4
+        read -r -p 'Tunnel MTU in bytes [auto]: ' mtu
+        set -- "$role" "$local_endpoint" "$peer_endpoint" "${a_ipv4:-$default_a}" "${b_ipv4:-$default_b}" "${mtu:-auto}"
     fi
     "$action" "$@"
 }
 
-dashboard() {
-    local host_ipv4 host_ipv6 boot_state='Not installed' tunnel_state='Down' live_link
+tunnel_row() {
+    local boot_state='Manual' tunnel_state=Down mtu='-' has_saved=false
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
-    local heading='' reset=''
-    host_ipv4=$(host_addresses -4)
-    host_ipv6=$(host_addresses -6)
-    if managed_unit; then
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu
+    if read_saved_tunnel "$unit_file"; then
+        has_saved=true
         boot_state=$(systemctl is-enabled "$service" 2>/dev/null) || boot_state=${boot_state:-Unknown}
     fi
-    live_link=$(ip -o link show up dev "$interface" 2>/dev/null) || live_link=''
-    if [[ -n $live_link ]]; then
-        tunnel_state=Up
+    if read_tunnel; then
+        mtu=$(link_mtu "$interface") || mtu='-'
+        if [[ -n $(ip -o link show up dev "$interface" 2>/dev/null) ]]; then
+            tunnel_state=Up
+        fi
+    elif [[ $has_saved == true ]]; then
+        tunnel_remote=$saved_remote
+        mtu=$saved_mtu
+        case ${saved_role,,} in
+            a|kharej) tunnel_ipv4=$saved_a; tunnel_peer_ipv4=$saved_b ;;
+            *) tunnel_ipv4=$saved_b; tunnel_peer_ipv4=$saved_a ;;
+        esac
+    else
+        return 1
     fi
+    printf ' %-7s %-6s %-10s %-7s %s\n' "$peer_number" "$tunnel_state" "$boot_state" "$mtu" "$tunnel_remote / $tunnel_ipv4 -> $tunnel_peer_ipv4"
+}
 
+dashboard() {
+    local host_ipv4 host_ipv6 row number file shown=false heading='' reset=''
+    local -A numbers=()
+    host_ipv4=$(host_addresses -4)
+    host_ipv6=$(host_addresses -6)
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
         heading=$'\e[1;36m'
         reset=$'\e[0m'
     fi
     printf '\n%s%s\n GRE tunnel dashboard\n%s%s\n' "$heading" '============================================' '============================================' "$reset"
-    printf ' %-12s %s\n' 'Host' "${HOSTNAME:-Unknown}" 'Host IPv4' "${host_ipv4:-None}" 'Host IPv6' "${host_ipv6:-None}" 'Tunnel' "$tunnel_state" 'Boot service' "$boot_state"
-    if read_tunnel; then
-        printf ' %-12s %s\n' 'Endpoints' "$tunnel_local -> $tunnel_remote ($tunnel_mode)" 'Tunnel IPv4' "$tunnel_ipv4 -> $tunnel_peer_ipv4"
+    printf ' %-12s %s\n' 'Host' "${HOSTNAME:-Unknown}" 'Host IPv4' "${host_ipv4:-None}" 'Host IPv6' "${host_ipv6:-None}"
+    printf '\n %-7s %-6s %-10s %-7s %s\n' 'Tunnel' 'Link' 'Boot' 'MTU' 'Peer endpoint / Tunnel IPv4'
+    if tunnel_row; then
+        shown=true
     fi
+    for file in "$unit_dir"/gre-tunnel-iran*.service "$net_dir"/gre-iran*; do
+        [[ -e $file ]] || continue
+        number=${file##*iran}
+        number=${number%.service}
+        if valid_peer_number "$number"; then
+            numbers[$number]=1
+        fi
+    done
+    if (( ${#numbers[@]} > 0 )); then
+        while IFS= read -r number; do
+            if row=$(select_peer "$number"; tunnel_row); then
+                printf '%s\n' "$row"
+                shown=true
+            fi
+        done < <(printf '%s\n' "${!numbers[@]}" | sort -n)
+    fi
+    if [[ $shown == false ]]; then
+        printf ' No tunnels configured.\n'
+    fi
+}
+
+next_peer_number() {
+    local number=1
+    if [[ -e $unit_dir/gre-tunnel.service || -d $net_dir/gre-tunnel ]]; then
+        number=2
+    fi
+    while (( number <= 16384 )); do
+        if [[ ! -e $unit_dir/gre-tunnel-iran$number.service && ! -d $net_dir/gre-iran$number ]]; then
+            printf '%s\n' "$number"
+            return 0
+        fi
+        ((number += 1))
+    done
+    return 1
 }
 
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice
+    local choice number suggested
     local -a args
     while true; do
         dashboard
         cat <<'EOF'
 
-  1) Set up Kharej (A)       6) Start saved tunnel
-  2) Set up Iran (B)         7) Restart saved tunnel
-  3) Show tunnel details     8) Show service logs
-  4) Test tunnel ping        9) Uninstall tunnel
+  1) Add tunnel on Kharej    6) Start saved tunnel
+  2) Add tunnel on Iran      7) Restart saved tunnel
+  3) Show tunnel details    8) Show service logs
+  4) Test tunnel ping       9) Remove tunnel
   5) Stop until reboot      0) Exit
 EOF
         read -r -p 'Select an option: ' choice || return 0
@@ -362,11 +547,31 @@ EOF
             0) return ;;
             *) printf 'Choose an option from 0 to 9.\n'; continue ;;
         esac
+        if [[ $choice == 1 || $choice == 2 ]]; then
+            suggested=$(next_peer_number) || { printf 'No free tunnel numbers.\n'; continue; }
+            read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
+            number=${number:-$suggested}
+        else
+            read -r -p 'Tunnel number (or legacy): ' number || return 0
+        fi
+        if [[ $number != legacy ]]; then
+            if ! valid_peer_number "$number"; then
+                printf 'Choose a tunnel number from 1 to 16384 or enter legacy.\n'
+                continue
+            fi
+            args=(--peer "$number" "${args[@]}")
+        fi
         if ! "$BASH" "${BASH_SOURCE[0]}" "${args[@]}"; then
             printf 'The command failed. Check the message above.\n' >&2
         fi
     done
 }
+
+if [[ ${1-} == --peer ]]; then
+    select_peer "${2-}"
+    shift 2
+    [[ $# -gt 0 ]] || die 'Specify a command after the tunnel number.'
+fi
 
 case ${1-} in
     -h|--help) usage; exit 0 ;;
