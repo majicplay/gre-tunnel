@@ -53,3 +53,58 @@ sudo bash gre-tunnel.sh --peer 2 mtu-test
 ```
 
 The speed test runs from Kharej against Iran's tunnel-bound listener. Setup and upgrade install `iperf3` on Iran through APT or DNF, and Kharej installs it on its first test. Automatic MTU uses the route and GRE overhead. The CLI MTU test checks the running tunnel up to its configured MTU.
+
+## Tune GRE latency under load
+
+Copy `network-optimize.sh` to both Linux servers. It uses CAKE to share tunnel bandwidth among flows and reduce queueing delay when large transfers compete with games or Instagram. A cap applies to all traffic leaving the selected GRE interface on that server. The script uses `iproute2` for `ip` and `tc` and requires CAKE support in the kernel (`sch_cake`). Omit `--peer 1` to use the legacy tunnel.
+
+### Automatically measure and cap both directions
+
+1. On **both servers**, install this script in the same root-owned location. Kharej also needs `iperf3`, `python3`, and the OpenSSH client. Leave the tunnel's existing Iran `iperf3` listener running.
+
+   ```bash
+   sudo install -o root -g root -m 0755 network-optimize.sh /usr/local/sbin/network-optimize
+   ```
+
+2. From Kharej, establish key-based SSH to the Iran server's **private GRE address** using your existing admin account, for example `ssh admin@10.200.0.2`. Verify the host key and record it in the same Kharej account that will run the optimizer. The Iran account needs non-interactive sudo permission to run the installed helper. If you already administer Iran directly as `root` over SSH, pass `root` as the account. An SSH port configured for the private IP in your SSH config is used automatically.
+3. Run this from **Kharej**, replacing `admin` with that Iran SSH username.
+
+   ```bash
+   /usr/local/sbin/network-optimize --peer 1 auto admin
+   ```
+
+The command runs three 10-second TCP speed tests in each direction over the selected tunnel. Each cap is 90% of the slowest receiver result for that direction. Kharej gets the Kharej → Iran cap and Iran gets the Iran → Kharej cap. Run during a quiet period because the tests use the available tunnel bandwidth.
+
+Automatic tuning starts with unshaped queues on both servers so a second benchmark can't measure an earlier cap and reduce it again. To take fresh measurements, run `sudo /usr/local/sbin/network-optimize --peer 1 rollback` on both servers first. If a benchmark fails, the script stops before changing either queue. If the Iran cap is confirmed and the Kharej apply fails, it attempts to roll back Iran.
+
+### Measure and set caps manually
+
+1. From Kharej, measure ping at idle, then repeat it while one of the TCP speed tests runs in a second terminal. `send` measures Kharej → Iran, and `receive` measures Iran → Kharej. Use the receiver throughput from several runs to estimate the stable capacity in each direction.
+
+   ```bash
+   bash network-optimize.sh --peer 1 test
+   sudo bash gre-tunnel.sh --peer 1 speed-test send
+   sudo bash gre-tunnel.sh --peer 1 speed-test receive
+   ```
+
+2. On the server that **sends** in the direction you measured, start at about 90% of the stable throughput. For example, use `45` if tests consistently deliver 50 Mbps. Apply a separate cap on each server if both directions need tuning. The supported starting queue is `noqueue`.
+
+   ```bash
+   sudo bash network-optimize.sh --peer 1 apply 45
+   bash network-optimize.sh --peer 1 status
+   ```
+
+3. Repeat the loaded ping and check the actual app or game from the affected client. From Kharej, use the existing Iran speed listener to check UDP jitter and loss. The example sends 500 kbps of UDP test traffic for 10 seconds in each direction.
+
+   ```bash
+   bash network-optimize.sh --peer 1 udp send 500
+   bash network-optimize.sh --peer 1 udp receive 500
+   ```
+
+4. Run `apply` again to adjust the cap, or use `rollback` on each server where you applied it. The cap also disappears when the tunnel interface is recreated or the server reboots.
+
+   ```bash
+   sudo bash network-optimize.sh --peer 1 rollback
+   ```
+
+CAKE helps when the cap moves the bottleneck queue onto the tunnel interface. Compare loaded latency and packet loss before and after tuning. Idle RTT still depends on the route, and congestion on a shared uplink or elsewhere along the path can still affect the connection. [Linux CAKE manual](https://man7.org/linux/man-pages/man8/tc-cake.8.html)
