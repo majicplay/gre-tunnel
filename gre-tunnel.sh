@@ -7,6 +7,7 @@ service=gre-tunnel.service
 unit_dir=/etc/systemd/system
 script_dir=/usr/local/lib/gre-tunnel
 net_dir=/sys/class/net
+sysctl_dir=/etc/sysctl.d
 unit_file=$unit_dir/$service
 installed_script=$script_dir/$owner
 unit_marker='# Installed by gre-tunnel.sh'
@@ -23,6 +24,11 @@ Usage:
   sudo bash gre-tunnel.sh install ROLE
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
+  sudo bash gre-tunnel.sh speed-listen
+  sudo bash gre-tunnel.sh speed-test [send|receive]
+  sudo bash gre-tunnel.sh mtu-test
+  bash gre-tunnel.sh bandwidth
+  sudo bash gre-tunnel.sh forwarding [4|6]
   sudo bash gre-tunnel.sh start
   sudo bash gre-tunnel.sh restart
   sudo bash gre-tunnel.sh logs
@@ -31,6 +37,7 @@ Usage:
 
 Place --peer NUMBER before a command to select a numbered tunnel. Use the
 same number on both ends. Without --peer, commands address the original tunnel.
+Forwarding is a server setting. Use 4 or 6 to enable it and save it at boot.
 Use role a (Kharej) or b (Iran). Reverse the endpoint arguments on the
 other server. Endpoints must both be IPv4 or both be routed IPv6.
 Each number has a different default IPv4 pair. If overriding the pair, pass
@@ -158,14 +165,188 @@ auto_mtu() {
 
 test_tunnel() {
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
-    read_tunnel && ipv4 "$tunnel_peer_ipv4" || die 'Set up or start the GRE tunnel before testing.'
+    require_running_tunnel
     command -v ping >/dev/null || die 'Install iputils-ping to test tunnel connectivity.'
-    printf '\nPing test  %s -> %s  via %s\n' "$tunnel_ipv4" "$tunnel_peer_ipv4" "$interface"
-    if ping -n -4 -I "$interface" -c 3 -W 2 "$tunnel_peer_ipv4"; then
-        printf 'Result     Peer replied. See packet loss and round-trip times above.\n'
+    printf '\nPing | %s -> %s\n' "$tunnel_ipv4" "$tunnel_peer_ipv4"
+    if ping -n -q -4 -I "$interface" -c 3 -W 2 "$tunnel_peer_ipv4"; then
+        printf 'Peer replied.\n'
     else
-        printf 'Result     Ping failed. Bring up the other side and run the test again.\n' >&2
+        printf 'Ping failed. Check the other end and retry.\n' >&2
         return 1
+    fi
+}
+
+require_running_tunnel() {
+    read_tunnel && ipv4 "$tunnel_ipv4" && ipv4 "$tunnel_peer_ipv4" &&
+        [[ -n $(ip -o link show up dev "$interface" 2>/dev/null) ]] || die 'Start the selected tunnel first.'
+}
+
+speed_test() {
+    local direction=$1 tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local -a reverse=()
+    local result
+    require_running_tunnel
+    (( EUID == 0 )) || die 'Use sudo to bind the speed test to the tunnel.'
+    command -v iperf3 >/dev/null || die 'Install iperf3 on both servers to run a speed test.'
+    case $direction in
+        listen)
+            printf '\nSpeed listener | %s:5201\nStart Send or Receive on the peer within 2 minutes.\n' "$tunnel_ipv4"
+            if timeout -k 2 120 iperf3 -s -1 -B "$tunnel_ipv4" --bind-dev "$interface" -p 5201; then
+                return 0
+            else
+                result=$?
+                if (( result == 124 )); then
+                    die 'Speed listener timed out.'
+                fi
+                return "$result"
+            fi
+            ;;
+        send) ;;
+        receive) reverse=(-R) ;;
+        *) die 'Choose send or receive.' ;;
+    esac
+
+    printf '\nSpeed test | %s | 10 seconds | peer %s\n' "$direction" "$tunnel_peer_ipv4"
+    if ! timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" --bind-dev "$interface" \
+        -p 5201 --connect-timeout 2500 -t 10 -f m "${reverse[@]}"; then
+        printf 'Speed test failed. Start the listener on the peer using the same tunnel.\n' >&2
+        return 1
+    fi
+}
+
+test_mtu() {
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local configured low=68 high trial
+    require_running_tunnel
+    command -v ping >/dev/null || die 'Install iputils-ping to run the MTU test.'
+    configured=$(link_mtu "$interface") || die 'Could not read the current tunnel MTU.'
+    printf '\nMTU test | %s | current %s bytes\n' "$interface" "$configured"
+
+    if probe_size -4 "$interface" "$tunnel_peer_ipv4" "$((configured - 28))"; then
+        low=$configured
+    else
+        probe_size -4 "$interface" "$tunnel_peer_ipv4" "$((low - 28))" || die 'The peer did not reply to a small ping. MTU could not be measured.'
+        high=$configured
+        while (( high - low > 1 )); do
+            trial=$(((low + high) / 2))
+            if probe_size -4 "$interface" "$tunnel_peer_ipv4" "$((trial - 28))"; then
+                low=$trial
+            else
+                high=$trial
+            fi
+        done
+    fi
+    printf 'Largest confirmed IPv4 packet: %s bytes (test limit: %s).\n' "$low" "$configured"
+}
+
+read_bandwidth_sample() {
+    local counters=$net_dir/$interface/statistics
+    IFS= read -r sample_rx 2>/dev/null < "$counters/rx_bytes" &&
+        IFS= read -r sample_tx 2>/dev/null < "$counters/tx_bytes" &&
+        read -r sample_time _ < /proc/uptime && [[ $sample_rx =~ ^[0-9]+$ && $sample_tx =~ ^[0-9]+$ ]]
+}
+
+bandwidth() {
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local sample_rx sample_tx sample_time prev_rx prev_tx prev_time sample
+    require_running_tunnel
+    read_bandwidth_sample || die 'Could not read the interface counters.'
+    printf '\nBandwidth | %s | 3 samples\n' "$interface"
+    printf ' %6s %14s %14s\n' 'Sample' 'RX Mbps' 'TX Mbps'
+    for ((sample=1; sample<=3; sample++)); do
+        prev_rx=$sample_rx prev_tx=$sample_tx prev_time=$sample_time
+        sleep 1
+        read_bandwidth_sample || die 'Interface counters became unavailable.'
+        (( sample_rx >= prev_rx && sample_tx >= prev_tx )) || die 'Interface counters reset. Run Bandwidth again.'
+        awk -v i="$sample" -v rx="$((sample_rx - prev_rx))" -v tx="$((sample_tx - prev_tx))" \
+            -v start="$prev_time" -v finish="$sample_time" 'BEGIN {
+                interval = finish - start
+                if (interval <= 0) exit 1
+                printf " %6d %14.2f %14.2f\n", i, rx * 8 / interval / 1000000, tx * 8 / interval / 1000000
+            }' || die 'Could not measure the sample time.'
+    done
+    awk -v rx="$sample_rx" -v tx="$sample_tx" 'BEGIN {
+        printf " Total since interface creation: RX %.2f MiB | TX %.2f MiB\n", rx / 1048576, tx / 1048576
+    }'
+}
+
+forwarding_state() {
+    local state
+    state=$(sysctl -n "$1" 2>/dev/null) || state=''
+    case $state in
+        1) printf 'On' ;;
+        0) printf 'Off' ;;
+        *) printf 'Unavailable' ;;
+    esac
+}
+
+enable_forwarding() (
+    local version=$1 key config temp='' device accept_ra routes line
+    local ra_pattern='[[:space:]]dev[[:space:]]+([a-zA-Z0-9_.:-]+)([[:space:]]|$)'
+    local saved_ra_pattern='^(net/ipv6/conf/[a-zA-Z0-9_.:-]+/accept_ra) = 2$'
+    local -A preserve_ra=()
+    case $version in
+        4) key=net.ipv4.ip_forward ;;
+        6) key=net.ipv6.conf.all.forwarding ;;
+        *) die 'Choose 4 for IPv4 or 6 for IPv6.' ;;
+    esac
+    lock_changes /run/gre-tunnel-forwarding.lock
+    command -v sysctl >/dev/null || die 'Install procps for sysctl.'
+    config=$sysctl_dir/99-z-gre-tunnel-ipv$version-forwarding.conf
+    if [[ -e $config || -L $config ]]; then
+        managed_file "$config" || die "$config is managed outside this script."
+    fi
+    if [[ $version == 6 ]]; then
+        if [[ -f $config ]]; then
+            while IFS= read -r line; do
+                if [[ $line =~ $saved_ra_pattern ]]; then
+                    preserve_ra[${BASH_REMATCH[1]}]=1
+                fi
+            done < "$config"
+        fi
+        routes=$(ip -o -6 route show default proto ra)
+        while IFS= read -r line; do
+            [[ $line =~ $ra_pattern ]] || continue
+            device=${BASH_REMATCH[1]}
+            accept_ra=net/ipv6/conf/$device/accept_ra
+            case $(sysctl -n "$accept_ra" 2>/dev/null || true) in
+                1|2) preserve_ra[$accept_ra]=1 ;;
+            esac
+        done <<< "$routes"
+    fi
+
+    trap 'rm -f -- "$temp"' EXIT
+    temp=$(mktemp "${config}.XXXXXX")
+    {
+        printf '%s\n' "$unit_marker"
+        for accept_ra in "${!preserve_ra[@]}"; do
+            printf '%s = 2\n' "$accept_ra"
+        done
+        printf '%s = 1\n' "$key"
+    } > "$temp"
+    chmod 0644 "$temp"
+    # Keep existing RA uplinks working when switching IPv6 to router mode.
+    if [[ $version == 6 ]]; then
+        for accept_ra in "${!preserve_ra[@]}"; do
+            device=${accept_ra%/accept_ra}
+            if [[ -d $net_dir/${device##*/} ]]; then
+                sysctl -q -w "$accept_ra=2"
+            fi
+        done
+    fi
+    if [[ $(sysctl -n "$key") != 1 ]]; then
+        sysctl -q -w "$key=1"
+    fi
+    mv -fT -- "$temp" "$config"
+    printf 'IPv%s forwarding enabled and saved for reboot.\n' "$version"
+)
+
+forwarding() {
+    if (( $# == 0 )); then
+        printf 'IPv4 forwarding: %s\nIPv6 forwarding: %s\n' \
+            "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
+    else
+        enable_forwarding "$1"
     fi
 }
 
@@ -263,7 +444,7 @@ up() {
     printf 'Tunnel %s ready. Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' "$interface" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
 }
 
-managed_unit() {
+managed_file() {
     local file=${1:-$unit_file} first_line
     [[ -f $file && ! -L $file ]] &&
         IFS= read -r first_line < "$file" && [[ $first_line == "$unit_marker" ]]
@@ -271,7 +452,7 @@ managed_unit() {
 
 read_saved_tunnel() {
     local file=$1 line
-    managed_unit "$file" || return 1
+    managed_file "$file" || return 1
     while IFS= read -r line; do
         if [[ $line == ExecStart=*' up '* ]]; then
             IFS=' ' read -r saved_role saved_local saved_remote saved_a saved_b saved_mtu <<< "${line#* up }"
@@ -318,7 +499,7 @@ install_service() (
     local fragment script_tmp='' unit_tmp='' peer_option=''
     fragment=$(systemctl show --property=FragmentPath --value "$service" 2>/dev/null) || fragment=''
     if [[ -e $unit_file || -L $unit_file || -n $fragment ]]; then
-        [[ -z $fragment || $fragment == "$unit_file" ]] && managed_unit || die "$service is managed outside this script."
+        [[ -z $fragment || $fragment == "$unit_file" ]] && managed_file || die "$service is managed outside this script."
     fi
 
     if (( $# == 3 )); then
@@ -371,20 +552,20 @@ EOF
 
 manage_service() {
     lock_changes /run/gre-tunnel-service.lock
-    managed_unit || die 'Set up the boot service before using start or restart.'
+    managed_file || die 'Set up the boot service before using start or restart.'
     require_systemd
     systemctl "$1" "$service"
     printf '%s is active.\n' "$service"
 }
 
 service_logs() {
-    managed_unit || die 'Set up the boot service before viewing logs.'
+    managed_file || die 'Set up the boot service before viewing logs.'
     journalctl --unit="$service" --lines=35 --no-pager
 }
 
 down() {
     lock_changes /run/gre-tunnel-service.lock
-    if managed_unit; then
+    if managed_file; then
         require_systemd
         systemctl stop "$service"
     fi
@@ -398,7 +579,7 @@ uninstall_service() {
         printf 'No boot service was installed for %s.\n' "$interface"
         return
     fi
-    managed_unit || die "$service is managed outside this script."
+    managed_file || die "$service is managed outside this script."
     require_systemd
     systemctl disable --now "$service"
     remove_interface
@@ -477,8 +658,9 @@ dashboard() {
         heading=$'\e[1;36m'
         reset=$'\e[0m'
     fi
-    printf '\n%s%s\n GRE tunnel dashboard\n%s%s\n' "$heading" '============================================' '============================================' "$reset"
-    printf ' %-12s %s\n' 'Host' "${HOSTNAME:-Unknown}" 'Host IPv4' "${host_ipv4:-None}" 'Host IPv6' "${host_ipv6:-None}"
+    printf '\n%sGRE dashboard%s  |  %s\n' "$heading" "$reset" "${HOSTNAME:-Unknown}"
+    printf ' IPv4  %s\n IPv6  %s\n Forwarding  IPv4 %s | IPv6 %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}" \
+        "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
     printf '\n %-7s %-6s %-10s %-7s %s\n' 'Tunnel' 'Link' 'Boot' 'MTU' 'Peer endpoint / Tunnel IPv4'
     if tunnel_row; then
         shown=true
@@ -521,17 +703,18 @@ next_peer_number() {
 
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number suggested
+    local choice number=legacy suggested action
     local -a args
     while true; do
         dashboard
         cat <<'EOF'
 
-  1) Add tunnel on Kharej    6) Start saved tunnel
-  2) Add tunnel on Iran      7) Restart saved tunnel
-  3) Show tunnel details    8) Show service logs
-  4) Test tunnel ping       9) Remove tunnel
-  5) Stop until reboot      0) Exit
+  1  Add on Kharej        6  Speed test
+  2  Add on Iran          7  MTU test
+  3  Details              8  Bandwidth
+  4  Ping                 9  Remove tunnel
+  5  Tunnel controls     10  IP forwarding
+  0  Exit
 EOF
         read -r -p 'Select an option: ' choice || return 0
         case $choice in
@@ -539,31 +722,57 @@ EOF
             2) args=(install b) ;;
             3) args=(status) ;;
             4) args=(test) ;;
-            5) args=(down) ;;
-            6) args=(start) ;;
-            7) args=(restart) ;;
-            8) args=(logs) ;;
+            5)
+                printf '\nTunnel controls\n  1  Start   2  Stop   3  Restart   4  Logs   0  Back\n'
+                read -r -p 'Select: ' action || return 0
+                case $action in
+                    1) args=(start) ;;
+                    2) args=(down) ;;
+                    3) args=(restart) ;;
+                    4) args=(logs) ;;
+                    *) continue ;;
+                esac
+                ;;
+            6)
+                printf '\nSpeed test\n  1  Listen   2  Send   3  Receive   0  Back\n'
+                read -r -p 'Select: ' action || return 0
+                case $action in
+                    1) args=(speed-listen) ;;
+                    2) args=(speed-test send) ;;
+                    3) args=(speed-test receive) ;;
+                    *) continue ;;
+                esac
+                ;;
+            7) args=(mtu-test) ;;
+            8) args=(bandwidth) ;;
             9) args=(uninstall) ;;
+            10)
+                printf '\nServer-wide IP forwarding\n  1  Enable IPv4   2  Enable IPv6   0  Back\n'
+                read -r -p 'Select: ' action || return 0
+                case $action in
+                    1) args=(forwarding 4) ;;
+                    2) args=(forwarding 6) ;;
+                    *) continue ;;
+                esac
+                ;;
             0) return ;;
-            *) printf 'Choose an option from 0 to 9.\n'; continue ;;
+            *) printf 'Choose an option from 0 to 10.\n'; continue ;;
         esac
         if [[ $choice == 1 || $choice == 2 ]]; then
             suggested=$(next_peer_number) || { printf 'No free tunnel numbers.\n'; continue; }
             read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
             number=${number:-$suggested}
-        else
+        elif [[ $choice != 10 ]]; then
             read -r -p 'Tunnel number (or legacy): ' number || return 0
         fi
-        if [[ $number != legacy ]]; then
+        if [[ $choice != 10 && $number != legacy ]]; then
             if ! valid_peer_number "$number"; then
                 printf 'Choose a tunnel number from 1 to 16384 or enter legacy.\n'
                 continue
             fi
             args=(--peer "$number" "${args[@]}")
         fi
-        if ! "$BASH" "${BASH_SOURCE[0]}" "${args[@]}"; then
-            printf 'The command failed. Check the message above.\n' >&2
-        fi
+        "$BASH" "${BASH_SOURCE[0]}" "${args[@]}" || true
     done
 }
 
@@ -584,6 +793,11 @@ case ${1-} in
     install) shift; configure install_service "$@" ;;
     status) status ;;
     test) test_tunnel ;;
+    speed-listen) speed_test listen ;;
+    speed-test) speed_test "${2-send}" ;;
+    mtu-test) test_mtu ;;
+    bandwidth) bandwidth ;;
+    forwarding) shift; forwarding "$@" ;;
     start|restart) manage_service "$1" ;;
     logs) service_logs ;;
     down) down ;;
