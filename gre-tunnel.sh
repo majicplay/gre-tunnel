@@ -42,7 +42,7 @@ Usage:
 Place --peer NUMBER before a command to select a numbered tunnel. Use the
 same number on both ends. Without --peer, commands address the original tunnel.
 IPv4 and IPv6 forwarding are enabled when the tunnel starts, where available.
-Upgrade reapplies saved settings and sets up automatic speed listeners on Iran.
+Upgrade reapplies saved settings. Iran uses an existing iperf3 installation for speed tests.
 Use role a (Kharej) or b (Iran). Reverse the endpoint arguments on the
 other server. Endpoints must both be IPv4 or both be routed IPv6.
 Each number has a different default IPv4 pair. If overriding the pair, pass
@@ -188,31 +188,11 @@ require_running_tunnel() {
         [[ -n $(ip -o link show up dev "$interface" 2>/dev/null) ]] || die 'Start the selected tunnel first.'
 }
 
-ensure_iperf3() (
-    command -v iperf3 >/dev/null && return 0
-    lock_changes /run/gre-tunnel-iperf-install.lock || die 'Could not lock iperf3 installation.'
-    command -v iperf3 >/dev/null && return 0
-    printf 'Installing iperf3.\n'
-    if command -v apt-get >/dev/null; then
-        if command -v debconf-set-selections >/dev/null; then
-            printf '%s\n' 'iperf3 iperf3/start_daemon boolean false' | debconf-set-selections || die 'Could not set iperf3 package options.'
-        fi
-        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3; then
-            apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 || die 'Could not install iperf3 with APT.'
-        fi
-    elif command -v dnf >/dev/null; then
-        dnf -y install iperf3 || die 'Could not install iperf3 with DNF.'
-    else
-        die 'Automatic iperf3 installation needs APT or DNF. Install iperf3 with your package manager.'
-    fi
-    command -v iperf3 >/dev/null || die 'iperf3 is still unavailable.'
-)
-
 speed_server() {
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4 options
     local -a bind_device=() limits=()
     require_running_tunnel
-    command -v iperf3 >/dev/null || die 'Run Upgrade saved tunnels to install iperf3.'
+    command -v iperf3 >/dev/null || die 'The optional speed listener requires iperf3.'
     options=$(iperf3 --help 2>&1) || options=''
     if [[ $options == *--bind-dev* ]]; then
         bind_device=(--bind-dev "$interface")
@@ -234,7 +214,7 @@ speed_test() {
     esac
     require_running_tunnel
     (( EUID == 0 )) || die 'Use sudo to bind the speed test to the tunnel.'
-    ensure_iperf3
+    command -v iperf3 >/dev/null || die 'The optional speed test requires iperf3 on both servers.'
     options=$(iperf3 --help 2>&1) || options=''
     if [[ $options == *--bind-dev* ]]; then
         bind_device=(--bind-dev "$interface")
@@ -584,7 +564,6 @@ install_speed_service() (
         [[ -z $fragment || $fragment == "$speed_unit_file" ]] && managed_file "$speed_unit_file" ||
             die "$speed_service is managed outside this script."
     fi
-    ensure_iperf3 || return 1
     trap 'rm -f -- "$temp"' EXIT
     temp=$(mktemp "${speed_unit_file}.XXXXXX") || die 'Could not create the speed listener service.'
     cat > "$temp" <<EOF || die 'Could not write the speed listener service.'
@@ -597,6 +576,7 @@ PartOf=$service
 
 [Service]
 Type=exec
+ExecCondition=/bin/bash -c 'command -v iperf3 >/dev/null'
 ExecStart=/bin/bash $installed_script$peer_option _speed-server
 Restart=on-failure
 RestartSec=2s
@@ -671,7 +651,9 @@ EOF
     printf '%s is enabled at boot.\n' "$service"
     case ${1,,} in
         b|iran)
-            if ! install_speed_service "$peer_option"; then
+            if ! command -v iperf3 >/dev/null; then
+                remove_speed_service
+            elif ! install_speed_service "$peer_option"; then
                 printf 'Tunnel saved. The automatic speed listener needs attention before speed tests.\n' >&2
                 speed_ready=false
             fi
