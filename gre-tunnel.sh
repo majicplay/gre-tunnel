@@ -838,25 +838,22 @@ list_tunnels() {
 }
 
 dashboard() {
-    local selected=$1
-    shift
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer
-    local heading='' reset='' marker
+    local heading='' reset=''
     host_ipv4=$(host_addresses -4)
     host_ipv6=$(host_addresses -6)
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
-        printf '\e[H\e[2J'
         heading=$'\e[1;36m'
         reset=$'\e[0m'
     fi
-    printf '\n%sGRE Client%s  |  %s\n' "$heading" "$reset" "${HOSTNAME:-Unknown}"
-    printf ' IPv4  %s\n IPv6  %s\n Forwarding  IPv4 %s  |  IPv6 %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}" \
+    printf '\n%sGRE dashboard%s  |  %s\n' "$heading" "$reset" "${HOSTNAME:-Unknown}"
+    printf ' IPv4  %s\n IPv6  %s\n Forwarding  IPv4 %s | IPv6 %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}" \
         "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
     if (( $# == 0 )); then
         printf '\n No saved tunnels. Add one to get started.\n'
         return 0
     fi
-    printf '\n   %-7s %-13s %-9s %s\n' 'Tunnel' 'Connection' 'Boot' 'Peer endpoint'
+    printf '\n %-7s %-13s %-9s %s\n' 'Tunnel' 'Connection' 'Boot' 'Peer endpoint / Tunnel IPv4'
     for number in "$@"; do
         data=$(
             if [[ $number != legacy ]]; then
@@ -865,11 +862,7 @@ dashboard() {
             tunnel_info
         ) || continue
         read -r label state boot local_address remote_address inside_local inside_peer <<< "$data"
-        marker=' '
-        if [[ $number == "$selected" ]]; then
-            marker='>'
-        fi
-        printf ' %s %-7s %-13s %-9s %s\n' "$marker" "$label" "$state" "$boot" "$remote_address"
+        printf ' %-7s %-13s %-9s %s / %s -> %s\n' "$label" "$state" "$boot" "$remote_address" "$inside_local" "$inside_peer"
     done
 }
 
@@ -888,92 +881,78 @@ next_peer_number() {
     return 1
 }
 
-pause_dashboard() {
-    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
-        read -r -p $'\nEnter to return. ' _
-    fi
-}
-
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number suggested action selected='' uses_tunnel
+    local choice number suggested action
     local -a args tunnels
     while true; do
         mapfile -t tunnels < <(list_tunnels)
-        if [[ " ${tunnels[*]} " != *" $selected "* ]]; then
-            selected=${tunnels[0]-}
-        fi
-        dashboard "$selected" "${tunnels[@]}"
+        dashboard "${tunnels[@]}"
         cat <<'EOF'
 
-  1  Add Kharej          2  Add Iran         3  Select tunnel
-  4  Ping                5  Connect          6  Disconnect
-  7  Details             8  Traffic          9  Remove
- 10  Settings            0  Exit
+  1  Add on Kharej        8  Bandwidth
+  2  Add on Iran          9  Remove tunnel
+  3  Details             10  IP forwarding
+  4  Ping                11  Upgrade & start saved tunnels
+  5  Tunnel controls      0  Exit
 EOF
-        read -r -p 'Action: ' choice || return 0
-        uses_tunnel=true
+        read -r -p 'Select an option: ' choice || return 0
         case $choice in
             1) args=(install a) ;;
             2) args=(install b) ;;
-            3)
-                read -r -p 'Select a tunnel number (or legacy): ' number || return 0
-                if [[ -n $number && " ${tunnels[*]} " == *" $number "* ]]; then
-                    selected=$number
-                else
-                    printf 'Choose a tunnel from the list.\n'
-                    pause_dashboard || return 0
-                fi
-                continue
-                ;;
+            3) args=(status brief) ;;
             4) args=(test) ;;
-            5) args=(start) ;;
-            6) args=(down) ;;
-            7) args=(status brief) ;;
-            8) args=(bandwidth) ;;
-            9) args=(uninstall) ;;
-            10)
-                printf '\nSettings\n  1  Restart tunnel     2  Tunnel logs\n  3  IPv4 forwarding    4  IPv6 forwarding\n  5  Upgrade saved      0  Back\n'
-                read -r -p 'Setting: ' action || return 0
+            5)
+                printf '\nTunnel controls\n  1  Start   2  Stop   3  Restart   4  Logs   0  Back\n'
+                read -r -p 'Select: ' action || return 0
                 case $action in
-                    1) args=(restart) ;;
-                    2) args=(logs) ;;
-                    3) args=(forwarding 4); uses_tunnel=false ;;
-                    4) args=(forwarding 6); uses_tunnel=false ;;
-                    5) args=(upgrade); uses_tunnel=false ;;
+                    1) args=(start) ;;
+                    2) args=(down) ;;
+                    3) args=(restart) ;;
+                    4) args=(logs) ;;
                     *) continue ;;
                 esac
                 ;;
+            8) args=(bandwidth) ;;
+            9) args=(uninstall) ;;
+            10)
+                printf '\nServer-wide IP forwarding\n  1  Enable IPv4   2  Enable IPv6   0  Back\n'
+                read -r -p 'Select: ' action || return 0
+                case $action in
+                    1) args=(forwarding 4) ;;
+                    2) args=(forwarding 6) ;;
+                    *) continue ;;
+                esac
+                ;;
+            11) args=(upgrade) ;;
             0) return ;;
-            *) continue ;;
+            *) printf 'Choose an option from the menu.\n'; continue ;;
         esac
-        if [[ $choice == 1 || $choice == 2 ]]; then
-            suggested=$(next_peer_number) || { printf 'No free tunnel numbers.\n'; continue; }
-            read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
-            number=${number:-$suggested}
-            if [[ $number != legacy ]] && ! valid_peer_number "$number"; then
-                printf 'Use a tunnel number from 1 to 16384.\n'
-                pause_dashboard || return 0
-                continue
+        if [[ $choice != 10 && $choice != 11 ]]; then
+            if [[ $choice == 1 || $choice == 2 ]]; then
+                suggested=$(next_peer_number) || { printf 'No free tunnel numbers.\n'; continue; }
+                read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
+                number=${number:-$suggested}
+            else
+                read -r -p 'Tunnel number (or legacy): ' number || return 0
+                if [[ -z $number || " ${tunnels[*]} " != *" $number "* ]]; then
+                    printf 'Choose a tunnel from the list.\n'
+                    continue
+                fi
             fi
-            selected=$number
-        fi
-        if [[ $uses_tunnel == true ]]; then
-            if [[ -z $selected ]]; then
-                printf 'Add a tunnel first.\n'
-                pause_dashboard || return 0
-                continue
+            if [[ $number != legacy ]]; then
+                if ! valid_peer_number "$number"; then
+                    printf 'Use a tunnel number from 1 to 16384.\n'
+                    continue
+                fi
+                args=(--peer "$number" "${args[@]}")
             fi
             if [[ $choice == 9 ]]; then
-                read -r -p "Remove tunnel $selected from this server? [y/N] " action || return 0
+                read -r -p "Remove tunnel $number from this server? [y/N] " action || return 0
                 [[ ${action,,} == y || ${action,,} == yes ]] || continue
-            fi
-            if [[ $selected != legacy ]]; then
-                args=(--peer "$selected" "${args[@]}")
             fi
         fi
         "$BASH" "${BASH_SOURCE[0]}" "${args[@]}" || true
-        pause_dashboard || return 0
     done
 }
 
