@@ -57,6 +57,21 @@ Choose an action, then enter the tunnel number when prompted.
 | **10 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
 | **11 Upgrade & start saved tunnels** | Refresh and start the saved tunnels. |
 
+## Port forwarding
+
+After setup or a dashboard start succeeds at pinging the peer, you can add a TCP, UDP, or combined port forward. You can also open **6 Port forwarding** at any time to view, add, or remove rules for a tunnel.
+
+Run the port forwarding setup on the server that receives incoming traffic. Choose one of its assigned IPv4 addresses and the incoming port. The script forwards to the peer's private tunnel IPv4. Press Enter to use the same destination port, or enter a different port on the peer.
+
+Port forwarding requires `nftables` on the receiving server. The tunnel saves the rules and loads them when it starts. Allow the incoming IPv4 traffic in your provider firewall and allow forwarding to the tunnel in your host firewall. The peer sees connections from the receiving server's private tunnel IPv4 so replies return over the tunnel. Test the forwarded port from another machine.
+
+```bash
+# Send TCP and UDP on port 8443 to port 443 on the other end of tunnel 2.
+sudo bash gre-tunnel.sh --peer 2 port-add both 192.0.2.10 8443 443
+bash gre-tunnel.sh --peer 2 ports
+sudo bash gre-tunnel.sh --peer 2 port-remove both 192.0.2.10 8443
+```
+
 ## Command line
 
 Use `bash gre-tunnel.sh --help` for command-line options. For example, these commands run against tunnel 2.
