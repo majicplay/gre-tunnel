@@ -10,10 +10,14 @@ unit_dir=/etc/systemd/system
 script_dir=/usr/local/lib/gre-tunnel
 net_dir=/sys/class/net
 sysctl_dir=/etc/sysctl.d
+ports_dir=/etc/gre-tunnel/ports
 unit_file=$unit_dir/$service
 speed_unit_file=$unit_dir/$speed_service
 installed_script=$script_dir/$owner
 unit_marker='# Installed by gre-tunnel.sh'
+port_table_marker='Owned by gre-tunnel.sh port forwarding'
+port_service=gre-ports-tunnel.service
+port_table=gre_ports_legacy
 peer_number=legacy
 default_a=10.200.0.1
 default_b=10.200.0.2
@@ -33,6 +37,9 @@ Usage:
   sudo bash gre-tunnel.sh speed-test [send|receive]
   sudo bash gre-tunnel.sh mtu-test
   bash gre-tunnel.sh bandwidth
+  sudo bash gre-tunnel.sh ports
+  sudo bash gre-tunnel.sh port-add {tcp|udp|both} LISTEN_IPV4 PORT [PEER_PORT]
+  sudo bash gre-tunnel.sh port-remove {tcp|udp|both} LISTEN_IPV4 PORT
   sudo bash gre-tunnel.sh forwarding [4|6]
   sudo bash gre-tunnel.sh upgrade
   sudo bash gre-tunnel.sh start
@@ -55,6 +62,7 @@ UDP port on both ends. The default UDP port is 4789.
 Run without arguments to open the dashboard. Guided setup detects the local
 endpoint from the route to the peer. Installation starts the tunnel, enables
 it at boot on a systemd server, and tests ping to the peer's tunnel IPv4.
+Port forwarding sends incoming TCP or UDP on a local IPv4 to the peer's tunnel IPv4.
 Use down to stop it for this boot, or uninstall to remove startup at boot.
 EOF
 }
@@ -69,6 +77,8 @@ select_peer() {
     interface=gre-iran$peer_number
     service=gre-tunnel-iran$peer_number.service
     speed_service=gre-speed-iran$peer_number.service
+    port_service=gre-ports-iran$peer_number.service
+    port_table=gre_ports_iran$peer_number
     unit_file=$unit_dir/$service
     speed_unit_file=$unit_dir/$speed_service
     installed_script=$script_dir/$interface.sh
@@ -641,7 +651,260 @@ remove_speed_service() {
     systemctl daemon-reload
 }
 
+port_number() {
+    [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
+}
+
+remove_port_table() {
+    local existing
+    command -v nft >/dev/null || die 'Install nftables to clear active port forwards.'
+    if existing=$(nft list table ip "$port_table" 2>/dev/null); then
+        [[ $existing == *"comment \"$port_table_marker\""* ]] || die "$port_table is managed outside this script."
+        nft delete table ip "$port_table"
+    fi
+}
+
+port_batch() {
+    local rules=$1 existing proto address public_port peer_port extra
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local -a outgoing=()
+    require_running_tunnel
+    if existing=$(nft list table ip "$port_table" 2>/dev/null); then
+        [[ $existing == *"comment \"$port_table_marker\""* ]] || die "$port_table is managed outside this script."
+        printf 'delete table ip %s\n' "$port_table"
+    fi
+    printf 'create table ip %s { comment "%s"; }\n' "$port_table" "$port_table_marker"
+    printf 'add chain ip %s incoming { type nat hook prerouting priority dstnat; policy accept; }\n' "$port_table"
+    printf 'add chain ip %s outgoing { type nat hook postrouting priority srcnat; policy accept; }\n' "$port_table"
+    while read -r proto address public_port peer_port extra; do
+        [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$public_port" &&
+            port_number "$peer_port" && [[ -z $extra ]] || die 'Invalid saved port forwarding rule.'
+        printf 'add rule ip %s incoming iifname != "%s" ip daddr %s fib daddr type local %s dport %s counter dnat to %s:%s\n' \
+            "$port_table" "$interface" "$address" "$proto" "$public_port" "$tunnel_peer_ipv4" "$peer_port"
+        outgoing+=("add rule ip $port_table outgoing oifname \"$interface\" ct status dnat ct original ip daddr $address ct original proto-dst $public_port ip daddr $tunnel_peer_ipv4 $proto dport $peer_port counter snat to $tunnel_ipv4")
+    done < "$rules"
+    printf '%s\n' "${outgoing[@]}"
+}
+
+apply_port_rules() {
+    local rules=$ports_dir/$interface.rules batch
+    if [[ ! -s $rules ]]; then
+        remove_port_table
+        return
+    fi
+    batch=$(port_batch "$rules") || return 1
+    nft -f - <<< "$batch"
+}
+
+install_port_service() (
+    local unit=$unit_dir/$port_service helper=$script_dir/$interface-ports.sh fragment
+    local temp_unit='' temp_helper='' peer_option=''
+    fragment=$(systemctl show --property=FragmentPath --value "$port_service" 2>/dev/null) || fragment=''
+    if [[ -e $unit || -L $unit || -n $fragment ]]; then
+        [[ -z $fragment || $fragment == "$unit" ]] && managed_file "$unit" || die "$port_service is managed outside this script."
+    fi
+    if [[ $peer_number != legacy ]]; then
+        peer_option=" --peer $peer_number"
+    fi
+    trap 'rm -f -- "$temp_unit" "$temp_helper"' EXIT
+    install -d -m 0755 -- "$script_dir" || die 'Could not create the service script directory.'
+    temp_helper=$(mktemp "$helper.XXXXXX") || die 'Could not stage the forwarding script.'
+    install -m 0644 -- "${BASH_SOURCE[0]}" "$temp_helper" || die 'Could not write the forwarding script.'
+    temp_unit=$(mktemp "$unit.XXXXXX") || die 'Could not stage the forwarding service.'
+    cat > "$temp_unit" <<EOF || die 'Could not write the forwarding service.'
+$unit_marker
+[Unit]
+Description=TCP/UDP port forwarding through $interface
+After=$service nftables.service
+BindsTo=$service
+PartOf=$service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash $helper$peer_option _apply-ports
+ExecReload=/bin/bash $helper$peer_option _apply-ports
+ExecStop=/bin/bash $helper$peer_option _remove-ports
+
+[Install]
+WantedBy=$service
+EOF
+    chmod 0644 "$temp_unit" && mv -fT -- "$temp_helper" "$helper" && mv -fT -- "$temp_unit" "$unit" || die 'Could not save the forwarding service.'
+)
+
+remove_port_service() {
+    local unit=$unit_dir/$port_service
+    if [[ -e $unit || -L $unit ]]; then
+        managed_file "$unit" || die "$port_service is managed outside this script."
+        systemctl disable --now "$port_service" || return 1
+    fi
+    remove_port_table || return 1
+    rm -f -- "$unit" "$script_dir/$interface-ports.sh" "$ports_dir/$interface.rules" || return 1
+    systemctl daemon-reload
+}
+
+ports_list() {
+    local rules=$ports_dir/$interface.rules proto address public_port peer_port
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    printf '\nPort forwarding | tunnel %s\n' "$peer_number"
+    if [[ ! -s $rules ]]; then
+        printf 'No port forwards saved.\n'
+        return 0
+    fi
+    if ! read_tunnel && read_saved_tunnel "$unit_file"; then
+        case ${saved_role,,} in
+            a|kharej) tunnel_peer_ipv4=$saved_b ;;
+            b|iran) tunnel_peer_ipv4=$saved_a ;;
+        esac
+    fi
+    while read -r proto address public_port peer_port; do
+        printf ' %-4s %s:%s -> %s:%s\n' "${proto^^}" "$address" "$public_port" "${tunnel_peer_ipv4:-peer}" "$peer_port"
+    done < "$rules"
+}
+
+check_port_available() {
+    local protocol=$1 address=$2 port=$3 file sockets flag=t
+    for file in "$ports_dir"/*.rules; do
+        [[ -f $file && $file != "$ports_dir/$interface.rules" ]] || continue
+        if awk -v proto="$protocol" -v addr="$address" -v port="$port" \
+            '$1 == proto && $2 == addr && $3 == port { found = 1 } END { exit !found }' "$file"; then
+            die "Port $port/$protocol on $address belongs to another tunnel."
+        fi
+    done
+    if [[ $protocol == udp ]]; then flag=u; fi
+    sockets=$(ss -H "-ln$flag" "sport = :$port") || die 'Could not check local listeners.'
+    if awk -v addr="$address:$port" -v port=":$port" \
+        '$4 == addr || $4 == "0.0.0.0" port || $4 == "*" port || $4 == "[::]" port || $4 == "::" port { found = 1 } END { exit !found }' <<< "$sockets"; then
+        die "A local service is listening on $address:$port/$protocol. Choose a free port."
+    fi
+}
+
+edit_ports() (
+    local action=$1
+    shift
+    if (( $# != 3 )) && { (( $# != 4 )) || [[ $action != add ]]; }; then
+        die 'Use --help for port-add and port-remove.'
+    fi
+    local protocol=$1 address=$2 public_port=$3 peer_port=${4-$3}
+    local rules=$ports_dir/$interface.rules staged='' backup='' batch proto
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local -a protocols
+    case $protocol in
+        tcp|udp) protocols=("$protocol") ;;
+        both) protocols=(tcp udp) ;;
+        *) die 'Choose tcp, udp, or both.' ;;
+    esac
+    ipv4 "$address" && port_number "$public_port" && port_number "$peer_port" || die 'Enter a local IPv4 address and ports from 1 to 65535.'
+    lock_changes /run/gre-tunnel-ports.lock
+    command -v nft >/dev/null || die 'Install nftables to manage port forwarding.'
+    managed_file || die 'Install the selected tunnel as a boot service first.'
+    require_systemd
+    if [[ $action == add ]]; then
+        require_running_tunnel
+        [[ $address != "$tunnel_ipv4" && -n $(ip -o -4 address show to "$address/32") ]] ||
+            die 'Use an IPv4 address assigned to this server outside the selected tunnel.'
+        for proto in "${protocols[@]}"; do
+            check_port_available "$proto" "$address" "$public_port"
+        done
+    elif [[ ! -s $rules ]]; then
+        die 'No port forwards are saved for this tunnel.'
+    fi
+
+    install -d -m 0755 -- "$ports_dir"
+    trap 'rm -f -- "$staged" "$backup"' EXIT
+    staged=$(mktemp "$rules.XXXXXX")
+    if [[ -f $rules ]]; then
+        awk -v proto="$protocol" -v addr="$address" -v port="$public_port" \
+            '! (($1 == proto || proto == "both") && $2 == addr && $3 == port)' "$rules" > "$staged"
+        if [[ $action == remove ]] && cmp -s "$rules" "$staged"; then
+            die 'No matching port forward found.'
+        fi
+    fi
+    if [[ $action == add ]]; then
+        for proto in "${protocols[@]}"; do
+            printf '%s %s %s %s\n' "$proto" "$address" "$public_port" "$peer_port" >> "$staged"
+        done
+    fi
+    if [[ ! -s $staged ]]; then
+        remove_port_service || die 'Could not remove the forwarding service.'
+        printf 'Port forward removed.\n'
+        return 0
+    fi
+
+    if systemctl is-active --quiet "$service"; then
+        batch=$(port_batch "$staged") || return 1
+        nft -c -f - <<< "$batch" || die 'The firewall rejected the proposed rules.'
+    fi
+    install_port_service
+    backup=$(mktemp "$rules.XXXXXX")
+    if [[ -f $rules ]]; then
+        cp -- "$rules" "$backup"
+    fi
+    mv -fT -- "$staged" "$rules"
+    if ! systemctl daemon-reload || ! systemctl enable "$port_service" ||
+       { systemctl is-active --quiet "$service" && ! systemctl reload-or-restart "$port_service"; }; then
+        if [[ -s $backup ]]; then
+            mv -fT -- "$backup" "$rules"
+        else
+            rm -f -- "$rules"
+            remove_port_service || true
+        fi
+        die 'Could not activate port forwarding. Check the service logs.'
+    fi
+    ports_list
+)
+
+prompt_port_rule() {
+    local action=$1 protocol address public_port peer_port default_address addresses
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    if read_tunnel && ipv4 "$tunnel_local"; then
+        default_address=$tunnel_local
+    else
+        addresses=$(host_addresses -4)
+        default_address=${addresses%%,*}
+    fi
+    read -r -p 'Protocol (tcp/udp/both) [both]: ' protocol || return 0
+    read -r -p "Listen IPv4${default_address:+ [$default_address]}: " address || return 0
+    read -r -p 'Incoming port: ' public_port || return 0
+    if [[ $action == add ]]; then
+        read -r -p "Port on the peer [$public_port]: " peer_port || return 0
+        edit_ports add "${protocol:-both}" "${address:-$default_address}" "$public_port" "${peer_port:-$public_port}"
+    else
+        edit_ports remove "${protocol:-both}" "${address:-$default_address}" "$public_port"
+    fi
+}
+
+offer_port_forwarding() {
+    local answer
+    read -r -p 'Forward a TCP/UDP port to the tunnel peer? [y/N] ' answer || return 0
+    case ${answer,,} in
+        y|yes) prompt_port_rule add ;;
+        *) return 0 ;;
+    esac
+}
+
+ports_menu() {
+    if [[ ! -t 0 ]]; then
+        ports_list
+        return
+    fi
+    local choice
+    ports_list
+    printf '  1  Add or edit a port forward   2  Remove a rule   0  Back\n'
+    read -r -p 'Select: ' choice || return 0
+    case $choice in
+        1) prompt_port_rule add ;;
+        2) prompt_port_rule remove ;;
+    esac
+}
+
 install_service() (
+    local ask_ports=false
+    if [[ ${1-} == --offer-ports ]]; then
+        ask_ports=true
+        shift
+    fi
     lock_changes /run/gre-tunnel-service.lock
     require_systemd
     local fragment script_tmp='' unit_tmp='' peer_option='' speed_ready=true
@@ -704,7 +967,11 @@ EOF
     if [[ $peer_number != legacy ]]; then
         printf 'Use tunnel number %s on the other server.\n' "$peer_number"
     fi
-    if ! (test_tunnel); then
+    if (test_tunnel); then
+        if [[ $ask_ports == true && -t 0 ]]; then
+            offer_port_forwarding
+        fi
+    else
         printf 'Setup is saved. You can retry the ping test from the dashboard.\n'
     fi
     [[ $speed_ready == true ]]
@@ -716,6 +983,9 @@ manage_service() {
     require_systemd
     systemctl "$1" "$service"
     printf '%s is active.\n' "$service"
+    if [[ ${2-} == --offer-ports && -t 0 ]] && (test_tunnel); then
+        offer_port_forwarding
+    fi
 }
 
 service_logs() {
@@ -736,6 +1006,11 @@ uninstall_service() {
     lock_changes /run/gre-tunnel-service.lock
     if [[ -e $unit_file || -L $unit_file ]]; then
         managed_file || die "$service is managed outside this script."
+    fi
+    if [[ -e $unit_dir/$port_service || -L $unit_dir/$port_service || -e $ports_dir/$interface.rules ]]; then
+        require_systemd
+        lock_changes /run/gre-tunnel-ports.lock
+        remove_port_service || die 'Could not remove the forwarding service.'
     fi
     if [[ -e $speed_unit_file || -L $speed_unit_file ]]; then
         require_systemd
@@ -834,6 +1109,7 @@ configure() {
         if [[ $type == vxlan ]]; then
             set -- "$@" vxlan "$vni" "$port"
         fi
+        set -- --offer-ports "$@"
     fi
     "$action" "$@"
 }
@@ -941,11 +1217,12 @@ menu() {
         dashboard "${tunnels[@]}"
         cat <<'EOF'
 
-  1  Add on Kharej        8  Bandwidth
-  2  Add on Iran          9  Remove tunnel
-  3  Details             10  IP forwarding
-  4  Ping                11  Upgrade & start saved tunnels
-  5  Tunnel controls      0  Exit
+  1  Add on Kharej        6  Port forwarding
+  2  Add on Iran          8  Bandwidth
+  3  Details              9  Remove tunnel
+  4  Ping                10  IP forwarding
+  5  Tunnel controls    11  Upgrade & start saved tunnels
+  0  Exit
 EOF
         read -r -p 'Select an option: ' choice || return 0
         case $choice in
@@ -957,13 +1234,14 @@ EOF
                 printf '\nTunnel controls\n  1  Start   2  Stop   3  Restart   4  Logs   0  Back\n'
                 read -r -p 'Select: ' action || return 0
                 case $action in
-                    1) args=(start) ;;
+                    1) args=(start --offer-ports) ;;
                     2) args=(down) ;;
                     3) args=(restart) ;;
                     4) args=(logs) ;;
                     *) continue ;;
                 esac
                 ;;
+            6) args=(ports-menu) ;;
             8) args=(bandwidth) ;;
             9) args=(uninstall) ;;
             10)
@@ -1028,10 +1306,16 @@ case ${1-} in
     speed-test) speed_test "${2-send}" ;;
     mtu-test) test_mtu ;;
     bandwidth) bandwidth ;;
+    ports) ports_list ;;
+    ports-menu) ports_menu ;;
+    port-add) shift; edit_ports add "$@" ;;
+    port-remove) shift; edit_ports remove "$@" ;;
+    _apply-ports) apply_port_rules ;;
+    _remove-ports) remove_port_table ;;
     forwarding) shift; forwarding "$@" ;;
     upgrade) upgrade_saved_tunnels ;;
     _speed-server) speed_server ;;
-    start|restart) manage_service "$1" ;;
+    start|restart) manage_service "$@" ;;
     logs) service_logs ;;
     down) down ;;
     uninstall) uninstall_service ;;
