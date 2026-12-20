@@ -421,8 +421,14 @@ forwarding() {
 }
 
 status() {
-    printf '\n%-8s %-6s %-10s %-7s %s\n' 'Tunnel' 'Link' 'Boot' 'MTU' 'Peer endpoint / Tunnel IPv4'
-    tunnel_row || printf 'Tunnel %s is not configured.\n' "$peer_number"
+    local data label state boot local_address remote_address inside_local inside_peer
+    data=$(tunnel_info) || die 'The selected tunnel is no longer configured.'
+    read -r label state boot local_address remote_address inside_local inside_peer <<< "$data"
+    printf '\nConnection %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n' \
+        "$label" 'State' "$state" 'Start on boot' "$boot" 'Endpoints' "$local_address -> $remote_address" 'Tunnel IPv4' "$inside_local -> $inside_peer"
+    if [[ ${1-} == brief ]]; then
+        return 0
+    fi
     if ip link show dev "$interface" >/dev/null 2>&1; then
         printf '\nInterface details\n'
         ip -d link show dev "$interface"
@@ -755,7 +761,11 @@ configure() {
     if (( $# <= 1 )); then
         (( EUID == 0 )) || die 'Run this command with sudo.'
         [[ -t 0 ]] || die 'Use explicit arguments in a non-interactive shell. See --help.'
-        local role=${1-} local_name peer_name local_endpoint peer_endpoint family detected candidates a_ipv4 b_ipv4 mtu
+        local role=${1-} local_name peer_name local_endpoint peer_endpoint family detected candidates a_ipv4 b_ipv4
+        local saved_role saved_local saved_remote saved_a saved_b saved_mtu
+        if ! read_saved_tunnel "$unit_file"; then
+            saved_a=$default_a saved_b=$default_b saved_mtu=auto
+        fi
         if [[ -z $role ]]; then
             read -r -p 'This server (a for Kharej, b for Iran): ' role
         fi
@@ -776,16 +786,15 @@ configure() {
             printf 'Could not detect a source IP for that peer.\nAssigned addresses in this family: %s\n' "${candidates:-None}"
             read -r -p "$local_name endpoint IP: " local_endpoint
         fi
-        read -r -p "Inner IPv4 for Kharej [$default_a]: " a_ipv4
-        read -r -p "Inner IPv4 for Iran [$default_b]: " b_ipv4
-        read -r -p 'Tunnel MTU in bytes [auto]: ' mtu
-        set -- "$role" "$local_endpoint" "$peer_endpoint" "${a_ipv4:-$default_a}" "${b_ipv4:-$default_b}" "${mtu:-auto}"
+        read -r -p "Inner IPv4 for Kharej [$saved_a]: " a_ipv4
+        read -r -p "Inner IPv4 for Iran [$saved_b]: " b_ipv4
+        set -- "$role" "$local_endpoint" "$peer_endpoint" "${a_ipv4:-$saved_a}" "${b_ipv4:-$saved_b}" "$saved_mtu"
     fi
     "$action" "$@"
 }
 
-tunnel_row() {
-    local boot_state='Manual' tunnel_state=Down mtu='-' has_saved=false
+tunnel_info() {
+    local boot_state='Manual' tunnel_state=Disconnected has_saved=false
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu
     if read_saved_tunnel "$unit_file"; then
@@ -793,13 +802,12 @@ tunnel_row() {
         boot_state=$(systemctl is-enabled "$service" 2>/dev/null) || boot_state=${boot_state:-Unknown}
     fi
     if read_tunnel; then
-        mtu=$(link_mtu "$interface") || mtu='-'
         if [[ -n $(ip -o link show up dev "$interface" 2>/dev/null) ]]; then
-            tunnel_state=Up
+            tunnel_state=Connected
         fi
     elif [[ $has_saved == true ]]; then
+        tunnel_local=$saved_local
         tunnel_remote=$saved_remote
-        mtu=$saved_mtu
         case ${saved_role,,} in
             a|kharej) tunnel_ipv4=$saved_a; tunnel_peer_ipv4=$saved_b ;;
             *) tunnel_ipv4=$saved_b; tunnel_peer_ipv4=$saved_a ;;
@@ -807,44 +815,62 @@ tunnel_row() {
     else
         return 1
     fi
-    printf ' %-7s %-6s %-10s %-7s %s\n' "$peer_number" "$tunnel_state" "$boot_state" "$mtu" "$tunnel_remote / $tunnel_ipv4 -> $tunnel_peer_ipv4"
+    printf '%s %s %s %s %s %s %s\n' "$peer_number" "$tunnel_state" "$boot_state" "$tunnel_local" "$tunnel_remote" "$tunnel_ipv4" "$tunnel_peer_ipv4"
 }
 
-dashboard() {
-    local host_ipv4 host_ipv6 row number file shown=false heading='' reset=''
+list_tunnels() {
+    local file number tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local -A numbers=()
-    host_ipv4=$(host_addresses -4)
-    host_ipv6=$(host_addresses -6)
-    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
-        heading=$'\e[1;36m'
-        reset=$'\e[0m'
-    fi
-    printf '\n%sGRE dashboard%s  |  %s\n' "$heading" "$reset" "${HOSTNAME:-Unknown}"
-    printf ' IPv4  %s\n IPv6  %s\n Forwarding  IPv4 %s | IPv6 %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}" \
-        "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
-    printf '\n %-7s %-6s %-10s %-7s %s\n' 'Tunnel' 'Link' 'Boot' 'MTU' 'Peer endpoint / Tunnel IPv4'
-    if tunnel_row; then
-        shown=true
+    if managed_file "$unit_dir/gre-tunnel.service" || read_tunnel gre-tunnel; then
+        printf 'legacy\n'
     fi
     for file in "$unit_dir"/gre-tunnel-iran*.service "$net_dir"/gre-iran*; do
         [[ -e $file ]] || continue
         number=${file##*iran}
         number=${number%.service}
-        if valid_peer_number "$number"; then
+        if valid_peer_number "$number" && { managed_file "$file" || read_tunnel "gre-iran$number"; }; then
             numbers[$number]=1
         fi
     done
     if (( ${#numbers[@]} > 0 )); then
-        while IFS= read -r number; do
-            if row=$(select_peer "$number"; tunnel_row); then
-                printf '%s\n' "$row"
-                shown=true
+        printf '%s\n' "${!numbers[@]}" | sort -n
+    fi
+}
+
+dashboard() {
+    local selected=$1
+    shift
+    local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer
+    local heading='' reset='' marker
+    host_ipv4=$(host_addresses -4)
+    host_ipv6=$(host_addresses -6)
+    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+        printf '\e[H\e[2J'
+        heading=$'\e[1;36m'
+        reset=$'\e[0m'
+    fi
+    printf '\n%sGRE Client%s  |  %s\n' "$heading" "$reset" "${HOSTNAME:-Unknown}"
+    printf ' IPv4  %s\n IPv6  %s\n Forwarding  IPv4 %s  |  IPv6 %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}" \
+        "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
+    if (( $# == 0 )); then
+        printf '\n No saved tunnels. Add one to get started.\n'
+        return 0
+    fi
+    printf '\n   %-7s %-13s %-9s %s\n' 'Tunnel' 'Connection' 'Boot' 'Peer endpoint'
+    for number in "$@"; do
+        data=$(
+            if [[ $number != legacy ]]; then
+                select_peer "$number"
             fi
-        done < <(printf '%s\n' "${!numbers[@]}" | sort -n)
-    fi
-    if [[ $shown == false ]]; then
-        printf ' No tunnels configured.\n'
-    fi
+            tunnel_info
+        ) || continue
+        read -r label state boot local_address remote_address inside_local inside_peer <<< "$data"
+        marker=' '
+        if [[ $number == "$selected" ]]; then
+            marker='>'
+        fi
+        printf ' %s %-7s %-13s %-9s %s\n' "$marker" "$label" "$state" "$boot" "$remote_address"
+    done
 }
 
 next_peer_number() {
@@ -862,78 +888,92 @@ next_peer_number() {
     return 1
 }
 
+pause_dashboard() {
+    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+        read -r -p $'\nEnter to return. ' _
+    fi
+}
+
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number=legacy suggested action
-    local -a args
+    local choice number suggested action selected='' uses_tunnel
+    local -a args tunnels
     while true; do
-        dashboard
+        mapfile -t tunnels < <(list_tunnels)
+        if [[ " ${tunnels[*]} " != *" $selected "* ]]; then
+            selected=${tunnels[0]-}
+        fi
+        dashboard "$selected" "${tunnels[@]}"
         cat <<'EOF'
 
-  1  Add on Kharej        6  Speed test
-  2  Add on Iran          7  MTU test
-  3  Details              8  Bandwidth
-  4  Ping                 9  Remove tunnel
-  5  Tunnel controls     10  IP forwarding
-  0  Exit                11  Upgrade & start saved tunnels
+  1  Add Kharej          2  Add Iran         3  Select tunnel
+  4  Ping                5  Connect          6  Disconnect
+  7  Details             8  Traffic          9  Remove
+ 10  Settings            0  Exit
 EOF
-        read -r -p 'Select an option: ' choice || return 0
+        read -r -p 'Action: ' choice || return 0
+        uses_tunnel=true
         case $choice in
             1) args=(install a) ;;
             2) args=(install b) ;;
-            3) args=(status) ;;
+            3)
+                read -r -p 'Select a tunnel number (or legacy): ' number || return 0
+                if [[ -n $number && " ${tunnels[*]} " == *" $number "* ]]; then
+                    selected=$number
+                else
+                    printf 'Choose a tunnel from the list.\n'
+                    pause_dashboard || return 0
+                fi
+                continue
+                ;;
             4) args=(test) ;;
-            5)
-                printf '\nTunnel controls\n  1  Start   2  Stop   3  Restart   4  Logs   0  Back\n'
-                read -r -p 'Select: ' action || return 0
-                case $action in
-                    1) args=(start) ;;
-                    2) args=(down) ;;
-                    3) args=(restart) ;;
-                    4) args=(logs) ;;
-                    *) continue ;;
-                esac
-                ;;
-            6)
-                printf '\nSpeed test from Kharej\n  1  Send   2  Receive   0  Back\n'
-                read -r -p 'Select: ' action || return 0
-                case $action in
-                    1) args=(speed-test send) ;;
-                    2) args=(speed-test receive) ;;
-                    *) continue ;;
-                esac
-                ;;
-            7) args=(mtu-test) ;;
+            5) args=(start) ;;
+            6) args=(down) ;;
+            7) args=(status brief) ;;
             8) args=(bandwidth) ;;
             9) args=(uninstall) ;;
             10)
-                printf '\nServer-wide IP forwarding\n  1  Enable IPv4   2  Enable IPv6   0  Back\n'
-                read -r -p 'Select: ' action || return 0
+                printf '\nSettings\n  1  Restart tunnel     2  Tunnel logs\n  3  IPv4 forwarding    4  IPv6 forwarding\n  5  Upgrade saved      0  Back\n'
+                read -r -p 'Setting: ' action || return 0
                 case $action in
-                    1) args=(forwarding 4) ;;
-                    2) args=(forwarding 6) ;;
+                    1) args=(restart) ;;
+                    2) args=(logs) ;;
+                    3) args=(forwarding 4); uses_tunnel=false ;;
+                    4) args=(forwarding 6); uses_tunnel=false ;;
+                    5) args=(upgrade); uses_tunnel=false ;;
                     *) continue ;;
                 esac
                 ;;
-            11) args=(upgrade) ;;
             0) return ;;
-            *) printf 'Choose an option from 0 to 11.\n'; continue ;;
+            *) continue ;;
         esac
         if [[ $choice == 1 || $choice == 2 ]]; then
             suggested=$(next_peer_number) || { printf 'No free tunnel numbers.\n'; continue; }
             read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
             number=${number:-$suggested}
-        elif [[ $choice != 10 && $choice != 11 ]]; then
-            read -r -p 'Tunnel number (or legacy): ' number || return 0
-        fi
-        if [[ $choice != 10 && $choice != 11 && $number != legacy ]]; then
-            if ! valid_peer_number "$number"; then
-                printf 'Choose a tunnel number from 1 to 16384 or enter legacy.\n'
+            if [[ $number != legacy ]] && ! valid_peer_number "$number"; then
+                printf 'Use a tunnel number from 1 to 16384.\n'
+                pause_dashboard || return 0
                 continue
             fi
-            args=(--peer "$number" "${args[@]}")
+            selected=$number
+        fi
+        if [[ $uses_tunnel == true ]]; then
+            if [[ -z $selected ]]; then
+                printf 'Add a tunnel first.\n'
+                pause_dashboard || return 0
+                continue
+            fi
+            if [[ $choice == 9 ]]; then
+                read -r -p "Remove tunnel $selected from this server? [y/N] " action || return 0
+                [[ ${action,,} == y || ${action,,} == yes ]] || continue
+            fi
+            if [[ $selected != legacy ]]; then
+                args=(--peer "$selected" "${args[@]}")
+            fi
         fi
         "$BASH" "${BASH_SOURCE[0]}" "${args[@]}" || true
+        pause_dashboard || return 0
     done
 }
 
@@ -952,7 +992,7 @@ case ${1-} in
     '') menu ;;
     up) shift; up "$@" ;;
     install) shift; configure install_service "$@" ;;
-    status) status ;;
+    status) status "${2-}" ;;
     test) test_tunnel ;;
     speed-listen) speed_test listen ;;
     speed-test) speed_test "${2-send}" ;;
