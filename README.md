@@ -12,7 +12,7 @@ curl -fsSLo gre-tunnel.sh 'https://raw.githubusercontent.com/majicplay/gre-tunne
 
 If you already have the file on the server, run `sudo bash gre-tunnel.sh`.
 
-To refresh the services for existing tunnels, choose **10 Settings → 5 Upgrade saved**. The upgrade uses your saved tunnel numbers and addresses.
+To refresh the services for existing tunnels, choose **11 Upgrade & start saved tunnels**. The upgrade uses your saved tunnel numbers and addresses.
 
 ## Add an Iran server
 
@@ -28,18 +28,19 @@ To refresh the services for existing tunnels, choose **10 Settings → 5 Upgrade
 
 Setup starts each tunnel immediately, enables its service at boot, and pings the peer. Starting a tunnel enables server-wide IPv4 and IPv6 forwarding where supported. The original single tunnel appears as `legacy`.
 
-## GRE Client
+## GRE dashboard
 
-Use **3 Select tunnel** to change the active row marked `>`. The connection actions below apply to that row.
+Choose an action, then enter the tunnel number when prompted.
 
 | Menu | What it shows or changes |
 | --- | --- |
+| **3 Details** | View the tunnel's endpoints and private IP addresses. |
 | **4 Ping** | Three pings to the tunnel peer, with packet loss and latency. |
-| **5 Connect / 6 Disconnect** | Start the saved tunnel or stop it until the next boot. |
-| **7 Details** | View the selected tunnel's endpoints and private IP addresses. |
-| **8 Traffic** | View live RX/TX rates and interface totals. |
-| **9 Remove** | Remove the selected tunnel and its services on this server. |
-| **10 Settings** | Restart, view logs, enable forwarding, or upgrade saved tunnels. |
+| **5 Tunnel controls** | Start, stop, restart, or view service logs. |
+| **8 Bandwidth** | View live RX/TX rates and interface totals. |
+| **9 Remove tunnel** | Remove the tunnel and its services on this server. |
+| **10 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
+| **11 Upgrade & start saved tunnels** | Refresh and start the saved tunnels. |
 
 ## Command line
 
