@@ -49,11 +49,12 @@ Choose an action, then enter the tunnel number when prompted.
 
 | Menu | What it shows or changes |
 | --- | --- |
-| **3 Details** | View the tunnel's endpoints and private IP addresses. |
+| **M → 3 Details** | View the tunnel's endpoints and private IP addresses. |
 | **4 Ping** | Three pings to the tunnel peer, with packet loss and latency. |
 | **5 Tunnel controls** | Start, stop, restart, or view service logs. |
 | **6 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
-| **7 Refresh dashboard** | Refresh tunnel and forwarding status. |
+| **M → R Refresh dashboard** | Refresh tunnel and forwarding status. |
+| **7 Update server** | Run APT update, upgrade, full-upgrade, and autoremove on the current server after confirmation. |
 | **8 Bandwidth** | View live RX/TX rates and interface totals. |
 | **9 Remove tunnel** | Remove the tunnel and its services on this server. |
 | **10 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
