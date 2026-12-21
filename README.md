@@ -54,7 +54,7 @@ Choose an action, then enter the tunnel number when prompted.
 | Menu | What it shows or changes |
 | --- | --- |
 | **3 Tunnel controls** | Start, stop, restart, or view service logs. Choose **5 Details** for tunnel addresses or **6 Ping peer** for packet loss and latency. |
-| **4 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
+| **4 Port forwarding** | View, add, edit, pause, resume, or remove TCP and UDP forwarding rules. |
 | **5 Remove tunnel** | Remove the tunnel and its services on this server. |
 | **6 Update server** | Run APT update, upgrade, full-upgrade, and autoremove on the current server after confirmation. |
 | **7 Update script** | Download and replace the saved dashboard script. |
@@ -77,7 +77,7 @@ Choose an action, then enter the tunnel number when prompted.
 
 Use an SSH or console connection independent of the tunnel when editing it. Coordinate changes to matching settings on both servers so the peer can reply after the restart.
 
-While the main menu is idle, the tunnel cards refresh about every 10 seconds and show the latest ping to the peer's private tunnel IPv4. The header shows when the dashboard last refreshed. Basic terminals append a plain-text view rather than clearing the screen. **Ports** lists unique incoming port numbers from saved rules. Open **4 Port forwarding** to see the protocols, addresses, and loaded rule status.
+While the main menu is idle, the tunnel cards refresh about every 10 seconds and show the latest ping to the peer's private tunnel IPv4. The header shows when the dashboard last refreshed. Basic terminals append a plain-text view rather than clearing the screen. **Ports** lists unique incoming port numbers from enabled rules. Open **4 Port forwarding** to see the protocols, addresses, and loaded rule status.
 
 The dashboard asks [IPinfo](https://ipinfo.io/) for the ISP, city, region, and country of the server's public outgoing IP once per launch. The location is an estimate. Unavailable fields are hidden, and the lookup times out after two seconds.
 
@@ -90,6 +90,8 @@ The presets require Ubuntu's `systemd-resolved` stub resolver. The script saves 
 ## Port forwarding
 
 After setup or a dashboard start succeeds at pinging the peer, the script offers to forward TCP, UDP, or both. Open **4 Port forwarding** and select a tunnel to see its numbered rules. **Active** means the tunnel is up and both NAT rules are loaded in the kernel. Choose **Edit by number** to change a rule, **Remove by number** to delete it, or **Refresh** to check its current status. TCP and UDP are listed separately so you can manage them independently.
+
+Choose **5 Pause / resume by number** to change one rule. Paused rules keep their addresses and ports, stay paused after a reboot, and still reserve their listen address, port, and protocol within the script. Pausing stops new flows from matching that rule. Existing flows may continue until their NAT entries expire. [nftables NAT behavior](https://wiki.nftables.org/wiki-nftables/index.php/Performing_Network_Address_Translation_%28NAT%29)
 
 Run the port forwarding setup on the server that receives incoming traffic. Choose one of its assigned IPv4 addresses and enter one port or a comma-separated list such as `80,443,8443`. The script forwards to the peer's private tunnel IPv4. A list keeps the same port numbers on the peer. For one port, you can also enter a different destination port.
 
