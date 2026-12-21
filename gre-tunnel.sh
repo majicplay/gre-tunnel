@@ -1322,7 +1322,18 @@ ui_text() {
     fi
 }
 
+server_isp() {
+    local org pattern='^AS[0-9]+ [^[:cntrl:]]+$'
+    command -v curl >/dev/null || return 0
+    org=$(curl --fail --silent --connect-timeout 1 --max-time 2 --max-filesize 512 https://ipinfo.io/org 2>/dev/null) || return 0
+    if [[ ${#org} -le 200 && $org =~ $pattern ]]; then
+        printf '%s\n' "$org"
+    fi
+}
+
 dashboard() {
+    local isp=$1
+    shift
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
     local ipv4_forward ipv6_forward
     host_ipv4=$(host_addresses -4)
@@ -1331,6 +1342,7 @@ dashboard() {
     ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
     printf '\n%s  /  %s\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}"
     printf '  IPv4  %s\n  IPv6  %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}"
+    if [[ -n $isp ]]; then printf '  ISP   %s\n' "$isp"; fi
     printf '  IP forwarding  IPv4 %s  |  IPv6 %s\n' \
         "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
     printf '\n%s (%s)\n' "$(ui_text heading Tunnels)" "$#"
@@ -1565,13 +1577,14 @@ update_script() (
 
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number suggested action result notice='' ui_color=''
+    local choice number suggested action result isp notice='' ui_color=''
     local -a args tunnels
     ui_terminal_style
+    isp=$(server_isp)
     while true; do
         mapfile -t tunnels < <(list_tunnels)
         if [[ $ui_color == true ]]; then printf '\e[H\e[2J'; fi
-        dashboard "${tunnels[@]}"
+        dashboard "$isp" "${tunnels[@]}"
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
   1  Add on Kharej
