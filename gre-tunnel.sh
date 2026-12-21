@@ -13,6 +13,9 @@ sysctl_dir=/etc/sysctl.d
 dns_config=/etc/systemd/resolved.conf.d/90-gre-tunnel-dns.conf
 ports_dir=/etc/gre-tunnel/ports
 names_dir=/etc/gre-tunnel/names
+traffic_dir=/var/lib/gre-tunnel/traffic
+traffic_unit=gre-tunnel-traffic.service
+traffic_timer=gre-tunnel-traffic.timer
 unit_file=$unit_dir/$service
 speed_unit_file=$unit_dir/$speed_service
 installed_script=$script_dir/$owner
@@ -665,6 +668,11 @@ port_number() {
     [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
 }
 
+valid_port_rule() {
+    [[ $1 == tcp || $1 == udp ]] && ipv4 "$2" && port_number "$3" && port_number "$4" &&
+        [[ -z $6 && ( -z $5 || $5 == paused ) ]]
+}
+
 remove_port_table() {
     local existing
     command -v nft >/dev/null || die 'Install nftables to clear active port forwards.'
@@ -687,8 +695,7 @@ port_batch() {
     printf 'add chain ip %s incoming { type nat hook prerouting priority dstnat; policy accept; }\n' "$port_table"
     printf 'add chain ip %s outgoing { type nat hook postrouting priority srcnat; policy accept; }\n' "$port_table"
     while read -r proto address public_port peer_port rule_state extra; do
-        [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$public_port" &&
-            port_number "$peer_port" && [[ -z $extra && ( -z $rule_state || $rule_state == paused ) ]] ||
+        valid_port_rule "$proto" "$address" "$public_port" "$peer_port" "$rule_state" "$extra" ||
             die 'Invalid saved port forwarding rule.'
         if [[ $rule_state == paused ]]; then continue; fi
         printf 'add rule ip %s incoming iifname != "%s" ip daddr %s fib daddr type local %s dport %s counter dnat to %s:%s\n' \
@@ -829,6 +836,7 @@ check_port_available() {
             die "Port $port/$protocol on $address belongs to another tunnel."
         fi
     done
+    if [[ ${4-} == paused ]]; then return 0; fi
     if [[ $protocol == udp ]]; then flag=u; fi
     sockets=$(ss -H "-ln$flag" "sport = :$port") || die 'Could not check local listeners.'
     if awk -v addr="$address:$port" -v port=":$port" \
@@ -836,6 +844,90 @@ check_port_available() {
         die "A local service is listening on $address:$port/$protocol. Choose a free port."
     fi
 }
+
+load_port_service() {
+    systemctl daemon-reload && systemctl enable "$port_service" || return 1
+    if systemctl is-active --quiet "$service"; then systemctl reload-or-restart "$port_service"; fi
+}
+
+commit_port_rules() (
+    local staged=$1 current=$ports_dir/$interface.rules backup='' batch
+    trap 'rm -f -- "$backup"' EXIT
+    backup=$(mktemp -- "$current.backup.XXXXXX") || die 'Could not stage a backup of the forwarding rules.'
+    if [[ -f $current ]]; then cp -- "$current" "$backup" || return 1; fi
+    if [[ -s $staged ]]; then
+        if systemctl is-active --quiet "$service"; then
+            batch=$(port_batch "$staged") || return 1
+            nft -c -f - <<< "$batch" || die 'The firewall rejected the proposed rules.'
+        fi
+        install_port_service || return 1
+        mv -fT -- "$staged" "$current" || die 'Could not save the forwarding rules.'
+        if load_port_service; then return 0; fi
+    elif remove_port_service; then
+        return 0
+    fi
+    if [[ -s $backup ]]; then
+        mv -fT -- "$backup" "$current" || die "Could not restore the previous rules. Check $current."
+        install_port_service && load_port_service || die 'Previous rules restored on disk. Check the forwarding service logs.'
+    else
+        remove_port_service || die 'Could not restore the previous empty ruleset. Check the forwarding service logs.'
+    fi
+    die 'Could not apply port forwarding. Previous rules restored.'
+)
+
+port_rules_digest() {
+    local result file=$1
+    if [[ ! -f $file ]]; then file=/dev/null; fi
+    result=$(sha256sum < "$file") || return 1
+    printf '%s\n' "${result%% *}"
+}
+
+undo_port_rules() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to undo port changes.'
+    local current=$ports_dir/$interface.rules undo=$ports_dir/$interface.undo staged='' snapshot='' old_view=''
+    local digest answer proto address port destination state extra key tunnel_mode tunnel_local tunnel_ipv4 tunnel_peer_ipv4
+    local -A current_listeners=() restored_listeners=()
+    if [[ ! -s $undo ]]; then printf 'No port forwarding change to undo.\n'; return 0; fi
+    trap 'rm -f -- "$snapshot" "$staged" "$old_view"' EXIT
+    snapshot=$(mktemp -- "$undo.preview.XXXXXX") || return 1
+    staged=$(mktemp -- "$current.undo.XXXXXX") || return 1
+    old_view=$(mktemp -- "$current.preview.XXXXXX") || return 1
+    cp -- "$undo" "$snapshot" || return 1
+    if [[ -f $current ]]; then cp -- "$current" "$old_view" || return 1; fi
+    read -r digest < "$snapshot" || return 1
+    [[ $digest == "$(port_rules_digest "$old_view")" ]] || die 'Saved rules changed after the last recorded action.'
+    tail -n +2 -- "$snapshot" > "$staged" || return 1
+    diff -u --label 'Current rules' --label 'Rules after undo' "$old_view" "$staged" || [[ $? == 1 ]] || return 1
+    read -r -p 'Undo the last port forwarding change? [y/N] ' answer || return 0
+    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+
+    lock_changes /run/gre-tunnel-ports.lock || die 'Could not lock port forwarding settings.'
+    cmp -s -- "$snapshot" "$undo" && [[ $digest == "$(port_rules_digest "$current")" ]] ||
+        die 'Port forwarding changed while the preview was open. Open Undo again.'
+    managed_file || die 'The tunnel boot service is missing.'
+    command -v nft >/dev/null || die 'Install nftables to manage port forwarding.'
+    require_systemd
+    while read -r proto address port destination state extra; do
+        valid_port_rule "$proto" "$address" "$port" "$destination" "$state" "$extra" || die 'Invalid saved port forwarding rule.'
+        current_listeners["$proto $address $port"]=${state:-enabled}
+    done < "$old_view"
+    while read -r proto address port destination state extra; do
+        valid_port_rule "$proto" "$address" "$port" "$destination" "$state" "$extra" || die 'Invalid rule in the undo snapshot.'
+        key="$proto $address $port"
+        [[ ! ${restored_listeners[$key]+x} ]] || die 'The undo snapshot contains a duplicate listener.'
+        restored_listeners[$key]=1
+        if [[ ${current_listeners[$key]:-} == enabled || ${current_listeners[$key]:-} == "${state:-enabled}" ]]; then continue; fi
+        if [[ $state != paused ]]; then
+            read_port_endpoints || die 'Could not read the selected tunnel addresses.'
+            [[ $address != "$tunnel_ipv4" && -n $(ip -o -4 address show to "$address/32") ]] ||
+                die 'A restored listen address is no longer available on this server.'
+        fi
+        check_port_available "$proto" "$address" "$port" "$state"
+    done < "$staged"
+    commit_port_rules "$staged" || return 1
+    rm -f -- "$undo" || die 'Rules restored, but the undo snapshot could not be cleared.'
+    printf 'Previous port forwarding rules restored.\n'
+)
 
 edit_ports() (
     local action=$1 selected='' saved_proto saved_address saved_port saved_peer_port old_rule_found=false
@@ -860,7 +952,7 @@ edit_ports() (
         die 'Use --help for port-add and port-remove.'
     fi
     local protocol=$1 address=$2 incoming=$3 peer_port=${4-} public_port
-    local rules=$ports_dir/$interface.rules staged='' backup='' batch proto port line
+    local rules=$ports_dir/$interface.rules undo=$ports_dir/$interface.undo staged='' snapshot='' digest proto port line
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local -a protocols public_ports
     local -A requested=()
@@ -902,7 +994,7 @@ edit_ports() (
     fi
 
     install -d -m 0755 -- "$ports_dir" || die 'Could not create the forwarding rules directory.'
-    trap 'rm -f -- "$staged" "$backup"' EXIT
+    trap 'rm -f -- "$staged" "$snapshot"' EXIT
     staged=$(mktemp "$rules.XXXXXX") || die 'Could not stage the forwarding rules.'
     if [[ -f $rules ]]; then
         while IFS= read -r line; do
@@ -939,35 +1031,16 @@ edit_ports() (
             done
         done >> "$staged" || die 'Could not stage the forwarding rules.'
     fi
-    if [[ ! -s $staged ]]; then
-        remove_port_service || die 'Could not remove the forwarding service.'
-        printf 'Port forward removed.\n'
-        return 0
-    fi
-
-    if systemctl is-active --quiet "$service"; then
-        batch=$(port_batch "$staged") || return 1
-        nft -c -f - <<< "$batch" || die 'The firewall rejected the proposed rules.'
-    fi
-    install_port_service || return 1
-    backup=$(mktemp "$rules.XXXXXX") || die 'Could not stage a backup of the forwarding rules.'
-    if [[ -f $rules ]]; then
-        cp -- "$rules" "$backup" || die 'Could not back up the forwarding rules.'
-    fi
-    mv -fT -- "$staged" "$rules" || die 'Could not save the forwarding rules.'
-    if ! systemctl daemon-reload || ! systemctl enable "$port_service" ||
-       { systemctl is-active --quiet "$service" && ! systemctl reload-or-restart "$port_service"; }; then
-        if [[ -s $backup ]]; then
-            mv -fT -- "$backup" "$rules" || die "Could not restore the previous rules. Check $rules."
-            if systemctl is-active --quiet "$service"; then
-                systemctl reload-or-restart "$port_service" || die 'Previous rules restored on disk. Check the forwarding service logs.'
-            fi
-        else
-            rm -f -- "$rules"
-            remove_port_service || true
-        fi
-        die 'Could not activate port forwarding. Check the service logs.'
-    fi
+    if cmp -s -- "$rules" "$staged"; then printf 'No port forwarding settings changed.\n'; return 0; fi
+    [[ ! -e $undo || ( -f $undo && ! -L $undo ) ]] || die 'The undo destination is not a regular file.'
+    snapshot=$(mktemp -- "$undo.XXXXXX") || die 'Could not stage the undo snapshot.'
+    digest=$(port_rules_digest "$staged") || return 1
+    {
+        printf '%s\n' "$digest"
+        if [[ -f $rules ]]; then cat -- "$rules"; fi
+    } > "$snapshot" || die 'Could not save the undo snapshot.'
+    commit_port_rules "$staged" || return 1
+    mv -fT -- "$snapshot" "$undo" || die 'Rules changed, but the undo snapshot could not be saved.'
     if [[ $action == toggle-selected ]]; then
         if [[ $rule_state == paused ]]; then printf 'Port rule paused.\n'; else printf 'Port rule resumed.\n'; fi
     elif [[ $action == remove* ]]; then
@@ -1032,7 +1105,7 @@ ports_menu() {
             mapfile -t rules < "$ports_dir/$interface.rules"
         fi
         ports_list --snapshot "${rules[@]}"
-        printf '\n  1  Add ports          4  Refresh\n  2  Edit by number     5  Pause / resume by number\n  3  Remove by number   0  Back\n'
+        printf '\n  1  Add ports          4  Refresh\n  2  Edit by number     5  Pause / resume by number\n  3  Remove by number   6  Undo last rule change\n  0  Back\n'
         read -r -p 'Select: ' choice || return 0
         case $choice in
             0) return 0 ;;
@@ -1069,6 +1142,7 @@ ports_menu() {
                 esac
                 ;;
             4) ;;
+            6) undo_port_rules || true ;;
             *) printf 'Choose an option from the menu.\n' ;;
         esac
     done
@@ -1317,12 +1391,12 @@ down() {
 
 uninstall_service() {
     lock_changes /run/gre-tunnel-service.lock
+    lock_changes /run/gre-tunnel-ports.lock || die 'Could not lock port forwarding settings.'
     if [[ -e $unit_file || -L $unit_file ]]; then
         managed_file || die "$service is managed outside this script."
     fi
     if [[ -e $unit_dir/$port_service || -L $unit_dir/$port_service || -e $ports_dir/$interface.rules ]]; then
         require_systemd
-        lock_changes /run/gre-tunnel-ports.lock
         remove_port_service || die 'Could not remove the forwarding service.'
     fi
     if [[ -e $speed_unit_file || -L $speed_unit_file ]]; then
@@ -1331,14 +1405,16 @@ uninstall_service() {
     fi
     if [[ ! -e $unit_file && ! -L $unit_file ]]; then
         remove_interface
-        rm -f -- "$names_dir/$interface.name"
+        rm -f -- "$names_dir/$interface.name" "$ports_dir/$interface.undo"
+        clear_tunnel_traffic || printf 'Could not clear saved traffic totals.\n' >&2
         printf 'No boot service was installed for %s.\n' "$interface"
         return
     fi
     require_systemd
     systemctl disable --now "$service"
     remove_interface
-    rm -f -- "$unit_file" "$installed_script" "$names_dir/$interface.name"
+    rm -f -- "$unit_file" "$installed_script" "$names_dir/$interface.name" "$ports_dir/$interface.undo"
+    clear_tunnel_traffic || printf 'Could not clear saved traffic totals.\n' >&2
     systemctl daemon-reload
     printf '%s was removed.\n' "$service"
 }
@@ -1476,6 +1552,137 @@ list_tunnels() {
     if (( ${#numbers[@]} > 0 )); then
         printf '%s\n' "${!numbers[@]}" | sort -n
     fi
+}
+
+# GRE Tunnel traffic collector
+read_traffic_state() {
+    local path=$1 index
+    IFS=' ' read -r -a traffic_state < "$path" || return 1
+    [[ ${#traffic_state[@]} == 9 && ${traffic_state[0]} =~ ^[a-f0-9-]+$ &&
+        ${traffic_state[2]} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+    for index in 1 3 4 5 6 7 8; do
+        [[ ${traffic_state[index]} =~ ^(0|[1-9][0-9]{0,17})$ ]] || return 1
+    done
+}
+
+record_tunnel_traffic() (
+    local device=$1 boot=$2 day=$3 path=$net_dir/$1 file=$traffic_dir/$1
+    local ifindex current_ifindex rx tx rx_delta=0 tx_delta=0 day_rx=0 day_tx=0 month_rx=0 month_tx=0 stage=''
+    local -a traffic_state=()
+    IFS= read -r ifindex < "$path/ifindex" &&
+        IFS= read -r rx < "$path/statistics/rx_bytes" && IFS= read -r tx < "$path/statistics/tx_bytes" &&
+        IFS= read -r current_ifindex < "$path/ifindex" || return 1
+    [[ $ifindex == "$current_ifindex" && $ifindex =~ ^[1-9][0-9]*$ &&
+        $rx =~ ^(0|[1-9][0-9]{0,17})$ && $tx =~ ^(0|[1-9][0-9]{0,17})$ ]] || return 1
+    if [[ -f $file ]] && read_traffic_state "$file"; then
+        rx_delta=$rx tx_delta=$tx
+        if [[ $boot == "${traffic_state[0]}" && $ifindex == "${traffic_state[1]}" ]]; then
+            if (( rx >= traffic_state[3] )); then rx_delta=$((rx - traffic_state[3])); fi
+            if (( tx >= traffic_state[4] )); then tx_delta=$((tx - traffic_state[4])); fi
+        fi
+        if [[ $day == "${traffic_state[2]}" ]]; then day_rx=${traffic_state[5]} day_tx=${traffic_state[6]}; fi
+        if [[ ${day%-*} == "${traffic_state[2]%-*}" ]]; then month_rx=${traffic_state[7]} month_tx=${traffic_state[8]}; fi
+    fi
+    trap 'rm -f -- "$stage"' EXIT
+    stage=$(mktemp -- "$file.XXXXXX") || return 1
+    printf '%s %s %s %s %s %s %s %s %s\n' "$boot" "$ifindex" "$day" "$rx" "$tx" \
+        "$((day_rx + rx_delta))" "$((day_tx + tx_delta))" "$((month_rx + rx_delta))" "$((month_tx + tx_delta))" > "$stage" &&
+        chmod 0644 "$stage" && mv -fT -- "$stage" "$file"
+)
+
+sample_tunnel_traffic() (
+    lock_changes /run/gre-tunnel-traffic.lock || return 1
+    install -d -m 0755 -- "$traffic_dir" || return 1
+    local day boot path device
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
+    printf -v day '%(%F)T' -1
+    for path in "$net_dir"/gre-tunnel "$net_dir"/gre-iran*; do
+        [[ -d $path ]] || continue
+        device=${path##*/}
+        [[ $device == gre-tunnel ]] || valid_peer_number "${device#gre-iran}" || continue
+        read_tunnel "$device" || continue
+        record_tunnel_traffic "$device" "$boot" "$day" 2>/dev/null || printf 'Could not sample %s.\n' "$device" >&2
+    done
+)
+
+clear_tunnel_traffic() (
+    if [[ -d $traffic_dir ]]; then
+        lock_changes /run/gre-tunnel-traffic.lock || return 1
+        rm -f -- "$traffic_dir/$interface"
+    fi
+)
+
+install_traffic_collector() (
+    lock_changes /run/gre-tunnel-traffic-setup.lock || return 1
+    require_systemd
+    local helper=$script_dir/traffic.sh stage='' helper_stage='' file
+    for file in "$unit_dir/$traffic_unit" "$unit_dir/$traffic_timer"; do
+        [[ ! -e $file && ! -L $file ]] || managed_file "$file" || die "Traffic collector cannot replace $file."
+    done
+    if [[ -e $helper || -L $helper ]]; then
+        [[ -f $helper && ! -L $helper ]] && grep -Fxq '# GRE Tunnel traffic collector' "$helper" ||
+            die "Traffic collector cannot replace $helper."
+    fi
+    if cmp -s -- "${BASH_SOURCE[0]}" "$helper" && managed_file "$unit_dir/$traffic_unit" &&
+        managed_file "$unit_dir/$traffic_timer" && systemctl is-enabled --quiet "$traffic_timer" &&
+        systemctl is-active --quiet "$traffic_timer"; then return 0; fi
+    trap '
+        rm -f -- "$helper_stage"
+        if [[ -n $stage ]]; then rm -f -- "$stage/$traffic_unit" "$stage/$traffic_timer"; rmdir -- "$stage"; fi
+    ' EXIT
+    install -d -m 0755 -- "$script_dir" || return 1
+    stage=$(mktemp -d -- "$unit_dir/.traffic.XXXXXX") || return 1
+    helper_stage=$(mktemp -- "$helper.XXXXXX") || return 1
+    install -m 0644 -- "${BASH_SOURCE[0]}" "$helper_stage" || return 1
+    cat > "$stage/$traffic_unit" <<EOF || return 1
+$unit_marker
+[Unit]
+Description=Record GRE Tunnel interface traffic totals
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $helper _sample-traffic
+EOF
+    cat > "$stage/$traffic_timer" <<EOF || return 1
+$unit_marker
+[Unit]
+Description=Sample GRE Tunnel traffic every minute
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=1min
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+EOF
+    chmod 0644 "$stage/$traffic_unit" "$stage/$traffic_timer" &&
+        mv -fT -- "$helper_stage" "$helper" &&
+        mv -fT -- "$stage/$traffic_unit" "$unit_dir/$traffic_unit" &&
+        mv -fT -- "$stage/$traffic_timer" "$unit_dir/$traffic_timer" &&
+        systemctl daemon-reload && systemctl enable --now "$traffic_timer"
+)
+
+dashboard_traffic() {
+    local file=$traffic_dir/$1 day day_rx=0 day_tx=0 month_rx=0 month_tx=0
+    local -a traffic_state=()
+    if [[ ! -f $file ]] || ! read_traffic_state "$file" 2>/dev/null; then
+        printf '  %-9s %s\n  %-9s %s\n' 'Today' 'No samples' 'Month' 'No samples'
+        return
+    fi
+    printf -v day '%(%F)T' -1
+    if [[ $day == "${traffic_state[2]}" ]]; then day_rx=${traffic_state[5]} day_tx=${traffic_state[6]}; fi
+    if [[ ${day%-*} == "${traffic_state[2]%-*}" ]]; then month_rx=${traffic_state[7]} month_tx=${traffic_state[8]}; fi
+    LC_ALL=C awk -v dr="$day_rx" -v dt="$day_tx" -v mr="$month_rx" -v mt="$month_tx" '
+        function size(bytes, unit) {
+            unit = 1
+            while (bytes >= 1024 && unit < 5) { bytes /= 1024; unit++ }
+            return sprintf(unit == 1 ? "%.0f %s" : "%.1f %s", bytes, units[unit])
+        }
+        BEGIN {
+            split("B KiB MiB GiB TiB", units, " ")
+            printf "  %-9s RX %s / TX %s\n", "Today", size(dr), size(dt)
+            printf "  %-9s RX %s / TX %s\n", "Month", size(mr), size(mt)
+        }
+    '
 }
 
 ui_terminal_style() {
@@ -1702,6 +1909,7 @@ dashboard() {
             printf '  %-9s %s\n  %-9s %s -> %s\n  %-9s %s\n' \
                 'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
             dashboard_tunnel_activity "$device" "$result"
+            dashboard_traffic "$device"
         )
         if [[ -z $left_card ]]; then
             left_card=$card
@@ -1929,6 +2137,7 @@ update_script() (
 
 cleanup_dashboard() {
     if [[ -n $network_job ]]; then wait "$network_job" 2>/dev/null || true; fi
+    if [[ -n $traffic_job ]]; then wait "$traffic_job" 2>/dev/null || true; fi
     if [[ -n $ping_dir ]]; then rm -rf -- "$ping_dir"; fi
 }
 
@@ -1940,7 +2149,7 @@ menu() {
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
-    local dashboard_refresh=10 frame refresh_started remaining redraw=false columns
+    local dashboard_refresh=10 frame refresh_started remaining redraw=false columns traffic_job=''
     local -a args tunnels
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
@@ -1964,6 +2173,13 @@ dashboard_menu() (
             network_info=$(<"$ping_dir/network-info")
         fi
         mapfile -t tunnels < <(list_tunnels)
+        if (( EUID == 0 && ${#tunnels[@]} > 0 )) && [[ -n $ping_dir && -z $traffic_job ]]; then
+            (
+                install_traffic_collector > "$ping_dir/traffic-log" 2>&1 ||
+                    printf 'Traffic totals unavailable. Check the %s systemd timer.\n' "$traffic_timer" > "$ping_dir/traffic-error"
+            ) &
+            traffic_job=$!
+        fi
         columns=$(stty size <&0 2>/dev/null) || columns=''
         columns=${columns##* }
         if [[ ! $columns =~ ^[1-9][0-9]{0,4}$ ]]; then columns=${COLUMNS:-0}; fi
@@ -1984,6 +2200,10 @@ dashboard_menu() (
   0  Exit
 EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
+        if [[ -n $ping_dir && -s $ping_dir/traffic-error ]]; then
+            printf '\n  %s\n' "$(<"$ping_dir/traffic-error")"
+            rm -f -- "$ping_dir/traffic-error" || true
+        fi
         remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
         if (( remaining < 1 )); then remaining=1; fi
         choice=''
@@ -2176,6 +2396,7 @@ case ${1-} in
     port-remove) shift; edit_ports remove "$@" ;;
     _apply-ports) apply_port_rules ;;
     _remove-ports) remove_port_table ;;
+    _sample-traffic) sample_tunnel_traffic ;;
     forwarding) shift; forwarding "$@" ;;
     dns-menu) dns_menu ;;
     lightknight-bbr) lightknight_bbr ;;
