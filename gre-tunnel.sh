@@ -1321,17 +1321,9 @@ ui_text() {
 }
 
 dashboard() {
-    local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
-    local ipv4_forward ipv6_forward
-    host_ipv4=$(host_addresses -4)
-    host_ipv6=$(host_addresses -6)
-    ipv4_forward=$(forwarding_state net.ipv4.ip_forward)
-    ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
+    local data number label state mode _
     printf '\n%s  /  %s\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}"
-    printf '  IPv4  %s\n  IPv6  %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}"
-    printf '  IP forwarding  IPv4 %s  |  IPv6 %s\n' \
-        "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
-    printf '\n%s (%s)\n' "$(ui_text heading Tunnels)" "$#"
+    printf '\n'
     if (( $# == 0 )); then
         printf '  No tunnels yet. Choose 1 on Kharej or 2 on Iran.\n'
         return 0
@@ -1343,14 +1335,12 @@ dashboard() {
             fi
             tunnel_info
         ) || continue
-        read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
+        read -r label state _ _ _ _ _ mode <<< "$data"
         case $state in
             Connected) state='Link up' ;;
             *) state='Link down' ;;
         esac
-        printf '\n  #%-6s %-5s  %s  |  Boot %s\n' "$label" "$mode" \
-            "$(ui_text status "$state")" "$boot"
-        printf '    Endpoint   %s\n    Tunnel IP  %s -> %s\n' "$remote_address" "$inside_local" "$inside_peer"
+        printf '  #%-6s %-5s  %s\n' "$label" "$mode" "$(ui_text status "$state")"
     done
 }
 
@@ -1411,7 +1401,8 @@ EOF
             8) args=(bandwidth) ;;
             9) args=(uninstall) ;;
             10)
-                printf '\nServer-wide IP forwarding\n  1  Enable IPv4   2  Enable IPv6   0  Back\n'
+                printf '\nServer-wide IP forwarding\n  IPv4 %s  |  IPv6 %s\n\n  1  Enable IPv4   2  Enable IPv6   0  Back\n' \
+                    "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
                 read -r -p 'Select: ' action || return 0
                 case $action in
                     1) args=(forwarding 4) ;;
