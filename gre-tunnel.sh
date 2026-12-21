@@ -1635,8 +1635,8 @@ lightknight_bbr() (
 )
 
 update_script() (
-    local current download='' backup=''
-    local url="https://raw.githubusercontent.com/majicplay/gre-tunnel/main/gre-tunnel.sh?update=$(date +%s)-$RANDOM"
+    local current download='' backup='' ref_data commit url
+    local ref_url="https://api.github.com/repos/majicplay/gre-tunnel/git/ref/heads/main?update=$(date +%s)-$RANDOM"
     (( EUID == 0 )) || die 'Run the dashboard with sudo to update the script.'
     command -v curl >/dev/null || die 'Install curl to download script updates.'
     current=$(realpath -e -- "${BASH_SOURCE[0]}") || die 'Save gre-tunnel.sh as a local file before updating it.'
@@ -1645,6 +1645,11 @@ update_script() (
     trap 'rm -f -- "$download" "$backup"' EXIT
     download=$(mktemp -- "$current.update.XXXXXX") || die 'Could not stage the download.'
     printf 'Downloading gre-tunnel.sh from majicplay/gre-tunnel...\n'
+    ref_data=$(curl --fail --silent --show-error --proto '=https' --header 'Cache-Control: no-cache' \
+        --connect-timeout 10 --max-time 15 "$ref_url") || die 'Could not look up the latest GitHub commit.'
+    commit=$(sed -nE 's/^[[:blank:]]*"sha"[[:blank:]]*:[[:blank:]]*"([a-f0-9]{40})",?[[:space:]]*$/\1/p' <<< "$ref_data")
+    [[ $commit =~ ^[a-f0-9]{40}$ ]] || die 'GitHub did not return a valid commit ID.'
+    url=https://raw.githubusercontent.com/majicplay/gre-tunnel/$commit/gre-tunnel.sh
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --header 'Cache-Control: no-cache' \
         --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
     if ! grep -Fxq '#!/usr/bin/env bash' "$download" || ! grep -Fxq 'owner=gre-tunnel.sh' "$download" ||
