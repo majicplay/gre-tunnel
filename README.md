@@ -1,5 +1,7 @@
 # IPv4 GRE tunnel
 
+[راهنمای فارسی](README.Farsi.md)
+
 Connect one Kharej Linux server to multiple Iran servers with point-to-point GRE or VXLAN. Each numbered tunnel has its own IPv4 pair, interface, and systemd service. The server endpoints can both be IPv4 or both be IPv6.
 
 ## Run from GitHub
@@ -154,3 +156,7 @@ Automatic tuning starts with unshaped queues on both servers so a second benchma
    ```
 
 CAKE helps when the cap moves the bottleneck queue onto the tunnel interface. Compare loaded latency and packet loss before and after tuning. Idle RTT still depends on the route, and congestion on a shared uplink or elsewhere along the path can still affect the connection. [Linux CAKE manual](https://man7.org/linux/man-pages/man8/tc-cake.8.html)
+
+## LightKnightBBR
+
+Open **M → 7 LightKnightBBR** to install or launch the upstream tool. The dashboard verifies the installer against a pinned checksum. After confirmation, the installer downloads the current upstream release. Configure congestion control inside the LightKnightBBR menu. [LightKnightBBR](https://github.com/kalilovers/LightKnightBBR)
