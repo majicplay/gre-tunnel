@@ -1322,17 +1322,29 @@ ui_text() {
     fi
 }
 
-server_isp() {
-    local org pattern='^AS[0-9]+ [^[:cntrl:]]+$'
+server_network_info() {
+    local response org city region country location='' pattern='^AS[0-9]+ [^[:cntrl:]]+$'
+    local -a fields
     command -v curl >/dev/null || return 0
-    org=$(curl --fail --silent --connect-timeout 1 --max-time 2 --max-filesize 512 https://ipinfo.io/org 2>/dev/null) || return 0
+    response=$(curl --fail --silent --connect-timeout 1 --max-time 2 --max-filesize 2048 https://ipinfo.io/json 2>/dev/null) || return 0
+    mapfile -t fields < <(awk -F '"' '
+        /^[[:blank:]]*"(org|city|region|country)"[[:blank:]]*:[[:blank:]]*"[^"\\]*"[[:blank:]]*,?[[:space:]]*$/ {
+            if (length($4) <= 200 && $4 !~ /[[:cntrl:]]/) values[$2] = $4
+        }
+        END { print values["org"]; print values["city"]; print values["region"]; print values["country"] }
+    ' <<< "$response")
+    org=${fields[0]:-} city=${fields[1]:-} region=${fields[2]:-} country=${fields[3]:-}
     if [[ ${#org} -le 200 && $org =~ $pattern ]]; then
-        printf '%s\n' "$org"
+        printf '  ISP       %s\n' "$org"
     fi
+    if [[ -n $region && $region != "$city" ]]; then location=$region; fi
+    if [[ $country =~ ^[A-Z]{2}$ ]]; then location+="${location:+, }$country"; fi
+    if [[ -n $city ]]; then printf '  City      %s\n' "$city"; fi
+    if [[ -n $location ]]; then printf '  Location  %s\n' "$location"; fi
 }
 
 dashboard() {
-    local isp=$1
+    local network_info=$1
     shift
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
     local ipv4_forward ipv6_forward
@@ -1342,7 +1354,7 @@ dashboard() {
     ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
     printf '\n%s  /  %s\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}"
     printf '  IPv4  %s\n  IPv6  %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}"
-    if [[ -n $isp ]]; then printf '  ISP   %s\n' "$isp"; fi
+    if [[ -n $network_info ]]; then printf '%s\n' "$network_info"; fi
     printf '  IP forwarding  IPv4 %s  |  IPv6 %s\n' \
         "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
     printf '\n%s (%s)\n' "$(ui_text heading Tunnels)" "$#"
@@ -1476,7 +1488,8 @@ EOF
 }
 
 run_server_tool() (
-    local tool=$1 url digest label answer work script user
+    local tool=$1 url digest label work script user
+    local -a tool_args=()
     case $tool in
         benchmark)
             url=https://bench.sh/
@@ -1489,11 +1502,15 @@ run_server_tool() (
             digest=7ebb2eba5c230d22643cdc77fdea0163877abcb0b5dde22b6b227f47523926d9
             label='warp-yg can change server routes and interrupt SSH.'
             ;;
+        media-ip-check)
+            url=https://raw.githubusercontent.com/lmc999/RegionRestrictionCheck/b6d4a6f9a87fc6eae6d3e62d0092ececcec8e844/check.sh
+            digest=9c0ec7f81a39743c91df9636924f7b308b96fbc038b84b95040d6eb48f8da8cd
+            label='Media IP Check tests service availability from this server.'
+            tool_args=(-E en)
+            ;;
         *) die 'Unknown server tool.' ;;
     esac
     printf '\n%s\n' "$label"
-    read -r -p 'Download and run this tool? [y/N] ' answer || return 0
-    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
     command -v curl >/dev/null && command -v sha256sum >/dev/null || die 'Install curl and coreutils first.'
     work=$(mktemp -d /var/tmp/gre-tunnel-tool.XXXXXX) || die 'Could not create a working directory.'
     trap 'cd /; rm -rf --one-file-system -- "$work"' EXIT
@@ -1503,21 +1520,19 @@ run_server_tool() (
     printf '%s  %s\n' "$digest" "$script" | sha256sum --check --status || die 'Tool checksum mismatch.'
     "$BASH" -n "$script" || die 'Tool failed Bash syntax validation.'
     cd -- "$work" || die 'Could not open the tool working directory.'
-    if [[ $tool == benchmark ]]; then
-        if (( EUID == 0 )); then
-            user=${SUDO_USER:-nobody}
-            [[ $(id -u -- "$user") =~ ^[1-9][0-9]*$ ]] || user=nobody
-            command -v runuser >/dev/null || die 'Install util-linux to run Bench.sh without root privileges.'
-            chown -- "$user" "$work" "$script" || die 'Could not prepare the benchmark working directory.'
-            runuser -u "$user" -- "$BASH" "$script"
-            return $?
-        fi
+    if [[ $tool != cf-warp ]] && (( EUID == 0 )); then
+        user=${SUDO_USER:-nobody}
+        [[ $(id -u -- "$user") =~ ^[1-9][0-9]*$ ]] || user=nobody
+        command -v runuser >/dev/null || die 'Install util-linux to run this check without root privileges.'
+        chown -- "$user" "$work" "$script" || die 'Could not prepare the tool working directory.'
+        runuser -u "$user" -- "$BASH" "$script" "${tool_args[@]}"
+        return $?
     fi
-    "$BASH" "$script"
+    "$BASH" "$script" "${tool_args[@]}"
 )
 
 lightknight_bbr() (
-    local installer answer
+    local installer
     local launcher=/usr/local/bin/lbbr
     local url=https://raw.githubusercontent.com/kalilovers/LightKnightBBR/6a2d84d479248f1ec4fabf67ca6eff10a84011ac/install.sh
     local digest=c74ef1eb43399557e56aa1c5a2d8bafea9b7f4493fef7e0d518f093e7cafc1a9
@@ -1527,8 +1542,6 @@ lightknight_bbr() (
         return $?
     fi
     printf '\nLightKnightBBR installs packages and downloads its current release.\n'
-    read -r -p 'Install LightKnightBBR on this server? [y/N] ' answer || return 0
-    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
     command -v curl >/dev/null && command -v sha256sum >/dev/null || die 'Install curl and coreutils first.'
     installer=$(mktemp) || die 'Could not stage the LightKnightBBR installer.'
     trap 'rm -f -- "$installer"' EXIT
@@ -1577,14 +1590,14 @@ update_script() (
 
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number suggested action result isp notice='' ui_color=''
+    local choice number suggested action result network_info notice='' ui_color=''
     local -a args tunnels
     ui_terminal_style
-    isp=$(server_isp)
+    network_info=$(server_network_info)
     while true; do
         mapfile -t tunnels < <(list_tunnels)
         if [[ $ui_color == true ]]; then printf '\e[H\e[2J'; fi
-        dashboard "$isp" "${tunnels[@]}"
+        dashboard "$network_info" "${tunnels[@]}"
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
   1  Add on Kharej
@@ -1619,6 +1632,7 @@ EOF
   5  Cloudflare WARP (warp-yg)
   6  DNS settings
   7  LightKnightBBR
+  8  Media IP Check
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -1631,6 +1645,7 @@ EOF
                     0|'') continue ;;
                     6) choice=dns ;;
                     7) choice=lightknight-bbr ;;
+                    8) choice=media-ip-check ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
                 ;;
@@ -1666,7 +1681,7 @@ EOF
                     *) continue ;;
                 esac
                 ;;
-            benchmark|cf-warp) args=("$choice") ;;
+            benchmark|cf-warp|media-ip-check) args=("$choice") ;;
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             update-script) args=(update-script) ;;
@@ -1678,7 +1693,8 @@ EOF
                 ;;
         esac
         if [[ $choice != update-server && $choice != update-script && $choice != forwarding &&
-              $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp ]]; then
+              $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
+              $choice != media-ip-check ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -1754,7 +1770,7 @@ case ${1-} in
     forwarding) shift; forwarding "$@" ;;
     dns-menu) dns_menu ;;
     lightknight-bbr) lightknight_bbr ;;
-    benchmark|cf-warp) run_server_tool "$1" ;;
+    benchmark|cf-warp|media-ip-check) run_server_tool "$1" ;;
     update-server) update_server ;;
     update-script) update_script ;;
     upgrade) upgrade_saved_tunnels ;;
