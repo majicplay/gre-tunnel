@@ -684,7 +684,8 @@ port_batch() {
             port_number "$peer_port" && [[ -z $extra ]] || die 'Invalid saved port forwarding rule.'
         printf 'add rule ip %s incoming iifname != "%s" ip daddr %s fib daddr type local %s dport %s counter dnat to %s:%s\n' \
             "$port_table" "$interface" "$address" "$proto" "$public_port" "$tunnel_peer_ipv4" "$peer_port"
-        outgoing+=("add rule ip $port_table outgoing oifname \"$interface\" ct status dnat ct original ip daddr $address ct original proto-dst $public_port ip daddr $tunnel_peer_ipv4 $proto dport $peer_port counter snat to $tunnel_ipv4")
+        # Establish TCP or UDP before nft evaluates the conntrack port expression.
+        outgoing+=("add rule ip $port_table outgoing oifname \"$interface\" ip daddr $tunnel_peer_ipv4 $proto dport $peer_port ct status dnat ct original ip daddr $address ct original proto-dst $public_port counter snat to $tunnel_ipv4")
     done < "$rules"
     printf '%s\n' "${outgoing[@]}"
 }
