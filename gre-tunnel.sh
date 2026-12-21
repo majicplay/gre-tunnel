@@ -38,7 +38,7 @@ Usage:
   sudo bash gre-tunnel.sh mtu-test
   bash gre-tunnel.sh bandwidth
   sudo bash gre-tunnel.sh ports
-  sudo bash gre-tunnel.sh port-add {tcp|udp|both} LISTEN_IPV4 PORT [PEER_PORT]
+  sudo bash gre-tunnel.sh port-add {tcp|udp|both} LISTEN_IPV4 PORT[,PORT...] [PEER_PORT]
   sudo bash gre-tunnel.sh port-remove {tcp|udp|both} LISTEN_IPV4 PORT
   sudo bash gre-tunnel.sh forwarding [4|6]
   sudo bash gre-tunnel.sh upgrade
@@ -63,6 +63,7 @@ Run without arguments to open the dashboard. Guided setup detects the local
 endpoint from the route to the peer. Installation starts the tunnel, enables
 it at boot on a systemd server, and tests ping to the peer's tunnel IPv4.
 Port forwarding sends incoming TCP or UDP on a local IPv4 to the peer's tunnel IPv4.
+For a list of incoming ports, each port keeps its number on the peer.
 Use down to stop it for this boot, or uninstall to remove startup at boot.
 EOF
 }
@@ -743,24 +744,64 @@ remove_port_service() {
     systemctl daemon-reload
 }
 
-ports_list() {
-    local rules=$ports_dir/$interface.rules proto address public_port peer_port
-    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+read_port_endpoints() {
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    if read_tunnel; then return 0; fi
+    read_saved_tunnel "$unit_file" || return 1
+    tunnel_local=$saved_local
+    case ${saved_role,,} in
+        a|kharej) tunnel_ipv4=$saved_a; tunnel_peer_ipv4=$saved_b ;;
+        b|iran) tunnel_ipv4=$saved_b; tunnel_peer_ipv4=$saved_a ;;
+        *) return 1 ;;
+    esac
+}
+
+ports_list() {
+    local rule proto address public_port peer_port number=0 table='' state link_state
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local -a rules=()
+    if [[ ${1-} == --snapshot ]]; then
+        shift
+        rules=("$@")
+    elif [[ -s $ports_dir/$interface.rules ]]; then
+        mapfile -t rules < "$ports_dir/$interface.rules"
+    fi
     printf '\nPort forwarding | tunnel %s\n' "$peer_number"
-    if [[ ! -s $rules ]]; then
+    if (( ${#rules[@]} == 0 )); then
         printf 'No port forwards saved.\n'
         return 0
     fi
-    if ! read_tunnel && read_saved_tunnel "$unit_file"; then
-        case ${saved_role,,} in
-            a|kharej) tunnel_peer_ipv4=$saved_b ;;
-            b|iran) tunnel_peer_ipv4=$saved_a ;;
-        esac
+    read_port_endpoints || true
+    if [[ -z $(ip -o link show up dev "$interface" 2>/dev/null) ]]; then
+        link_state='Tunnel down'
+    elif table=$(nft -n list table ip "$port_table" 2>/dev/null) &&
+         [[ $table == *"comment \"$port_table_marker\""* ]]; then
+        link_state='Not loaded'
+    elif [[ -z $table ]] && nft list tables >/dev/null 2>&1; then
+        link_state='Not loaded'
+    else
+        link_state='Unverified'
     fi
-    while read -r proto address public_port peer_port; do
-        printf ' %-4s %s:%s -> %s:%s\n' "${proto^^}" "$address" "$public_port" "${tunnel_peer_ipv4:-peer}" "$peer_port"
-    done < "$rules"
+    printf ' %3s  %-4s %-21s %-21s %s\n' '#' 'Type' 'Listen IPv4:port' 'Peer IPv4:port' 'Status'
+    for rule in "${rules[@]}"; do
+        read -r proto address public_port peer_port <<< "$rule"
+        state=$link_state
+        if [[ $state == 'Not loaded' && -n $table ]] &&
+            awk -v addr="$address" -v proto="$proto" -v port="$public_port" \
+                -v peer="${tunnel_peer_ipv4:-}" -v dest="$peer_port" -v local_ip="${tunnel_ipv4:-}" -v dev="$interface" '
+                { $1 = $1; line = " " $0 " " }
+                index(line, " ip daddr " addr " ") && index(line, " " proto " dport " port " ") &&
+                    index(line, " dnat to " peer ":" dest " ") { incoming = 1 }
+                index(line, " oifname \"" dev "\" ") && index(line, " ct original ip daddr " addr " ") &&
+                    index(line, " ct original proto-dst " port " ") && index(line, " ip daddr " peer " ") &&
+                    index(line, " " proto " dport " dest " ") && index(line, " snat to " local_ip " ") { outgoing = 1 }
+                END { exit !(incoming && outgoing) }
+            ' <<< "$table"; then
+            state=Active
+        fi
+        printf ' %3d  %-4s %-21s %-21s %s\n' "$((++number))" "${proto^^}" \
+            "$address:$public_port" "${tunnel_peer_ipv4:-peer}:$peer_port" "$state"
+    done
 }
 
 check_port_available() {
@@ -781,50 +822,93 @@ check_port_available() {
 }
 
 edit_ports() (
-    local action=$1
+    local action=$1 selected='' saved_proto saved_address saved_port saved_peer_port old_rule_found=false
     shift
-    if (( $# != 3 )) && { (( $# != 4 )) || [[ $action != add ]]; }; then
+    case $action in
+        replace|remove-selected) selected=$1; shift ;;
+    esac
+    if [[ $action == remove-selected ]]; then
+        read -r saved_proto saved_address saved_port saved_peer_port <<< "$selected"
+        set -- "$saved_proto" "$saved_address" "$saved_port"
+    fi
+    if (( $# != 3 )) && { (( $# != 4 )) || [[ $action == remove* ]]; }; then
         die 'Use --help for port-add and port-remove.'
     fi
-    local protocol=$1 address=$2 public_port=$3 peer_port=${4-$3}
-    local rules=$ports_dir/$interface.rules staged='' backup='' batch proto
+    local protocol=$1 address=$2 incoming=$3 peer_port=${4-} public_port
+    local rules=$ports_dir/$interface.rules staged='' backup='' batch proto port line
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
-    local -a protocols
+    local -a protocols public_ports
+    local -A requested=()
     case $protocol in
         tcp|udp) protocols=("$protocol") ;;
         both) protocols=(tcp udp) ;;
         *) die 'Choose tcp, udp, or both.' ;;
     esac
-    ipv4 "$address" && port_number "$public_port" && port_number "$peer_port" || die 'Enter a local IPv4 address and ports from 1 to 65535.'
-    lock_changes /run/gre-tunnel-ports.lock
+    ipv4 "$address" && [[ $incoming =~ ^[0-9]+(,[0-9]+)*$ ]] ||
+        die 'Enter a local IPv4 address and ports from 1 to 65535.'
+    IFS=, read -r -a public_ports <<< "$incoming"
+    if (( $# == 4 )); then
+        ((${#public_ports[@]} == 1)) && port_number "$peer_port" ||
+            die 'Specify a peer port from 1 to 65535 for a single incoming port.'
+    fi
+    if [[ $action != add && ${#public_ports[@]} != 1 ]]; then
+        die 'Select one incoming port to edit or remove.'
+    fi
+    for port in "${public_ports[@]}"; do
+        port_number "$port" || die 'Enter ports from 1 to 65535.'
+        [[ -z ${requested[$port]+x} ]] || die "Port $port appears more than once."
+        requested[$port]=1
+    done
+    lock_changes /run/gre-tunnel-ports.lock || die 'Could not lock port forwarding settings.'
     command -v nft >/dev/null || die 'Install nftables to manage port forwarding.'
     managed_file || die 'Install the selected tunnel as a boot service first.'
     require_systemd
-    if [[ $action == add ]]; then
-        require_running_tunnel
+    if [[ $action != remove* ]]; then
+        read_port_endpoints || die 'Could not read the selected tunnel addresses.'
         [[ $address != "$tunnel_ipv4" && -n $(ip -o -4 address show to "$address/32") ]] ||
             die 'Use an IPv4 address assigned to this server outside the selected tunnel.'
         for proto in "${protocols[@]}"; do
-            check_port_available "$proto" "$address" "$public_port"
+            for port in "${public_ports[@]}"; do
+                check_port_available "$proto" "$address" "$port"
+            done
         done
     elif [[ ! -s $rules ]]; then
         die 'No port forwards are saved for this tunnel.'
     fi
 
-    install -d -m 0755 -- "$ports_dir"
+    install -d -m 0755 -- "$ports_dir" || die 'Could not create the forwarding rules directory.'
     trap 'rm -f -- "$staged" "$backup"' EXIT
-    staged=$(mktemp "$rules.XXXXXX")
+    staged=$(mktemp "$rules.XXXXXX") || die 'Could not stage the forwarding rules.'
     if [[ -f $rules ]]; then
-        awk -v proto="$protocol" -v addr="$address" -v port="$public_port" \
-            '! (($1 == proto || proto == "both") && $2 == addr && $3 == port)' "$rules" > "$staged"
-        if [[ $action == remove ]] && cmp -s "$rules" "$staged"; then
-            die 'No matching port forward found.'
-        fi
+        while IFS= read -r line; do
+            if [[ -n $selected && $line == "$selected" ]]; then
+                old_rule_found=true
+                continue
+            fi
+            read -r saved_proto saved_address saved_port saved_peer_port <<< "$line"
+            if [[ $saved_address == "$address" && ( $protocol == both || $saved_proto == "$protocol" ) &&
+                  -n ${requested[${saved_port:-0}]+x} ]]; then
+                if [[ $action == replace ]]; then
+                    die "Port $saved_port/$saved_proto on $address already has a rule."
+                fi
+                if [[ -z $selected ]]; then
+                    old_rule_found=true
+                    continue
+                fi
+            fi
+            printf '%s\n' "$line" || die 'Could not stage the forwarding rules.'
+        done < "$rules" > "$staged" || die 'Could not stage the forwarding rules.'
     fi
-    if [[ $action == add ]]; then
+    if [[ $action != add && $old_rule_found == false ]]; then
+        die 'The selected rule is missing or changed. Refresh the list and try again.'
+    fi
+    if [[ $action != remove* ]]; then
         for proto in "${protocols[@]}"; do
-            printf '%s %s %s %s\n' "$proto" "$address" "$public_port" "$peer_port" >> "$staged"
-        done
+            for public_port in "${public_ports[@]}"; do
+                printf '%s %s %s %s\n' "$proto" "$address" "$public_port" "${peer_port:-$public_port}" ||
+                    die 'Could not stage the forwarding rules.'
+            done
+        done >> "$staged" || die 'Could not stage the forwarding rules.'
     fi
     if [[ ! -s $staged ]]; then
         remove_port_service || die 'Could not remove the forwarding service.'
@@ -836,48 +920,65 @@ edit_ports() (
         batch=$(port_batch "$staged") || return 1
         nft -c -f - <<< "$batch" || die 'The firewall rejected the proposed rules.'
     fi
-    install_port_service
-    backup=$(mktemp "$rules.XXXXXX")
+    install_port_service || return 1
+    backup=$(mktemp "$rules.XXXXXX") || die 'Could not stage a backup of the forwarding rules.'
     if [[ -f $rules ]]; then
-        cp -- "$rules" "$backup"
+        cp -- "$rules" "$backup" || die 'Could not back up the forwarding rules.'
     fi
-    mv -fT -- "$staged" "$rules"
+    mv -fT -- "$staged" "$rules" || die 'Could not save the forwarding rules.'
     if ! systemctl daemon-reload || ! systemctl enable "$port_service" ||
        { systemctl is-active --quiet "$service" && ! systemctl reload-or-restart "$port_service"; }; then
         if [[ -s $backup ]]; then
-            mv -fT -- "$backup" "$rules"
+            mv -fT -- "$backup" "$rules" || die "Could not restore the previous rules. Check $rules."
         else
             rm -f -- "$rules"
             remove_port_service || true
         fi
         die 'Could not activate port forwarding. Check the service logs.'
     fi
-    ports_list
+    if [[ $action == remove* ]]; then
+        printf 'Port forward removed.\n'
+    else
+        printf 'Port forwarding saved.\n'
+    fi
 )
 
 prompt_port_rule() {
-    local action=$1 protocol address public_port peer_port default_address addresses
+    local action=$1 selected=${2-} protocol address public_port peer_port addresses
+    local default_protocol=both default_address='' default_port='' default_peer_port=''
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
-    if read_tunnel && ipv4 "$tunnel_local"; then
+    if [[ $action == replace ]]; then
+        read -r default_protocol default_address default_port default_peer_port <<< "$selected"
+    elif read_port_endpoints && ipv4 "$tunnel_local"; then
         default_address=$tunnel_local
     else
         addresses=$(host_addresses -4)
         default_address=${addresses%%,*}
     fi
-    read -r -p 'Protocol (tcp/udp/both) [both]: ' protocol || return 0
+    read -r -p "Protocol (tcp/udp/both) [$default_protocol]: " protocol || return 0
     read -r -p "Listen IPv4${default_address:+ [$default_address]}: " address || return 0
-    read -r -p 'Incoming port: ' public_port || return 0
-    if [[ $action == add ]]; then
-        read -r -p "Port on the peer [$public_port]: " peer_port || return 0
-        edit_ports add "${protocol:-both}" "${address:-$default_address}" "$public_port" "${peer_port:-$public_port}"
+    if [[ $action == replace ]]; then
+        read -r -p "Incoming port [$default_port]: " public_port || return 0
     else
-        edit_ports remove "${protocol:-both}" "${address:-$default_address}" "$public_port"
+        read -r -p 'Incoming port(s), comma-separated: ' public_port || return 0
+    fi
+    public_port=${public_port:-$default_port}
+    local -a args=("${protocol:-$default_protocol}" "${address:-$default_address}" "$public_port")
+    if [[ $public_port != *,* && -n $public_port ]]; then
+        default_peer_port=${default_peer_port:-$public_port}
+        read -r -p "Port on the peer [$default_peer_port]: " peer_port || return 0
+        args+=("${peer_port:-$default_peer_port}")
+    fi
+    if [[ $action == replace ]]; then
+        edit_ports replace "$selected" "${args[@]}"
+    else
+        edit_ports add "${args[@]}"
     fi
 }
 
 offer_port_forwarding() {
     local answer
-    read -r -p 'Forward a TCP/UDP port to the tunnel peer? [y/N] ' answer || return 0
+    read -r -p 'Forward TCP/UDP ports to the tunnel peer? [y/N] ' answer || return 0
     case ${answer,,} in
         y|yes) prompt_port_rule add ;;
         *) return 0 ;;
@@ -889,14 +990,41 @@ ports_menu() {
         ports_list
         return
     fi
-    local choice
-    ports_list
-    printf '  1  Add or edit a port forward   2  Remove a rule   0  Back\n'
-    read -r -p 'Select: ' choice || return 0
-    case $choice in
-        1) prompt_port_rule add ;;
-        2) prompt_port_rule remove ;;
-    esac
+    local choice number rule answer
+    local -a rules
+    while true; do
+        rules=()
+        if [[ -s $ports_dir/$interface.rules ]]; then
+            mapfile -t rules < "$ports_dir/$interface.rules"
+        fi
+        ports_list --snapshot "${rules[@]}"
+        printf '\n  1  Add ports   2  Edit by number   3  Remove by number   4  Refresh   0  Back\n'
+        read -r -p 'Select: ' choice || return 0
+        case $choice in
+            0) return 0 ;;
+            1) prompt_port_rule add || true ;;
+            2|3)
+                if (( ${#rules[@]} == 0 )); then continue; fi
+                read -r -p 'Rule number (Enter to cancel): ' number || return 0
+                if [[ -z $number ]]; then continue; fi
+                if [[ ! $number =~ ^[1-9][0-9]{0,5}$ ]] || (( number > ${#rules[@]} )); then
+                    printf 'Choose a rule from the list.\n'
+                    continue
+                fi
+                rule=${rules[number-1]}
+                if [[ $choice == 2 ]]; then
+                    prompt_port_rule replace "$rule" || true
+                else
+                    read -r -p "Remove rule $number? [y/N] " answer || return 0
+                    if [[ ${answer,,} == y || ${answer,,} == yes ]]; then
+                        edit_ports remove-selected "$rule" || true
+                    fi
+                fi
+                ;;
+            4) ;;
+            *) printf 'Choose an option from the menu.\n' ;;
+        esac
+    done
 }
 
 install_service() (
