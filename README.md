@@ -59,16 +59,17 @@ Choose an action, then enter the tunnel number when prompted.
 
 ## Port forwarding
 
-After setup or a dashboard start succeeds at pinging the peer, you can add a TCP, UDP, or combined port forward. You can also open **6 Port forwarding** at any time to view, add, or remove rules for a tunnel.
+After setup or a dashboard start succeeds at pinging the peer, the script offers to forward TCP, UDP, or both. Open **6 Port forwarding** and select a tunnel to see its numbered rules. **Active** means the tunnel is up and both NAT rules are loaded in the kernel. Choose **Edit by number** to change a rule, **Remove by number** to delete it, or **Refresh** to check its current status. TCP and UDP are listed separately so you can manage them independently.
 
-Run the port forwarding setup on the server that receives incoming traffic. Choose one of its assigned IPv4 addresses and the incoming port. The script forwards to the peer's private tunnel IPv4. Press Enter to use the same destination port, or enter a different port on the peer.
+Run the port forwarding setup on the server that receives incoming traffic. Choose one of its assigned IPv4 addresses and enter one port or a comma-separated list such as `80,443,8443`. The script forwards to the peer's private tunnel IPv4. A list keeps the same port numbers on the peer. For one port, you can also enter a different destination port.
 
 Port forwarding requires `nftables` on the receiving server. The tunnel saves the rules and loads them when it starts. Allow the incoming IPv4 traffic in your provider firewall and allow forwarding to the tunnel in your host firewall. The peer sees connections from the receiving server's private tunnel IPv4 so replies return over the tunnel. Test the forwarded port from another machine.
 
 ```bash
 # Send TCP and UDP on port 8443 to port 443 on the other end of tunnel 2.
 sudo bash gre-tunnel.sh --peer 2 port-add both 192.0.2.10 8443 443
-bash gre-tunnel.sh --peer 2 ports
+sudo bash gre-tunnel.sh --peer 2 port-add udp 192.0.2.10 51820,51821
+sudo bash gre-tunnel.sh --peer 2 ports
 sudo bash gre-tunnel.sh --peer 2 port-remove both 192.0.2.10 8443
 ```
 
