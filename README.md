@@ -14,7 +14,7 @@ curl -fsSLo gre-tunnel.sh 'https://raw.githubusercontent.com/majicplay/gre-tunne
 
 If you already have the file on the server, run `sudo bash gre-tunnel.sh`.
 
-Choose **8 Update script** to download and check the latest dashboard script from GitHub. It replaces the local file and saves the previous version as `gre-tunnel.sh.previous` before reopening the dashboard. Run this on each server where you keep a copy.
+Choose **7 Update script** to download and check the latest dashboard script from GitHub. It replaces the local file and saves the previous version as `gre-tunnel.sh.previous` before reopening the dashboard. Run this on each server where you keep a copy.
 
 To refresh the services for existing tunnels, run `sudo bash gre-tunnel.sh upgrade`. The upgrade uses your saved tunnel numbers and addresses.
 
@@ -53,36 +53,34 @@ Choose an action, then enter the tunnel number when prompted.
 
 | Menu | What it shows or changes |
 | --- | --- |
-| **3 Ping peer** | Three pings to the tunnel peer, with packet loss and latency. |
-| **4 Tunnel controls** | Start, stop, restart, or view service logs. |
-| **5 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
-| **6 Remove tunnel** | Remove the tunnel and its services on this server. |
-| **7 Update server** | Run APT update, upgrade, full-upgrade, and autoremove on the current server after confirmation. |
-| **8 Update script** | Download and replace the saved dashboard script. |
-| **M → 1 Details** | View the tunnel's endpoints and private IP addresses. |
-| **M → 2 Bandwidth** | View live RX/TX rates and interface totals. |
-| **M → 3 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
-| **M → 4 Benchmark (Bench.sh)** | Test server disk and network performance. |
-| **M → 5 Cloudflare WARP (warp-yg)** | Open the upstream WARP setup tool. |
-| **M → 8 Media IP Check** | Check regional media availability in English. |
-| **M → 6 DNS settings** | Choose a DNS preset, test a lookup, or remove the script's DNS override. |
-| **M → 7 LightKnightBBR** | Install or open LightKnightBBR. |
+| **3 Tunnel controls** | Start, stop, restart, or view service logs. Choose **5 Details** for tunnel addresses or **6 Ping peer** for packet loss and latency. |
+| **4 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
+| **5 Remove tunnel** | Remove the tunnel and its services on this server. |
+| **6 Update server** | Run APT update, upgrade, full-upgrade, and autoremove on the current server after confirmation. |
+| **7 Update script** | Download and replace the saved dashboard script. |
+| **M → 1 Bandwidth** | View live RX/TX rates and interface totals. |
+| **M → 2 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
+| **M → 3 Benchmark (Bench.sh)** | Test server disk and network performance. |
+| **M → 4 Cloudflare WARP (warp-yg)** | Open the upstream WARP setup tool. |
+| **M → 5 DNS settings** | Choose a DNS preset, test a lookup, or remove the script's DNS override. |
+| **M → 6 LightKnightBBR** | Install or open LightKnightBBR. |
+| **M → 7 Media IP Check** | Check regional media availability in English. |
 
-**Link up** indicates that the local tunnel interface is up. Use **3 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
+**Link up** indicates that the local tunnel interface is up. Use **3 Tunnel controls → 6 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
 
-While the main menu is idle, the tunnel cards refresh about every 10 seconds and show the latest ping to the peer's private tunnel IPv4. The header shows when the dashboard last refreshed. Basic terminals append a plain-text view rather than clearing the screen. **Ports** lists unique incoming port numbers from saved rules. Open **5 Port forwarding** to see the protocols, addresses, and loaded rule status.
+While the main menu is idle, the tunnel cards refresh about every 10 seconds and show the latest ping to the peer's private tunnel IPv4. The header shows when the dashboard last refreshed. Basic terminals append a plain-text view rather than clearing the screen. **Ports** lists unique incoming port numbers from saved rules. Open **4 Port forwarding** to see the protocols, addresses, and loaded rule status.
 
 The dashboard asks [IPinfo](https://ipinfo.io/) for the ISP, city, region, and country of the server's public outgoing IP once per launch. The location is an estimate. Unavailable fields are hidden, and the lookup times out after two seconds.
 
 ### Server DNS
 
-Open **M → 6 DNS settings** on each server you want to configure. Choose [Quad9](https://quad9.net/service/service-addresses-and-features/) for malware blocking, [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) for standard DNS without filtering, or [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using). Which resolver responds fastest depends on the server's network.
+Open **M → 5 DNS settings** on each server you want to configure. Choose [Quad9](https://quad9.net/service/service-addresses-and-features/) for malware blocking, [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) for standard DNS without filtering, or [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using). Which resolver responds fastest depends on the server's network.
 
 The presets require Ubuntu's `systemd-resolved` stub resolver. The script saves a system-wide drop-in, reloads the resolver with a service restart, and tests a lookup of `example.com`. If the check fails, it restores the previous settings. **Restore previous DNS setup** removes the script's drop-in so the server uses its other resolver settings again. Domain-specific DNS routes can still take precedence. [Ubuntu resolver documentation](https://manpages.ubuntu.com/manpages/noble/man8/systemd-resolved.service.8.html)
 
 ## Port forwarding
 
-After setup or a dashboard start succeeds at pinging the peer, the script offers to forward TCP, UDP, or both. Open **5 Port forwarding** and select a tunnel to see its numbered rules. **Active** means the tunnel is up and both NAT rules are loaded in the kernel. Choose **Edit by number** to change a rule, **Remove by number** to delete it, or **Refresh** to check its current status. TCP and UDP are listed separately so you can manage them independently.
+After setup or a dashboard start succeeds at pinging the peer, the script offers to forward TCP, UDP, or both. Open **4 Port forwarding** and select a tunnel to see its numbered rules. **Active** means the tunnel is up and both NAT rules are loaded in the kernel. Choose **Edit by number** to change a rule, **Remove by number** to delete it, or **Refresh** to check its current status. TCP and UDP are listed separately so you can manage them independently.
 
 Run the port forwarding setup on the server that receives incoming traffic. Choose one of its assigned IPv4 addresses and enter one port or a comma-separated list such as `80,443,8443`. The script forwards to the peer's private tunnel IPv4. A list keeps the same port numbers on the peer. For one port, you can also enter a different destination port.
 
@@ -165,8 +163,8 @@ CAKE helps when the cap moves the bottleneck queue onto the tunnel interface. Co
 
 ## LightKnightBBR
 
-Open **M → 7 LightKnightBBR** to install or launch the upstream tool. The dashboard verifies the installer against a pinned checksum. The installer downloads the current upstream release. Configure congestion control inside the LightKnightBBR menu. [LightKnightBBR](https://github.com/kalilovers/LightKnightBBR)
+Open **M → 6 LightKnightBBR** to install or launch the upstream tool. The dashboard verifies the installer against a pinned checksum. The installer downloads the current upstream release. Configure congestion control inside the LightKnightBBR menu. [LightKnightBBR](https://github.com/kalilovers/LightKnightBBR)
 
 ## Benchmark, WARP, and Media IP Check
 
-**M → 4** runs Bench.sh without root privileges in a temporary directory under `/var/tmp`. This tests the filesystem hosting that directory and uses network bandwidth. **M → 5** opens the third-party warp-yg Cloudflare WARP tool as root. Its setup can change routes and interrupt SSH. **M → 8** runs RegionRestrictionCheck in English (`-E en`) without root privileges. These tools launch when selected. The dashboard verifies the downloaded entry script, and the upstream tools may download additional files while running. [Bench.sh](https://bench.sh/) · [warp-yg](https://github.com/yonggekkk/warp-yg) · [RegionRestrictionCheck](https://github.com/lmc999/RegionRestrictionCheck)
+**M → 3** runs Bench.sh without root privileges in a temporary directory under `/var/tmp`. This tests the filesystem hosting that directory and uses network bandwidth. **M → 4** opens the third-party warp-yg Cloudflare WARP tool as root. Its setup can change routes and interrupt SSH. **M → 7** runs RegionRestrictionCheck in English (`-E en`) without root privileges. These tools launch when selected. The dashboard verifies the downloaded entry script, and the upstream tools may download additional files while running. [Bench.sh](https://bench.sh/) · [warp-yg](https://github.com/yonggekkk/warp-yg) · [RegionRestrictionCheck](https://github.com/lmc999/RegionRestrictionCheck)
