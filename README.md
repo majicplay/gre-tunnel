@@ -12,6 +12,8 @@ curl -fsSLo gre-tunnel.sh 'https://raw.githubusercontent.com/majicplay/gre-tunne
 
 If you already have the file on the server, run `sudo bash gre-tunnel.sh`.
 
+Choose **8 Update script** to download and check the latest dashboard script from GitHub. It replaces the local file and saves the previous version as `gre-tunnel.sh.previous` before reopening the dashboard. Run this on each server where you keep a copy.
+
 To refresh the services for existing tunnels, choose **M → 4 Restore saved tunnels**. The upgrade uses your saved tunnel numbers and addresses.
 
 ## Add an Iran server
@@ -54,6 +56,7 @@ Choose an action, then enter the tunnel number when prompted.
 | **5 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
 | **6 Remove tunnel** | Remove the tunnel and its services on this server. |
 | **7 Update server** | Run APT update, upgrade, full-upgrade, and autoremove on the current server after confirmation. |
+| **8 Update script** | Download and replace the saved dashboard script. |
 | **M → 1 Details** | View the tunnel's endpoints and private IP addresses. |
 | **M → 2 Bandwidth** | View live RX/TX rates and interface totals. |
 | **M → 3 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
