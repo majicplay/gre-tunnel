@@ -64,11 +64,13 @@ Choose an action, then enter the tunnel number when prompted.
 | **M → 3 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
 | **M → 4 Benchmark (Bench.sh)** | Test server disk and network performance. |
 | **M → 5 Cloudflare WARP (warp-yg)** | Open the upstream WARP setup tool. |
+| **M → 8 Media IP Check** | Check regional media availability in English. |
 | **M → 6 DNS settings** | Choose a DNS preset, test a lookup, or remove the script's DNS override. |
+| **M → 7 LightKnightBBR** | Install or open LightKnightBBR. |
 
 **Link up** indicates that the local tunnel interface is up. Use **3 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
 
-The dashboard asks [IPinfo](https://ipinfo.io/) for the network operator of the server's public outgoing IP once per launch. The ISP line is hidden if the lookup fails or takes more than two seconds.
+The dashboard asks [IPinfo](https://ipinfo.io/) for the ISP, city, region, and country of the server's public outgoing IP once per launch. The location is an estimate. Unavailable fields are hidden, and the lookup times out after two seconds.
 
 ### Server DNS
 
@@ -161,8 +163,8 @@ CAKE helps when the cap moves the bottleneck queue onto the tunnel interface. Co
 
 ## LightKnightBBR
 
-Open **M → 7 LightKnightBBR** to install or launch the upstream tool. The dashboard verifies the installer against a pinned checksum. After confirmation, the installer downloads the current upstream release. Configure congestion control inside the LightKnightBBR menu. [LightKnightBBR](https://github.com/kalilovers/LightKnightBBR)
+Open **M → 7 LightKnightBBR** to install or launch the upstream tool. The dashboard verifies the installer against a pinned checksum. The installer downloads the current upstream release. Configure congestion control inside the LightKnightBBR menu. [LightKnightBBR](https://github.com/kalilovers/LightKnightBBR)
 
-## Benchmark and WARP
+## Benchmark, WARP, and Media IP Check
 
-**M → 4** runs Bench.sh without root privileges in a temporary directory under `/var/tmp`. This tests the filesystem hosting that directory and uses network bandwidth. **M → 5** opens the third-party warp-yg Cloudflare WARP tool as root. Its setup can change routes and interrupt SSH. Both actions ask before launching and verify the downloaded entry script. The upstream tools may download additional files while running. [Bench.sh](https://bench.sh/) · [warp-yg](https://github.com/yonggekkk/warp-yg)
+**M → 4** runs Bench.sh without root privileges in a temporary directory under `/var/tmp`. This tests the filesystem hosting that directory and uses network bandwidth. **M → 5** opens the third-party warp-yg Cloudflare WARP tool as root. Its setup can change routes and interrupt SSH. **M → 8** runs RegionRestrictionCheck in English (`-E en`) without root privileges. These tools launch when selected. The dashboard verifies the downloaded entry script, and the upstream tools may download additional files while running. [Bench.sh](https://bench.sh/) · [warp-yg](https://github.com/yonggekkk/warp-yg) · [RegionRestrictionCheck](https://github.com/lmc999/RegionRestrictionCheck)
