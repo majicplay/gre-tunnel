@@ -1310,9 +1310,12 @@ ui_text() {
     if [[ ${ui_color:-} == true ]]; then
         case "$1:$label" in
             heading:*) color=$'\e[1;36m' ;;
-            'status:Link up'|status:Active|status:Enabled) color=$'\e[1;32m' ;;
-            'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Unverified)
+            muted:*) color=$'\e[2m' ;;
+            good:*|'status:Link up'|status:Active|status:Enabled) color=$'\e[1;32m' ;;
+            down:*|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Unverified)
                 color=$'\e[1;33m' ;;
+            mode:GRE) color=$'\e[1;34m' ;;
+            mode:VXLAN) color=$'\e[1;35m' ;;
         esac
     fi
     if [[ -n $color ]]; then
@@ -1347,21 +1350,19 @@ dashboard() {
     local network_info=$1
     shift
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
-    local ipv4_forward ipv6_forward
+    local ipv4_forward ipv6_forward up=0 total up_segments up_bar down_bar
+    local -a rows=()
     host_ipv4=$(host_addresses -4)
     host_ipv6=$(host_addresses -6)
     ipv4_forward=$(forwarding_state net.ipv4.ip_forward)
     ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
-    printf '\n%s  /  %s\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}"
-    printf '  IPv4  %s\n  IPv6  %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}"
+    printf '\n%s\n' "$(ui_text heading 'TUNNEL DASHBOARD')"
+    printf '%s\n' "$(ui_text muted '========================================')"
+    printf '\n%s  %s\n' "$(ui_text heading SERVER)" "${HOSTNAME:-Unknown}"
+    printf '  IPv4      %s\n  IPv6      %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}"
     if [[ -n $network_info ]]; then printf '%s\n' "$network_info"; fi
-    printf '  IP forwarding  IPv4 %s  |  IPv6 %s\n' \
+    printf '  Forward   IPv4 %s  |  IPv6 %s\n' \
         "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
-    printf '\n%s (%s)\n' "$(ui_text heading Tunnels)" "$#"
-    if (( $# == 0 )); then
-        printf '  No tunnels yet. Choose 1 on Kharej or 2 on Iran.\n'
-        return 0
-    fi
     for number in "$@"; do
         data=$(
             if [[ $number != legacy ]]; then
@@ -1369,14 +1370,34 @@ dashboard() {
             fi
             tunnel_info
         ) || continue
+        rows+=("$data")
+        read -r label state _ <<< "$data"
+        if [[ $state == Connected ]]; then ((up += 1)); fi
+    done
+    total=${#rows[@]}
+    printf '\n%s  %s\n' "$(ui_text heading TUNNELS)" "$(ui_text muted "$total total")"
+    if (( total == 0 )); then
+        printf '  No tunnels yet. Choose 1 on Kharej or 2 on Iran.\n'
+        return 0
+    fi
+    up_segments=$(( (12 * up + total / 2) / total ))
+    if (( up > 0 && up_segments == 0 )); then up_segments=1; fi
+    if (( up < total && up_segments == 12 )); then up_segments=11; fi
+    printf -v up_bar '%*s' "$up_segments" ''
+    printf -v down_bar '%*s' "$((12 - up_segments))" ''
+    printf '  [%s%s]  %s  /  %s\n' \
+        "$(ui_text good "${up_bar// /#}")" "$(ui_text down "${down_bar// /-}")" \
+        "$(ui_text good "$up up")" "$(ui_text down "$((total - up)) down")"
+    for data in "${rows[@]}"; do
         read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
         case $state in
             Connected) state='Link up' ;;
             *) state='Link down' ;;
         esac
-        printf '\n  #%-6s %-5s  %s  |  Boot %s\n' "$label" "$mode" \
-            "$(ui_text status "$state")" "$boot"
-        printf '    Endpoint   %s\n    Tunnel IP  %s -> %s\n' "$remote_address" "$inside_local" "$inside_peer"
+        printf '\n  %s   %s   %s\n' "$(ui_text heading "#$label")" "$(ui_text mode "$mode")" \
+            "$(ui_text status "$state")"
+        printf '    %-10s %s\n    %-10s %s -> %s\n    %-10s %s\n' \
+            'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
     done
 }
 
