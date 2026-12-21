@@ -42,6 +42,7 @@ Usage:
   sudo bash gre-tunnel.sh port-remove {tcp|udp|both} LISTEN_IPV4 PORT
   sudo bash gre-tunnel.sh forwarding [4|6]
   sudo bash gre-tunnel.sh upgrade
+  sudo bash gre-tunnel.sh update-script
   sudo bash gre-tunnel.sh start
   sudo bash gre-tunnel.sh restart
   sudo bash gre-tunnel.sh logs
@@ -1376,6 +1377,36 @@ update_server() {
     printf '\nServer update complete.\n'
 }
 
+update_script() (
+    local current download='' backup=''
+    local url=https://raw.githubusercontent.com/majicplay/gre-tunnel/main/gre-tunnel.sh
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to update the script.'
+    command -v curl >/dev/null || die 'Install curl to download script updates.'
+    current=$(realpath -e -- "${BASH_SOURCE[0]}") || die 'Save gre-tunnel.sh as a local file before updating it.'
+    [[ -f $current && -r $current ]] || die 'Run the update from your saved script file.'
+    lock_changes /run/gre-tunnel-update.lock || die 'Could not lock the script update.'
+    trap 'rm -f -- "$download" "$backup"' EXIT
+    download=$(mktemp -- "$current.update.XXXXXX") || die 'Could not stage the download.'
+    printf 'Downloading gre-tunnel.sh from majicplay/gre-tunnel...\n'
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
+    if ! grep -Fxq '#!/usr/bin/env bash' "$download" || ! grep -Fxq 'owner=gre-tunnel.sh' "$download" ||
+       ! grep -Fxq 'menu() {' "$download" || ! "$BASH" -n "$download"; then
+        die 'The downloaded file failed validation.'
+    fi
+    if cmp -s -- "$current" "$download"; then
+        printf 'The script is already up to date.\n'
+        return 0
+    fi
+    backup=$(mktemp -- "$current.backup.XXXXXX") || die 'Could not prepare a backup.'
+    cp -p -- "$current" "$backup" || die 'Could not back up the current script.'
+    chown --reference="$current" -- "$download" && chmod --reference="$current" -- "$download" ||
+        die 'Could not preserve the script ownership and permissions.'
+    mv -fT -- "$backup" "$current.previous" || die 'Could not save the backup.'
+    mv -fT -- "$download" "$current" || die 'Could not replace the script.'
+    printf 'Updated %s\nBackup saved to %s.previous\n' "$current" "$current"
+)
+
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result notice='' ui_color=''
@@ -1394,6 +1425,7 @@ menu() {
   5  Port forwarding
   6  Remove tunnel
   7  Update server
+  8  Update script
   M  More actions
   0  Exit
 EOF
@@ -1407,6 +1439,7 @@ EOF
             5) choice=ports ;;
             6) choice=remove ;;
             7) choice=update-server ;;
+            8) choice=update-script ;;
             m)
                 printf '\n%s\n' "$(ui_text heading 'More actions')"
                 cat <<'EOF'
@@ -1460,6 +1493,7 @@ EOF
                 esac
                 ;;
             restore) args=(upgrade) ;;
+            update-script) args=(update-script) ;;
             update-server)
                 printf '\nUpdate packages on %s. APT may remove packages during the upgrade and cleanup.\n' "${HOSTNAME:-this server}"
                 read -r -p 'Start server update? [y/N] ' action || return 0
@@ -1467,7 +1501,7 @@ EOF
                 args=(update-server)
                 ;;
         esac
-        if [[ $choice != update-server && $choice != forwarding && $choice != restore ]]; then
+        if [[ $choice != update-server && $choice != update-script && $choice != forwarding && $choice != restore ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -1507,6 +1541,9 @@ EOF
         if [[ $choice != ports || $result != 0 ]]; then
             read -r -p 'Press Enter to return to the dashboard. ' action || return 0
         fi
+        if [[ $choice == update-script && $result == 0 ]]; then
+            exec "$BASH" "${BASH_SOURCE[0]}"
+        fi
     done
 }
 
@@ -1539,6 +1576,7 @@ case ${1-} in
     _remove-ports) remove_port_table ;;
     forwarding) shift; forwarding "$@" ;;
     update-server) update_server ;;
+    update-script) update_script ;;
     upgrade) upgrade_saved_tunnels ;;
     _speed-server) speed_server ;;
     start|restart) manage_service "$@" ;;
