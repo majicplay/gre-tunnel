@@ -12,6 +12,7 @@ net_dir=/sys/class/net
 sysctl_dir=/etc/sysctl.d
 dns_config=/etc/systemd/resolved.conf.d/90-gre-tunnel-dns.conf
 ports_dir=/etc/gre-tunnel/ports
+names_dir=/etc/gre-tunnel/names
 unit_file=$unit_dir/$service
 speed_unit_file=$unit_dir/$speed_service
 installed_script=$script_dir/$owner
@@ -47,6 +48,9 @@ Usage:
   sudo bash gre-tunnel.sh start
   sudo bash gre-tunnel.sh restart
   sudo bash gre-tunnel.sh logs
+  sudo bash gre-tunnel.sh rename
+  bash gre-tunnel.sh peer-preview
+  sudo bash gre-tunnel.sh edit
   sudo bash gre-tunnel.sh down
   sudo bash gre-tunnel.sh uninstall
 
@@ -469,6 +473,8 @@ remove_interface() {
 }
 
 up() {
+    local check_only=false
+    if [[ ${1-} == --check ]]; then check_only=true; shift; fi
     (( $# == 3 || $# == 5 || $# == 6 || $# == 9 )) || die 'See --help for the up command.'
     local role=$1 local_endpoint=$2 peer_endpoint=$3
     local a_ipv4=${4-$default_a} b_ipv4=${5-$default_b} requested_mtu=${6-auto}
@@ -514,12 +520,13 @@ up() {
         gre-tunnel|gre-iran[0-9]*) die 'The peer endpoint must be reachable outside the managed tunnels.' ;;
     esac
     mtu=$requested_mtu
-    if [[ $mtu == auto ]]; then
+    if [[ $mtu == auto && $check_only == false ]]; then
         mtu=$(auto_mtu "$family" "$local_endpoint" "$peer_endpoint" "$underlay" "$peer_route" "$mode")
     fi
 
-    lock_changes /run/gre-tunnel.lock
+    lock_changes /run/gre-tunnel.lock || die 'Could not lock tunnel changes.'
     assert_unique "$a_ipv4" "$b_ipv4" "$local_endpoint" "$peer_endpoint" "$mode" "$vni" "$vxlan_port" "$family"
+    if [[ $check_only == true ]]; then return 0; fi
     signature="$owner $mode $local_endpoint $peer_endpoint $inner_local $inner_peer"
     if ip link show dev "$interface" >/dev/null 2>&1; then
         [[ $(cat "$net_dir/$interface/ifalias") == "$signature" ]] || die "$interface already exists with a different configuration. Check its details and stop it before reconfiguring."
@@ -1129,6 +1136,144 @@ service_logs() {
     journalctl --unit="$service" --unit="$speed_service" --lines=35 --no-pager
 }
 
+valid_tunnel_name() {
+    local LC_ALL=C pattern='^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,23}$'
+    [[ $1 =~ $pattern && $1 != *' ' ]]
+}
+
+tunnel_name() {
+    local name
+    if IFS= read -r name 2>/dev/null < "$names_dir/$1.name" && valid_tunnel_name "$name"; then
+        printf '%s' "$name"
+    fi
+}
+
+rename_tunnel() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to name tunnels.'
+    local name current staged='' file=$names_dir/$interface.name
+    current=$(tunnel_name "$interface")
+    printf '\nCurrent name: %s\n' "${current:-None}"
+    read -r -p 'New name (up to 24 letters, numbers, spaces, . _ or -; / clears it): ' name || return 0
+    [[ -n $name ]] || return 0
+    [[ $name == / ]] || valid_tunnel_name "$name" || die 'Start the name with a letter or number and omit trailing spaces.'
+    lock_changes /run/gre-tunnel-service.lock
+    tunnel_info >/dev/null || die 'This tunnel no longer exists.'
+    if [[ $name == / ]]; then
+        rm -f -- "$file" || return 1
+        printf 'Tunnel name cleared.\n'
+        return
+    fi
+    install -d -m 0755 -- "$names_dir" || return 1
+    trap 'rm -f -- "$staged"' EXIT
+    staged=$(mktemp -- "$file.XXXXXX") || return 1
+    printf '%s\n' "$name" > "$staged" && chmod 0644 "$staged" && mv -fT -- "$staged" "$file" || return 1
+    printf 'Tunnel name saved.\n'
+)
+
+peer_setup_preview() {
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port peer_role
+    local -a command=(sudo bash gre-tunnel.sh)
+    read_saved_tunnel "$unit_file" || die 'Install the tunnel as a boot service to preview the other end.'
+    case ${saved_role,,} in
+        a|kharej) peer_role=b ;;
+        b|iran) peer_role=a ;;
+        *) die 'The saved tunnel has an unknown server role.' ;;
+    esac
+    if [[ $peer_number != legacy ]]; then command+=(--peer "$peer_number"); fi
+    command+=(install "$peer_role" "$saved_remote" "$saved_local" "$saved_a" "$saved_b" "$saved_mtu")
+    if [[ $saved_type == vxlan ]]; then command+=(vxlan "$saved_vni" "$saved_port"); fi
+    printf '\nPeer setup preview\nRun on the other server from the directory containing gre-tunnel.sh.\n\n'
+    printf '%q ' "${command[@]}"
+    printf '\n'
+}
+
+edit_tunnel() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to edit tunnels.'
+    require_systemd
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local staged='' backup='' rollback=false port_active=false speed_active=false index value answer fragment
+    local -a labels=('Local endpoint' 'Peer endpoint' 'Kharej tunnel IPv4' 'Iran tunnel IPv4' 'MTU' 'Tunnel type (gre/vxlan)')
+    local -a settings args old_args
+    local original
+
+    original=$(cat -- "$unit_file" 2>/dev/null) || die 'Install the tunnel as a boot service before editing it.'
+    read_saved_tunnel "$unit_file" || die 'Could not read the saved tunnel settings.'
+    settings=("$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" "$saved_type")
+    old_args=("$saved_role" "${settings[@]:0:5}")
+    if [[ $saved_type == vxlan ]]; then old_args+=(vxlan "$saved_vni" "$saved_port"); fi
+    printf '\nEdit tunnel #%s\nPress Enter to keep a value. The tunnel will restart when you apply changes.\n' "$peer_number"
+    for index in "${!labels[@]}"; do
+        read -r -p "${labels[index]} [${settings[index]}]: " value || return 0
+        settings[index]=${value:-${settings[index]}}
+    done
+    args=("$saved_role" "${settings[@]:0:5}")
+    case ${settings[5],,} in
+        gre) ;;
+        vxlan)
+            saved_vni=${saved_vni:-$default_vni}
+            saved_port=${saved_port:-$default_vxlan_port}
+            read -r -p "VXLAN VNI [$saved_vni]: " value || return 0
+            args+=(vxlan "${value:-$saved_vni}")
+            read -r -p "VXLAN UDP port [$saved_port]: " value || return 0
+            args+=("${value:-$saved_port}")
+            ;;
+        *) die 'Choose GRE or VXLAN.' ;;
+    esac
+    if [[ ${args[*]} == "${old_args[*]}" ]]; then printf 'No settings changed.\n'; return 0; fi
+    printf 'Apply from a connection that works independently of this tunnel.\n'
+    printf 'The new settings are kept only if the peer replies after restart.\n'
+    read -r -p 'Apply changes? [y/N] ' answer || return 0
+    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+
+    lock_changes /run/gre-tunnel-service.lock
+    lock_changes /run/gre-tunnel-ports.lock
+    managed_file && [[ $(<"$unit_file") == "$original" ]] || die 'Saved settings changed while editing. Reopen the editor.'
+    fragment=$(systemctl show --property=FragmentPath --value "$service") || return 1
+    [[ $fragment == "$unit_file" ]] || die 'The service is loaded from a different path.'
+    systemctl is-active --quiet "$service" || die 'Start the tunnel before applying an edit.'
+    (up --check "${args[@]}") || return 1
+    if systemctl is-active --quiet "$port_service"; then port_active=true; fi
+    if systemctl is-active --quiet "$speed_service"; then speed_active=true; fi
+
+    trap '
+        if [[ $rollback == true ]]; then
+            systemctl stop "$service" || true
+            if cp -p -- "$backup" "$staged" && mv -fT -- "$staged" "$unit_file" &&
+                systemctl daemon-reload && systemctl restart "$service" &&
+                { [[ $port_active == false ]] || systemctl start "$port_service"; } &&
+                { [[ $speed_active == false ]] || systemctl start "$speed_service"; }; then
+                printf "Previous tunnel settings restored and service restarted.\n" >&2
+            else
+                printf "Could not complete rollback. Previous settings are in %s\n" "$backup" >&2
+                backup=""
+            fi
+        fi
+        rm -f -- "$staged" "$backup"
+    ' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    staged=$(mktemp -- "$unit_file.edit.XXXXXX") || return 1
+    backup=$(mktemp -- "$unit_file.rollback.XXXXXX") || return 1
+    cp -p -- "$unit_file" "$backup" || return 1
+    awk -v settings="${args[*]}" '
+        /^ExecStart=.* up / {
+            sub(/ up .*/, " up " settings)
+            replaced++
+        }
+        { print }
+        END { if (replaced != 1) exit 1 }
+    ' "$backup" > "$staged" && chmod --reference="$backup" "$staged" || die 'Could not stage the tunnel configuration.'
+    rollback=true
+    mv -fT -- "$staged" "$unit_file" || return 1
+    systemctl daemon-reload && systemctl restart "$service" &&
+        { [[ $port_active == false ]] || systemctl start "$port_service"; } &&
+        { [[ $speed_active == false ]] || systemctl start "$speed_service"; } &&
+        test_tunnel || die 'The updated tunnel did not pass validation.'
+    rollback=false
+    printf 'Tunnel settings saved.\n'
+)
+
 down() {
     lock_changes /run/gre-tunnel-service.lock
     if managed_file; then
@@ -1154,13 +1299,14 @@ uninstall_service() {
     fi
     if [[ ! -e $unit_file && ! -L $unit_file ]]; then
         remove_interface
+        rm -f -- "$names_dir/$interface.name"
         printf 'No boot service was installed for %s.\n' "$interface"
         return
     fi
     require_systemd
     systemctl disable --now "$service"
     remove_interface
-    rm -f -- "$unit_file" "$installed_script"
+    rm -f -- "$unit_file" "$installed_script" "$names_dir/$interface.name"
     systemctl daemon-reload
     printf '%s was removed.\n' "$service"
 }
@@ -1359,6 +1505,39 @@ sample_dashboard_ping() {
     printf '%s\n' "$result"
 }
 
+record_dashboard_ping() {
+    local history=$1 result=$2 stamp
+    local -a samples=()
+    printf -v stamp '%(%F %T)T' -1
+    if [[ -f $history ]]; then mapfile -t samples < "$history" || return 1; fi
+    if (( ${#samples[@]} >= 30 )); then samples=("${samples[@]: -29}"); fi
+    printf '%s\n' "${samples[@]}" "$stamp | $result" > "$history" || return 1
+    if [[ $result == *' ms' ]]; then printf '%s\n' "$stamp" > "$history.last-reply"; fi
+}
+
+show_dashboard_ping_history() {
+    local history=$1 line replies=0 missed=0 unavailable=0 last_reply='None this session'
+    printf '\nPing history | Tunnel #%s\n' "$peer_number"
+    if [[ -z $history || ! -s $history ]]; then
+        printf 'No samples yet. Leave the dashboard open while the tunnel is up.\n'
+        return 0
+    fi
+    if [[ -f $history.last-reply ]]; then last_reply=$(<"$history.last-reply"); fi
+    while IFS= read -r line; do
+        case $line in
+            *' ms') ((replies += 1)) ;;
+            *' | No reply') ((missed += 1)) ;;
+            *) ((unavailable += 1)) ;;
+        esac
+    done < "$history"
+    printf 'Last reply: %s\n' "$last_reply"
+    if (( replies + missed > 0 )); then
+        printf 'Packet loss: %s%% (%s/%s probes)\n' "$((100 * missed / (replies + missed)))" "$missed" "$((replies + missed))"
+    fi
+    printf 'Unavailable samples: %s\n\n' "$unavailable"
+    tail -n 10 -- "$history"
+}
+
 dashboard_tunnel_activity() {
     local device=$1 result=$2
     local proto address incoming destination extra ports='' rules=$ports_dir/$device.rules
@@ -1411,7 +1590,7 @@ dashboard() {
     shift 2
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
     local ipv4_forward ipv6_forward server_edge device result up=0 total up_segments up_bar down_bar
-    local left_card='' card
+    local left_card='' card name
     local -a rows=()
     local -A probes=()
     host_ipv4=$(host_addresses -4)
@@ -1478,11 +1657,15 @@ dashboard() {
                 else
                     result=$(sample_dashboard_ping "$device" "$inside_peer")
                 fi
+                if [[ -n ${ping_dir:-} ]]; then
+                    record_dashboard_ping "$ping_dir/$device.history" "$result" 2>/dev/null || true
+                fi
                 ;;
             *) state='Link down'; result=$state ;;
         esac
+        name=$(tunnel_name "$device")
         card=$(
-            printf '%s   %s   %s\n' "$(ui_text heading "#$label")" "$(ui_text mode "$mode")" \
+            printf '%s   %s   %s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
                 "$(ui_text status "$state")"
             printf '  %-9s %s\n  %-9s %s -> %s\n  %-9s %s\n' \
                 'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
@@ -1822,7 +2005,16 @@ EOF
             add-kharej) args=(install a) ;;
             add-iran) args=(install b) ;;
             controls)
-                printf '\nTunnel controls\n  1  Start       4  Logs\n  2  Stop        5  Details\n  3  Restart     6  Ping peer\n  0  Back\n'
+                cat <<'EOF'
+
+Tunnel controls
+  1   Start         6   Ping peer
+  2   Stop          7   Rename tunnel
+  3   Restart       8   Ping history
+  4   Logs          9   Peer setup preview
+  5   Details      10   Edit tunnel
+  0   Back
+EOF
                 read -r -p 'Select: ' action || return 0
                 case $action in
                     1) args=(start --offer-ports) ;;
@@ -1831,6 +2023,10 @@ EOF
                     4) args=(logs) ;;
                     5) args=(status brief) ;;
                     6) args=(test) ;;
+                    7) args=(rename) ;;
+                    8) choice=ping-history; args=() ;;
+                    9) args=(peer-preview) ;;
+                    10) args=(edit) ;;
                     *) continue ;;
                 esac
                 ;;
@@ -1893,7 +2089,20 @@ EOF
             fi
         fi
         result=0
-        "$BASH" "${BASH_SOURCE[0]}" "${args[@]}" || result=$?
+        if [[ $choice == ping-history ]]; then
+            (
+                if [[ $number != legacy ]]; then select_peer "$number"; fi
+                show_dashboard_ping_history "${ping_dir:+$ping_dir/$interface.history}"
+            ) || result=$?
+        else
+            "$BASH" "${BASH_SOURCE[0]}" "${args[@]}" || result=$?
+        fi
+        if [[ -n $ping_dir && $result == 0 && $choice == remove ]]; then
+            (
+                if [[ $number != legacy ]]; then select_peer "$number"; fi
+                rm -f -- "$ping_dir/$interface.history" "$ping_dir/$interface.history.last-reply"
+            ) || true
+        fi
         if (( result != 0 )); then
             printf '\nAction failed (exit %s). See the output above.\n' "$result"
         fi
@@ -1945,6 +2154,9 @@ case ${1-} in
     _speed-server) speed_server ;;
     start|restart) manage_service "$@" ;;
     logs) service_logs ;;
+    rename) rename_tunnel ;;
+    peer-preview) peer_setup_preview ;;
+    edit) edit_tunnel ;;
     down) down ;;
     uninstall) uninstall_service ;;
     _remove-interface) remove_interface ;;
