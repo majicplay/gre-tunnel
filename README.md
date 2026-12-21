@@ -62,8 +62,15 @@ Choose an action, then enter the tunnel number when prompted.
 | **M → 3 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
 | **M → 4 Restore saved tunnels** | Refresh and start the saved tunnels. |
 | **M → 5 Refresh dashboard** | Refresh tunnel and forwarding status. |
+| **M → 6 DNS settings** | Choose a DNS preset, test a lookup, or remove the script's DNS override. |
 
 **Link up** indicates that the local tunnel interface is up. Use **3 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
+
+### Server DNS
+
+Open **M → 6 DNS settings** on each server you want to configure. Choose [Quad9](https://quad9.net/service/service-addresses-and-features/) for malware blocking, [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) for standard DNS without filtering, or [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using). Which resolver responds fastest depends on the server's network.
+
+The presets require Ubuntu's `systemd-resolved` stub resolver. The script saves a system-wide drop-in, reloads the resolver with a service restart, and tests a lookup of `example.com`. If the check fails, it restores the previous settings. **Restore previous DNS setup** removes the script's drop-in so the server uses its other resolver settings again. Domain-specific DNS routes can still take precedence. [Ubuntu resolver documentation](https://manpages.ubuntu.com/manpages/noble/man8/systemd-resolved.service.8.html)
 
 ## Port forwarding
 
