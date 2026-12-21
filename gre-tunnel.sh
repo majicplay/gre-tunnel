@@ -1350,18 +1350,18 @@ server_network_info() {
 sample_dashboard_ping() {
     local device=$1 address=$2 sample=$3 result='Unavailable' output code
     local pattern='=[[:space:]]*[0-9.]+/([0-9.]+)/'
-    if output=$(LC_ALL=C ping -4 -n -q -c 1 -W 0.8 -I "$device" "$address" 2>/dev/null); then
+    if output=$(LC_ALL=C timeout -k 1s 2s ping -4 -n -q -c 1 -W 1 -I "$device" "$address" 2>/dev/null); then
         if [[ $output =~ $pattern ]]; then result="${BASH_REMATCH[1]} ms"; fi
     else
         code=$?
-        if (( code == 1 )); then result='No reply'; fi
+        if (( code == 1 || code == 124 || code == 137 )); then result='No reply'; fi
     fi
     printf '%s %s %s\n' "$SECONDS" "$address" "$result" > "$sample.next" &&
         mv -f -- "$sample.next" "$sample"
 }
 
 dashboard_tunnel_activity() {
-    local device=$1 state=$2 peer=$3 result='Link down' sample pid timestamp measured
+    local device=$1 state=$2 peer=$3 result='Link down' sample pid timestamp measured reading
     local proto address incoming destination extra ports='' rules=$ports_dir/$device.rules
     local -A seen_ports=()
     if [[ $state == 'Link up' ]]; then
@@ -1369,12 +1369,13 @@ dashboard_tunnel_activity() {
         if [[ -n ${ping_dir:-} ]]; then
             result='Measuring...'
             sample=$ping_dir/$device
-            if [[ -f $sample ]] && read -r timestamp measured result < "$sample"; then
-                if [[ $measured != "$peer" ]] || (( SECONDS - timestamp > ${dashboard_refresh:-10} + 2 )); then
-                    result='Measuring...'
-                fi
-            fi
             pid=${ping_jobs[$device]:-}
+            if [[ -n $pid ]]; then result='Unavailable'; fi
+            if [[ -f $sample ]] && read -r timestamp measured reading < "$sample" &&
+                [[ $timestamp =~ ^[0-9]+$ && $measured == "$peer" && -n $reading ]] &&
+                (( SECONDS - timestamp <= 2 * ${dashboard_refresh:-10} + 2 )); then
+                result=$reading
+            fi
             if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
                 if [[ -n $pid ]]; then wait "$pid" 2>/dev/null || true; fi
                 sample_dashboard_ping "$device" "$peer" "$sample" >/dev/null 2>&1 &
@@ -1686,12 +1687,11 @@ menu() {
 
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number suggested action result network_info notice='' ui_color='' ping_dir='' pending=''
+    local choice number suggested action result network_info='' notice='' ui_color='' ping_dir='' pending=''
     local dashboard_refresh=10
     local -a args tunnels
     local -A ping_jobs=()
     ui_terminal_style
-    network_info=$(server_network_info)
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
         ping_dir=$(mktemp -d) || ping_dir=''
         trap cleanup_dashboard_pings EXIT
@@ -1699,7 +1699,19 @@ dashboard_menu() (
         trap 'exit 130' INT
         trap 'exit 143' TERM
     fi
+    if [[ -n $ping_dir ]]; then
+        (
+            server_network_info > "$ping_dir/network-info.next" &&
+                mv -f -- "$ping_dir/network-info.next" "$ping_dir/network-info"
+        ) >/dev/null 2>&1 &
+        ping_jobs[network-info]=$!
+    else
+        network_info=$(server_network_info)
+    fi
     while true; do
+        if [[ -n $ping_dir && -f $ping_dir/network-info ]]; then
+            network_info=$(<"$ping_dir/network-info")
+        fi
         mapfile -t tunnels < <(list_tunnels)
         if [[ $ui_color == true || -n $ping_dir ]]; then printf '\e[H\e[2J'; fi
         dashboard "$network_info" "${tunnels[@]}"
