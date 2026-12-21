@@ -10,6 +10,7 @@ unit_dir=/etc/systemd/system
 script_dir=/usr/local/lib/gre-tunnel
 net_dir=/sys/class/net
 sysctl_dir=/etc/sysctl.d
+dns_config=/etc/systemd/resolved.conf.d/90-gre-tunnel-dns.conf
 ports_dir=/etc/gre-tunnel/ports
 unit_file=$unit_dir/$service
 speed_unit_file=$unit_dir/$speed_service
@@ -1377,6 +1378,91 @@ update_server() {
     printf '\nServer update complete.\n'
 }
 
+require_dns_resolver() {
+    require_systemd
+    command -v resolvectl >/dev/null && systemctl is-active --quiet systemd-resolved.service ||
+        die 'DNS settings require an active systemd-resolved service.'
+    [[ $(realpath -e /etc/resolv.conf 2>/dev/null) == /run/systemd/resolve/stub-resolv.conf ]] ||
+        die 'This server uses a different DNS setup. Use its network manager to change DNS.'
+}
+
+change_dns() (
+    local provider=$1 addresses='' staged='' backup='' configured
+    require_dns_resolver
+    lock_changes /run/gre-tunnel-dns.lock || die 'Could not lock DNS settings.'
+    case $provider in
+        Quad9) addresses='9.9.9.9 149.112.112.112' ;;
+        Cloudflare) addresses='1.1.1.1 1.0.0.1' ;;
+        Google) addresses='8.8.8.8 8.8.4.4' ;;
+        restore) ;;
+        *) die 'Unknown DNS preset.' ;;
+    esac
+    if [[ -e $dns_config || -L $dns_config ]]; then
+        managed_file "$dns_config" || die "The DNS drop-in is managed outside this script: $dns_config"
+    elif [[ $provider == restore ]]; then
+        printf 'No DNS override to remove.\n'
+        return 0
+    fi
+    trap 'if [[ -n $staged ]]; then rm -f -- "$staged"; fi; if [[ -n $backup ]]; then rm -f -- "$backup"; fi' EXIT
+    if [[ -f $dns_config ]]; then
+        backup=$(mktemp -- "$dns_config.backup.XXXXXX") || die 'Could not prepare a DNS backup.'
+        cp -p -- "$dns_config" "$backup" || die 'Could not back up DNS settings.'
+    fi
+    if [[ $provider == restore ]]; then
+        rm -- "$dns_config" || die 'Could not remove the DNS override.'
+    else
+        mkdir -p -- "${dns_config%/*}" || die 'Could not create the resolver drop-in directory.'
+        staged=$(mktemp -- "$dns_config.new.XXXXXX") || die 'Could not stage DNS settings.'
+        printf '%s\n# Provider: %s\n[Resolve]\nDNS=\nDNS=%s\nDomains=~.\n' "$unit_marker" "$provider" "$addresses" > "$staged" &&
+            chmod 0644 -- "$staged" && mv -fT -- "$staged" "$dns_config" || die 'Could not save DNS settings.'
+    fi
+    if systemctl restart systemd-resolved.service &&
+       { [[ $provider == restore ]] ||
+         { configured=$(resolvectl dns) && [[ $configured == "Global: $addresses" || $configured == "Global: $addresses"$'\n'* ]]; }; } &&
+       timeout 12s resolvectl query example.com; then
+        printf 'DNS setting applied and lookup passed.\n'
+        return 0
+    fi
+    if [[ -n $backup ]]; then
+        if ! mv -fT -- "$backup" "$dns_config"; then
+            printf 'DNS backup retained at %s\n' "$backup" >&2
+            backup=''
+            die 'Could not restore the previous DNS file.'
+        fi
+    else
+        rm -f -- "$dns_config" || die 'Could not remove the failed DNS override.'
+    fi
+    systemctl restart systemd-resolved.service || die 'Previous DNS files restored. The resolver could not restart.'
+    die 'The DNS check failed. Previous DNS settings restored.'
+)
+
+dns_menu() {
+    local choice provider
+    require_dns_resolver
+    printf '\nDNS settings  /  %s\n' "${HOSTNAME:-Unknown}"
+    resolvectl dns || return 1
+    cat <<'EOF'
+
+  1  Quad9       9.9.9.9 / 149.112.112.112  (malware blocking)
+  2  Cloudflare  1.1.1.1 / 1.0.0.1
+  3  Google      8.8.8.8 / 8.8.4.4
+  4  Test current DNS
+  5  Restore previous DNS setup
+  0  Back
+EOF
+    read -r -p 'Select: ' choice || return 0
+    case $choice in
+        1) provider=Quad9 ;;
+        2) provider=Cloudflare ;;
+        3) provider=Google ;;
+        4) timeout 12s resolvectl query example.com; return $? ;;
+        5) provider=restore ;;
+        0|'') return 0 ;;
+        *) die 'Choose a DNS option from the menu.' ;;
+    esac
+    change_dns "$provider"
+}
+
 update_script() (
     local current download='' backup=''
     local url=https://raw.githubusercontent.com/majicplay/gre-tunnel/main/gre-tunnel.sh
@@ -1448,6 +1534,7 @@ EOF
   3  IP forwarding
   4  Restore saved tunnels
   5  Refresh dashboard
+  6  DNS settings
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -1457,6 +1544,7 @@ EOF
                     3) choice=forwarding ;;
                     4) choice=restore ;;
                     5|r|0|'') continue ;;
+                    6) choice=dns ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
                 ;;
@@ -1493,6 +1581,7 @@ EOF
                 esac
                 ;;
             restore) args=(upgrade) ;;
+            dns) args=(dns-menu) ;;
             update-script) args=(update-script) ;;
             update-server)
                 printf '\nUpdate packages on %s. APT may remove packages during the upgrade and cleanup.\n' "${HOSTNAME:-this server}"
@@ -1501,7 +1590,7 @@ EOF
                 args=(update-server)
                 ;;
         esac
-        if [[ $choice != update-server && $choice != update-script && $choice != forwarding && $choice != restore ]]; then
+        if [[ $choice != update-server && $choice != update-script && $choice != forwarding && $choice != restore && $choice != dns ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -1575,6 +1664,7 @@ case ${1-} in
     _apply-ports) apply_port_rules ;;
     _remove-ports) remove_port_table ;;
     forwarding) shift; forwarding "$@" ;;
+    dns-menu) dns_menu ;;
     update-server) update_server ;;
     update-script) update_script ;;
     upgrade) upgrade_saved_tunnels ;;
