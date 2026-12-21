@@ -1387,41 +1387,55 @@ menu() {
         dashboard "${tunnels[@]}"
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
-  1 / 2  Add on Kharej / Iran
-      4  Ping peer
-      5  Tunnel controls
-      6  Port forwarding
-      7  Update server
-      9  Remove tunnel
-      M  More actions
-      0  Exit
+  1  Add on Kharej
+  2  Add on Iran
+  3  Ping peer
+  4  Tunnel controls
+  5  Port forwarding
+  6  Remove tunnel
+  7  Update server
+  M  More actions
+  0  Exit
 EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
         read -r -p 'Select: ' choice || return 0
-        if [[ ${choice,,} == m ]]; then
-            printf '\n%s\n' "$(ui_text heading 'More actions')"
-            cat <<'EOF'
-   3  Details
-   R  Refresh dashboard
-   8  Bandwidth
-  10  IP forwarding
-  11  Restore saved tunnels
-   0  Back
+        case ${choice,,} in
+            1) choice=add-kharej ;;
+            2) choice=add-iran ;;
+            3) choice=ping ;;
+            4) choice=controls ;;
+            5) choice=ports ;;
+            6) choice=remove ;;
+            7) choice=update-server ;;
+            m)
+                printf '\n%s\n' "$(ui_text heading 'More actions')"
+                cat <<'EOF'
+  1  Details
+  2  Bandwidth
+  3  IP forwarding
+  4  Restore saved tunnels
+  5  Refresh dashboard
+  0  Back
 EOF
-            read -r -p 'Select: ' choice || return 0
-            case ${choice,,} in
-                r) continue ;;
-                3|8|10|11) ;;
-                0|'') continue ;;
-                *) notice='Choose an option from More actions.'; continue ;;
-            esac
-        fi
+                read -r -p 'Select: ' choice || return 0
+                case ${choice,,} in
+                    1) choice=details ;;
+                    2) choice=bandwidth ;;
+                    3) choice=forwarding ;;
+                    4) choice=restore ;;
+                    5|r|0|'') continue ;;
+                    *) notice='Choose an option from More actions.'; continue ;;
+                esac
+                ;;
+            0) return ;;
+            *) notice='Choose an option from the menu.'; continue ;;
+        esac
         case $choice in
-            1) args=(install a) ;;
-            2) args=(install b) ;;
-            3) args=(status brief) ;;
-            4) args=(test) ;;
-            5)
+            add-kharej) args=(install a) ;;
+            add-iran) args=(install b) ;;
+            details) args=(status brief) ;;
+            ping) args=(test) ;;
+            controls)
                 printf '\nTunnel controls\n  1  Start   2  Stop   3  Restart   4  Logs   0  Back\n'
                 read -r -p 'Select: ' action || return 0
                 case $action in
@@ -1432,10 +1446,10 @@ EOF
                     *) continue ;;
                 esac
                 ;;
-            6) args=(ports-menu) ;;
-            8) args=(bandwidth) ;;
-            9) args=(uninstall) ;;
-            10)
+            ports) args=(ports-menu) ;;
+            bandwidth) args=(bandwidth) ;;
+            remove) args=(uninstall) ;;
+            forwarding)
                 printf '\nServer-wide IP forwarding\n  IPv4 %s  |  IPv6 %s\n\n  1  Enable IPv4   2  Enable IPv6   0  Back\n' \
                     "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
                 read -r -p 'Select: ' action || return 0
@@ -1445,18 +1459,16 @@ EOF
                     *) continue ;;
                 esac
                 ;;
-            11) args=(upgrade) ;;
-            7)
+            restore) args=(upgrade) ;;
+            update-server)
                 printf '\nUpdate packages on %s. APT may remove packages during the upgrade and cleanup.\n' "${HOSTNAME:-this server}"
                 read -r -p 'Start server update? [y/N] ' action || return 0
                 [[ ${action,,} == y || ${action,,} == yes ]] || continue
                 args=(update-server)
                 ;;
-            0) return ;;
-            *) notice='Choose an option from the menu.'; continue ;;
         esac
-        if [[ $choice != 7 && $choice != 10 && $choice != 11 ]]; then
-            if [[ $choice == 1 || $choice == 2 ]]; then
+        if [[ $choice != update-server && $choice != forwarding && $choice != restore ]]; then
+            if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
                 number=${number:-$suggested}
@@ -1482,7 +1494,7 @@ EOF
                 fi
                 args=(--peer "$number" "${args[@]}")
             fi
-            if [[ $choice == 9 ]]; then
+            if [[ $choice == remove ]]; then
                 read -r -p "Remove tunnel $number from this server? [y/N] " action || return 0
                 [[ ${action,,} == y || ${action,,} == yes ]] || continue
             fi
@@ -1492,7 +1504,7 @@ EOF
         if (( result != 0 )); then
             printf '\nAction failed (exit %s). See the output above.\n' "$result"
         fi
-        if [[ $choice != 6 || $result != 0 ]]; then
+        if [[ $choice != ports || $result != 0 ]]; then
             read -r -p 'Press Enter to return to the dashboard. ' action || return 0
         fi
     done
