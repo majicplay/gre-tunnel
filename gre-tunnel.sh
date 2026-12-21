@@ -1360,10 +1360,10 @@ sample_dashboard_ping() {
 }
 
 dashboard_tunnel_activity() {
-    local device=$1 peer=$2 result=$3
+    local device=$1 result=$2
     local proto address incoming destination extra ports='' rules=$ports_dir/$device.rules
     local -A seen_ports=()
-    printf '    %-11s %s\n' 'Ping' "$(ui_text status "$result")"
+    printf '  %-9s %s\n' 'Ping' "$(ui_text status "$result")"
     if [[ -s $rules ]]; then
         while read -r proto address incoming destination extra; do
             [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$incoming" &&
@@ -1373,14 +1373,45 @@ dashboard_tunnel_activity() {
             ports+="${ports:+, }$incoming"
         done < "$rules"
     fi
-    printf '    %-11s %s\n' 'Ports' "${ports:-None}"
+    printf '  %-9s %s\n' 'Ports' "${ports:-None}"
+}
+
+print_dashboard_cards() {
+    local columns=$1 left=$2 right=$3 line index left_width=0 right_width=0
+    local color_pattern=$'\e''\[[0-9;]*m'
+    local -a left_lines right_lines left_lengths=()
+    if [[ -z $right ]]; then
+        printf '\n%s\n' "$left"
+        return
+    fi
+    mapfile -t left_lines <<< "$left"
+    mapfile -t right_lines <<< "$right"
+    # Measure visible characters so the color codes do not affect alignment.
+    for index in "${!left_lines[@]}"; do
+        line=${left_lines[index]}
+        while [[ $line =~ $color_pattern ]]; do line=${line/"${BASH_REMATCH[0]}"/}; done
+        left_lengths[index]=${#line}
+        if (( ${#line} > left_width )); then left_width=${#line}; fi
+        line=${right_lines[index]}
+        while [[ $line =~ $color_pattern ]]; do line=${line/"${BASH_REMATCH[0]}"/}; done
+        if (( ${#line} > right_width )); then right_width=${#line}; fi
+    done
+    if (( left_width + 4 + right_width > columns )); then
+        printf '\n%s\n\n%s\n' "$left" "$right"
+        return
+    fi
+    printf '\n'
+    for index in "${!left_lines[@]}"; do
+        printf '%s%*s%s\n' "${left_lines[index]}" "$((left_width + 4 - left_lengths[index]))" '' "${right_lines[index]}"
+    done
 }
 
 dashboard() {
-    local network_info=$1
-    shift
+    local network_info=$1 columns=$2
+    shift 2
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
     local ipv4_forward ipv6_forward server_edge device result up=0 total up_segments up_bar down_bar
+    local left_card='' card
     local -a rows=()
     local -A probes=()
     host_ipv4=$(host_addresses -4)
@@ -1450,12 +1481,21 @@ dashboard() {
                 ;;
             *) state='Link down'; result=$state ;;
         esac
-        printf '\n  %s   %s   %s\n' "$(ui_text heading "#$label")" "$(ui_text mode "$mode")" \
-            "$(ui_text status "$state")"
-        printf '    %-10s %s\n    %-10s %s -> %s\n    %-10s %s\n' \
-            'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
-        dashboard_tunnel_activity "$device" "$inside_peer" "$result"
+        card=$(
+            printf '%s   %s   %s\n' "$(ui_text heading "#$label")" "$(ui_text mode "$mode")" \
+                "$(ui_text status "$state")"
+            printf '  %-9s %s\n  %-9s %s -> %s\n  %-9s %s\n' \
+                'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
+            dashboard_tunnel_activity "$device" "$result"
+        )
+        if [[ -z $left_card ]]; then
+            left_card=$card
+        else
+            print_dashboard_cards "$columns" "$left_card" "$card"
+            left_card=''
+        fi
     done
+    if [[ -n $left_card ]]; then print_dashboard_cards "$columns" "$left_card" ''; fi
 }
 
 next_peer_number() {
@@ -1685,7 +1725,7 @@ menu() {
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
-    local dashboard_refresh=10 frame refresh_started remaining redraw=false
+    local dashboard_refresh=10 frame refresh_started remaining redraw=false columns
     local -a args tunnels
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
@@ -1709,7 +1749,11 @@ dashboard_menu() (
             network_info=$(<"$ping_dir/network-info")
         fi
         mapfile -t tunnels < <(list_tunnels)
-        frame=$(dashboard "$network_info" "${tunnels[@]}")
+        columns=$(stty size <&0 2>/dev/null) || columns=''
+        columns=${columns##* }
+        if [[ ! $columns =~ ^[1-9][0-9]{0,4}$ ]]; then columns=${COLUMNS:-0}; fi
+        if [[ ! $columns =~ ^[1-9][0-9]{0,4}$ ]]; then columns=0; fi
+        frame=$(dashboard "$network_info" "$columns" "${tunnels[@]}")
         if [[ $redraw == true ]]; then printf '\e[H\e[2J'; fi
         printf '%s\n' "$frame"
         printf '\n%s\n' "$(ui_text heading Actions)"
