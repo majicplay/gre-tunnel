@@ -1388,7 +1388,7 @@ dashboard() {
     ipv4_forward=$(forwarding_state net.ipv4.ip_forward)
     ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
     server_edge=$(ui_text heading '|')
-    printf '\n%s  /  %s\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}"
+    printf '\n%s  /  %s  |  Updated %(%H:%M:%S)T\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}" -1
     printf '  %s\n' "$(ui_text heading '+-- Server status ----------------')"
     printf '  %s  IPv4           %s\n  %s  IPv6           %s\n' \
         "$server_edge" "${host_ipv4:-None}" "$server_edge" "${host_ipv6:-None}"
@@ -1685,24 +1685,23 @@ menu() {
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
-    local dashboard_refresh=10 frame refresh_started remaining
-    local -a args tunnels
+    local dashboard_refresh=10 frame refresh_started remaining redraw=false prompt
+    local -a args tunnels read_options
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
-        ping_dir=$(mktemp -d) || ping_dir=''
+        redraw=true
+    fi
+    ping_dir=$(mktemp -d 2>/dev/null) || ping_dir=''
+    if [[ -n $ping_dir ]]; then
         trap cleanup_dashboard EXIT
         trap 'exit 129' HUP
         trap 'exit 130' INT
         trap 'exit 143' TERM
-    fi
-    if [[ -n $ping_dir ]]; then
         (
             server_network_info > "$ping_dir/network-info.next" &&
                 mv -f -- "$ping_dir/network-info.next" "$ping_dir/network-info"
         ) >/dev/null 2>&1 &
         network_job=$!
-    else
-        network_info=$(server_network_info)
     fi
     while true; do
         refresh_started=$SECONDS
@@ -1711,7 +1710,7 @@ dashboard_menu() (
         fi
         mapfile -t tunnels < <(list_tunnels)
         frame=$(dashboard "$network_info" "${tunnels[@]}")
-        if [[ $ui_color == true || -n $ping_dir ]]; then printf '\e[H\e[2J'; fi
+        if [[ $redraw == true ]]; then printf '\e[H\e[2J'; fi
         printf '%s\n' "$frame"
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
@@ -1727,20 +1726,25 @@ dashboard_menu() (
   0  Exit
 EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
-        if [[ -n $ping_dir ]]; then
-            remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
-            if (( remaining < 1 )); then remaining=1; fi
-            if read -e -r -t "$remaining" -i "$pending" -p 'Select: ' choice; then
-                pending=''
-            else
-                result=$?
-                if (( result <= 128 )); then return 0; fi
-                pending=${choice:-}
-                continue
-            fi
+        remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
+        if (( remaining < 1 )); then remaining=1; fi
+        prompt='Select: '
+        read_options=(-r -t "$remaining")
+        if [[ $redraw == true ]]; then
+            read_options+=(-e -i "$pending")
         else
-            read -r -p 'Select: ' choice || return 0
+            prompt+=$pending
         fi
+        choice=''
+        result=0
+        read "${read_options[@]}" -p "$prompt" choice || result=$?
+        if [[ $redraw == false ]]; then choice=$pending$choice; fi
+        if (( result != 0 )); then
+            if (( result <= 128 )); then return 0; fi
+            pending=$choice
+            continue
+        fi
+        pending=''
         case ${choice,,} in
             1) choice=add-kharej ;;
             2) choice=add-iran ;;
