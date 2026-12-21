@@ -1463,6 +1463,47 @@ EOF
     change_dns "$provider"
 }
 
+run_server_tool() (
+    local tool=$1 url digest label answer work script user
+    case $tool in
+        benchmark)
+            url=https://bench.sh/
+            digest=fbc7d7ec27f59939ba798f456ed3d31931c6d3d4604a63e6d563b19a4974ae04
+            label='Bench.sh may use significant bandwidth and disk I/O.'
+            ;;
+        cf-warp)
+            (( EUID == 0 )) || die 'Run the dashboard with sudo to use WARP.'
+            url=https://raw.githubusercontent.com/yonggekkk/warp-yg/f2f634ba79452a0ffadcd93a6e6524cf4b7b84df/CFwarp.sh
+            digest=7ebb2eba5c230d22643cdc77fdea0163877abcb0b5dde22b6b227f47523926d9
+            label='warp-yg can change server routes and interrupt SSH.'
+            ;;
+        *) die 'Unknown server tool.' ;;
+    esac
+    printf '\n%s\n' "$label"
+    read -r -p 'Download and run this tool? [y/N] ' answer || return 0
+    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+    command -v curl >/dev/null && command -v sha256sum >/dev/null || die 'Install curl and coreutils first.'
+    work=$(mktemp -d /var/tmp/gre-tunnel-tool.XXXXXX) || die 'Could not create a working directory.'
+    trap 'cd /; rm -rf --one-file-system -- "$work"' EXIT
+    script=$work/tool.sh
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 60 --output "$script" "$url" || die 'Tool download failed.'
+    printf '%s  %s\n' "$digest" "$script" | sha256sum --check --status || die 'Tool checksum mismatch.'
+    "$BASH" -n "$script" || die 'Tool failed Bash syntax validation.'
+    cd -- "$work" || die 'Could not open the tool working directory.'
+    if [[ $tool == benchmark ]]; then
+        if (( EUID == 0 )); then
+            user=${SUDO_USER:-nobody}
+            [[ $(id -u -- "$user") =~ ^[1-9][0-9]*$ ]] || user=nobody
+            command -v runuser >/dev/null || die 'Install util-linux to run Bench.sh without root privileges.'
+            chown -- "$user" "$work" "$script" || die 'Could not prepare the benchmark working directory.'
+            runuser -u "$user" -- "$BASH" "$script"
+            return $?
+        fi
+    fi
+    "$BASH" "$script"
+)
+
 lightknight_bbr() (
     local installer answer
     local launcher=/usr/local/bin/lbbr
@@ -1561,8 +1602,8 @@ EOF
   1  Details
   2  Bandwidth
   3  IP forwarding
-  4  Restore saved tunnels
-  5  Refresh dashboard
+  4  Benchmark (Bench.sh)
+  5  Cloudflare WARP (warp-yg)
   6  DNS settings
   7  LightKnightBBR
   0  Back
@@ -1572,8 +1613,9 @@ EOF
                     1) choice=details ;;
                     2) choice=bandwidth ;;
                     3) choice=forwarding ;;
-                    4) choice=restore ;;
-                    5|r|0|'') continue ;;
+                    4) choice=benchmark ;;
+                    5) choice=cf-warp ;;
+                    0|'') continue ;;
                     6) choice=dns ;;
                     7) choice=lightknight-bbr ;;
                     *) notice='Choose an option from More actions.'; continue ;;
@@ -1611,7 +1653,7 @@ EOF
                     *) continue ;;
                 esac
                 ;;
-            restore) args=(upgrade) ;;
+            benchmark|cf-warp) args=("$choice") ;;
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             update-script) args=(update-script) ;;
@@ -1622,8 +1664,8 @@ EOF
                 args=(update-server)
                 ;;
         esac
-        if [[ $choice != update-server && $choice != update-script && $choice != forwarding && $choice != restore &&
-              $choice != dns && $choice != lightknight-bbr ]]; then
+        if [[ $choice != update-server && $choice != update-script && $choice != forwarding &&
+              $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -1699,6 +1741,7 @@ case ${1-} in
     forwarding) shift; forwarding "$@" ;;
     dns-menu) dns_menu ;;
     lightknight-bbr) lightknight_bbr ;;
+    benchmark|cf-warp) run_server_tool "$1" ;;
     update-server) update_server ;;
     update-script) update_script ;;
     upgrade) upgrade_saved_tunnels ;;
