@@ -1348,7 +1348,7 @@ server_network_info() {
 }
 
 sample_dashboard_ping() {
-    local device=$1 address=$2 sample=$3 result='Unavailable' output code
+    local device=$1 address=$2 result='Unavailable' output code
     local pattern='=[[:space:]]*[0-9.]+/([0-9.]+)/'
     if output=$(LC_ALL=C timeout -k 1s 2s ping -4 -n -q -c 1 -W 1 -I "$device" "$address" 2>/dev/null); then
         if [[ $output =~ $pattern ]]; then result="${BASH_REMATCH[1]} ms"; fi
@@ -1356,33 +1356,13 @@ sample_dashboard_ping() {
         code=$?
         if (( code == 1 || code == 124 || code == 137 )); then result='No reply'; fi
     fi
-    printf '%s %s %s\n' "$SECONDS" "$address" "$result" > "$sample.next" &&
-        mv -f -- "$sample.next" "$sample"
+    printf '%s\n' "$result"
 }
 
 dashboard_tunnel_activity() {
-    local device=$1 state=$2 peer=$3 result='Link down' sample pid timestamp measured reading
+    local device=$1 peer=$2 result=$3
     local proto address incoming destination extra ports='' rules=$ports_dir/$device.rules
     local -A seen_ports=()
-    if [[ $state == 'Link up' ]]; then
-        result='See Ping peer'
-        if [[ -n ${ping_dir:-} ]]; then
-            result='Measuring...'
-            sample=$ping_dir/$device
-            pid=${ping_jobs[$device]:-}
-            if [[ -n $pid ]]; then result='Unavailable'; fi
-            if [[ -f $sample ]] && read -r timestamp measured reading < "$sample" &&
-                [[ $timestamp =~ ^[0-9]+$ && $measured == "$peer" && -n $reading ]] &&
-                (( SECONDS - timestamp <= 2 * ${dashboard_refresh:-10} + 2 )); then
-                result=$reading
-            fi
-            if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
-                if [[ -n $pid ]]; then wait "$pid" 2>/dev/null || true; fi
-                sample_dashboard_ping "$device" "$peer" "$sample" >/dev/null 2>&1 &
-                ping_jobs[$device]=$!
-            fi
-        fi
-    fi
     printf '    %-11s %s\n' 'Ping' "$(ui_text status "$result")"
     if [[ -s $rules ]]; then
         while read -r proto address incoming destination extra; do
@@ -1400,8 +1380,9 @@ dashboard() {
     local network_info=$1
     shift
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
-    local ipv4_forward ipv6_forward server_edge device up=0 total up_segments up_bar down_bar
+    local ipv4_forward ipv6_forward server_edge device result up=0 total up_segments up_bar down_bar
     local -a rows=()
+    local -A probes=()
     host_ipv4=$(host_addresses -4)
     host_ipv6=$(host_addresses -6)
     ipv4_forward=$(forwarding_state net.ipv4.ip_forward)
@@ -1427,8 +1408,16 @@ dashboard() {
             tunnel_info
         ) || continue
         rows+=("$data")
-        read -r label state _ <<< "$data"
-        if [[ $state == Connected ]]; then ((up += 1)); fi
+        read -r label state _ _ _ _ inside_peer _ <<< "$data"
+        if [[ $state == Connected ]]; then
+            ((up += 1))
+            if [[ -n ${ping_dir:-} ]]; then
+                device=gre-tunnel
+                if [[ $label != legacy ]]; then device=gre-iran$label; fi
+                sample_dashboard_ping "$device" "$inside_peer" > "$ping_dir/$device" &
+                probes[$device]=$!
+            fi
+        fi
     done
     total=${#rows[@]}
     printf '\n%s  %s\n' "$(ui_text heading TUNNELS)" "$(ui_text muted "$total total")"
@@ -1446,17 +1435,26 @@ dashboard() {
         "$(ui_text good "$up up")" "$(ui_text down "$((total - up)) down")"
     for data in "${rows[@]}"; do
         read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
+        device=gre-tunnel
+        if [[ $label != legacy ]]; then device=gre-iran$label; fi
         case $state in
-            Connected) state='Link up' ;;
-            *) state='Link down' ;;
+            Connected)
+                state='Link up'
+                if [[ -n ${probes[$device]:-} ]]; then
+                    if ! wait "${probes[$device]}" || ! read -r result < "$ping_dir/$device" || [[ -z $result ]]; then
+                        result='Unavailable'
+                    fi
+                else
+                    result=$(sample_dashboard_ping "$device" "$inside_peer")
+                fi
+                ;;
+            *) state='Link down'; result=$state ;;
         esac
         printf '\n  %s   %s   %s\n' "$(ui_text heading "#$label")" "$(ui_text mode "$mode")" \
             "$(ui_text status "$state")"
         printf '    %-10s %s\n    %-10s %s -> %s\n    %-10s %s\n' \
             'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
-        device=gre-tunnel
-        if [[ $label != legacy ]]; then device=gre-iran$label; fi
-        dashboard_tunnel_activity "$device" "$state" "$inside_peer"
+        dashboard_tunnel_activity "$device" "$inside_peer" "$result"
     done
 }
 
@@ -1674,9 +1672,8 @@ update_script() (
     printf 'Updated %s\nBackup saved to %s.previous\n' "$current" "$current"
 )
 
-cleanup_dashboard_pings() {
-    local pid
-    for pid in "${ping_jobs[@]}"; do wait "$pid" 2>/dev/null || true; done
+cleanup_dashboard() {
+    if [[ -n $network_job ]]; then wait "$network_job" 2>/dev/null || true; fi
     if [[ -n $ping_dir ]]; then rm -rf -- "$ping_dir"; fi
 }
 
@@ -1687,14 +1684,13 @@ menu() {
 
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number suggested action result network_info='' notice='' ui_color='' ping_dir='' pending=''
-    local dashboard_refresh=10
+    local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
+    local dashboard_refresh=10 frame refresh_started remaining
     local -a args tunnels
-    local -A ping_jobs=()
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
         ping_dir=$(mktemp -d) || ping_dir=''
-        trap cleanup_dashboard_pings EXIT
+        trap cleanup_dashboard EXIT
         trap 'exit 129' HUP
         trap 'exit 130' INT
         trap 'exit 143' TERM
@@ -1704,17 +1700,19 @@ dashboard_menu() (
             server_network_info > "$ping_dir/network-info.next" &&
                 mv -f -- "$ping_dir/network-info.next" "$ping_dir/network-info"
         ) >/dev/null 2>&1 &
-        ping_jobs[network-info]=$!
+        network_job=$!
     else
         network_info=$(server_network_info)
     fi
     while true; do
+        refresh_started=$SECONDS
         if [[ -n $ping_dir && -f $ping_dir/network-info ]]; then
             network_info=$(<"$ping_dir/network-info")
         fi
         mapfile -t tunnels < <(list_tunnels)
+        frame=$(dashboard "$network_info" "${tunnels[@]}")
         if [[ $ui_color == true || -n $ping_dir ]]; then printf '\e[H\e[2J'; fi
-        dashboard "$network_info" "${tunnels[@]}"
+        printf '%s\n' "$frame"
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
   1  Add on Kharej
@@ -1730,7 +1728,9 @@ dashboard_menu() (
 EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
         if [[ -n $ping_dir ]]; then
-            if read -e -r -t "$dashboard_refresh" -i "$pending" -p 'Select: ' choice; then
+            remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
+            if (( remaining < 1 )); then remaining=1; fi
+            if read -e -r -t "$remaining" -i "$pending" -p 'Select: ' choice; then
                 pending=''
             else
                 result=$?
@@ -1863,7 +1863,7 @@ EOF
             read -r -p 'Press Enter to return to the dashboard. ' action || return 0
         fi
         if [[ $choice == update-script && $result == 0 ]]; then
-            cleanup_dashboard_pings
+            cleanup_dashboard
             trap - EXIT
             exec "$BASH" "${BASH_SOURCE[0]}"
         fi
