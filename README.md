@@ -79,6 +79,8 @@ Use an SSH or console connection independent of the tunnel when editing it. Coor
 
 While the main menu is idle, the tunnel cards refresh about every 10 seconds and show the latest ping to the peer's private tunnel IPv4. The header shows when the dashboard last refreshed. Basic terminals append a plain-text view rather than clearing the screen. **Ports** lists unique incoming port numbers from enabled rules. Open **4 Port forwarding** to see the protocols, addresses, and loaded rule status.
 
+**Today** and **Month** show received (RX) and transmitted (TX) traffic since local midnight and the start of the calendar month. Open the dashboard with `sudo` to start collection. A systemd timer samples the tunnel counters every minute, even with the dashboard closed. Totals survive reboots and start at the first sample. Traffic between samples is counted in the period when it is next sampled, and traffic just before an interface reset may be missed.
+
 The dashboard asks [IPinfo](https://ipinfo.io/) for the ISP, city, region, and country of the server's public outgoing IP once per launch. The location is an estimate. Unavailable fields are hidden, and the lookup times out after two seconds.
 
 ### Server DNS
@@ -92,6 +94,8 @@ The presets require Ubuntu's `systemd-resolved` stub resolver. The script saves 
 After setup or a dashboard start succeeds at pinging the peer, the script offers to forward TCP, UDP, or both. Open **4 Port forwarding** and select a tunnel to see its numbered rules. **Active** means the tunnel is up and both NAT rules are loaded in the kernel. Choose **Edit by number** to change a rule, **Remove by number** to delete it, or **Refresh** to check its current status. TCP and UDP are listed separately so you can manage them independently.
 
 Choose **5 Pause / resume by number** to change one rule. Paused rules keep their addresses and ports, stay paused after a reboot, and still reserve their listen address, port, and protocol within the script. Pausing stops new flows from matching that rule. Existing flows may continue until their NAT entries expire. [nftables NAT behavior](https://wiki.nftables.org/wiki-nftables/index.php/Performing_Network_Address_Translation_%28NAT%29)
+
+Choose **6 Undo last rule change** to preview and reverse the selected tunnel's most recent successful add, edit, removal, pause, or resume. One action can affect several rules. The script keeps one undo per tunnel, including after reboot, and checks for port conflicts before restoring it. An undo can restore the last removed rule even if the current rules list is empty.
 
 Run the port forwarding setup on the server that receives incoming traffic. Choose one of its assigned IPv4 addresses and enter one port or a comma-separated list such as `80,443,8443`. The script forwards to the peer's private tunnel IPv4. A list keeps the same port numbers on the peer. For one port, you can also enter a different destination port.
 
