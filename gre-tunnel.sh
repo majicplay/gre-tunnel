@@ -1648,9 +1648,10 @@ update_script() (
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
         --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
     if ! grep -Fxq '#!/usr/bin/env bash' "$download" || ! grep -Fxq 'owner=gre-tunnel.sh' "$download" ||
-       ! grep -Fxq 'menu() {' "$download" || ! "$BASH" -n "$download"; then
-        die 'The downloaded file failed validation.'
+       ! grep -Eq '^menu[[:blank:]]*\([[:blank:]]*\)[[:blank:]]*[{(]' "$download"; then
+        die 'The download is missing the expected gre-tunnel.sh markers.'
     fi
+    "$BASH" -n "$download" || die 'The downloaded script contains a Bash syntax error.'
     if cmp -s -- "$current" "$download"; then
         printf 'The script is already up to date.\n'
         return 0
@@ -1670,7 +1671,12 @@ cleanup_dashboard_pings() {
     if [[ -n $ping_dir ]]; then rm -rf -- "$ping_dir"; fi
 }
 
-menu() (
+# Previously installed updaters recognize this entry point literally.
+menu() {
+    dashboard_menu
+}
+
+dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info notice='' ui_color='' ping_dir='' pending=''
     local -a args tunnels
