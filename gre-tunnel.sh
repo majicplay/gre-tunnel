@@ -1369,6 +1369,13 @@ next_peer_number() {
     return 1
 }
 
+update_server() {
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to update the server.'
+    command -v apt >/dev/null || die 'Update server requires APT on this server.'
+    apt update && apt upgrade -y && apt full-upgrade -y && apt autoremove -y || return "$?"
+    printf '\nServer update complete.\n'
+}
+
 menu() {
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result notice='' ui_color=''
@@ -1381,10 +1388,11 @@ menu() {
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
   1 / 2  Add on Kharej / Iran
-      3  Details
       4  Ping peer
       5  Tunnel controls
       6  Port forwarding
+      7  Update server
+      9  Remove tunnel
       M  More actions
       0  Exit
 EOF
@@ -1393,16 +1401,17 @@ EOF
         if [[ ${choice,,} == m ]]; then
             printf '\n%s\n' "$(ui_text heading 'More actions')"
             cat <<'EOF'
-   7  Refresh dashboard
+   3  Details
+   R  Refresh dashboard
    8  Bandwidth
-   9  Remove tunnel
   10  IP forwarding
   11  Restore saved tunnels
    0  Back
 EOF
             read -r -p 'Select: ' choice || return 0
-            case $choice in
-                7|8|9|10|11) ;;
+            case ${choice,,} in
+                r) continue ;;
+                3|8|10|11) ;;
                 0|'') continue ;;
                 *) notice='Choose an option from More actions.'; continue ;;
             esac
@@ -1424,7 +1433,6 @@ EOF
                 esac
                 ;;
             6) args=(ports-menu) ;;
-            7) continue ;;
             8) args=(bandwidth) ;;
             9) args=(uninstall) ;;
             10)
@@ -1438,10 +1446,16 @@ EOF
                 esac
                 ;;
             11) args=(upgrade) ;;
+            7)
+                printf '\nUpdate packages on %s. APT may remove packages during the upgrade and cleanup.\n' "${HOSTNAME:-this server}"
+                read -r -p 'Start server update? [y/N] ' action || return 0
+                [[ ${action,,} == y || ${action,,} == yes ]] || continue
+                args=(update-server)
+                ;;
             0) return ;;
             *) notice='Choose an option from the menu.'; continue ;;
         esac
-        if [[ $choice != 10 && $choice != 11 ]]; then
+        if [[ $choice != 7 && $choice != 10 && $choice != 11 ]]; then
             if [[ $choice == 1 || $choice == 2 ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -1512,6 +1526,7 @@ case ${1-} in
     _apply-ports) apply_port_rules ;;
     _remove-ports) remove_port_table ;;
     forwarding) shift; forwarding "$@" ;;
+    update-server) update_server ;;
     upgrade) upgrade_saved_tunnels ;;
     _speed-server) speed_server ;;
     start|restart) manage_service "$@" ;;
