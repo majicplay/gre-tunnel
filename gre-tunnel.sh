@@ -1362,14 +1362,17 @@ sample_dashboard_ping() {
 
 dashboard_tunnel_activity() {
     local device=$1 state=$2 peer=$3 result='Link down' sample pid timestamp measured
-    local proto address incoming destination extra heading='Saved ports' rules=$ports_dir/$device.rules
+    local proto address incoming destination extra ports='' rules=$ports_dir/$device.rules
+    local -A seen_ports=()
     if [[ $state == 'Link up' ]]; then
         result='See Ping peer'
         if [[ -n ${ping_dir:-} ]]; then
             result='Measuring...'
             sample=$ping_dir/$device
             if [[ -f $sample ]] && read -r timestamp measured result < "$sample"; then
-                if [[ $measured != "$peer" ]] || (( SECONDS - timestamp > 3 )); then result='Measuring...'; fi
+                if [[ $measured != "$peer" ]] || (( SECONDS - timestamp > ${dashboard_refresh:-10} + 2 )); then
+                    result='Measuring...'
+                fi
             fi
             pid=${ping_jobs[$device]:-}
             if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
@@ -1380,16 +1383,16 @@ dashboard_tunnel_activity() {
         fi
     fi
     printf '    %-11s %s\n' 'Ping' "$(ui_text status "$result")"
-    if [[ ! -s $rules ]]; then
-        printf '    %-11s %s\n' "$heading" 'None'
-        return 0
+    if [[ -s $rules ]]; then
+        while read -r proto address incoming destination extra; do
+            [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$incoming" &&
+                port_number "$destination" && [[ -z $extra ]] || continue
+            [[ -z ${seen_ports[$incoming]:-} ]] || continue
+            seen_ports[$incoming]=1
+            ports+="${ports:+, }$incoming"
+        done < "$rules"
     fi
-    while read -r proto address incoming destination extra; do
-        [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$incoming" &&
-            port_number "$destination" && [[ -z $extra ]] || continue
-        printf '    %-11s %-3s %s:%s -> %s:%s\n' "$heading" "${proto^^}" "$address" "$incoming" "$peer" "$destination"
-        heading=''
-    done < "$rules"
+    printf '    %-11s %s\n' 'Ports' "${ports:-None}"
 }
 
 dashboard() {
@@ -1684,6 +1687,7 @@ menu() {
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info notice='' ui_color='' ping_dir='' pending=''
+    local dashboard_refresh=10
     local -a args tunnels
     local -A ping_jobs=()
     ui_terminal_style
@@ -1714,7 +1718,7 @@ dashboard_menu() (
 EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
         if [[ -n $ping_dir ]]; then
-            if read -e -r -t 1 -i "$pending" -p 'Select: ' choice; then
+            if read -e -r -t "$dashboard_refresh" -i "$pending" -p 'Select: ' choice; then
                 pending=''
             else
                 result=$?
