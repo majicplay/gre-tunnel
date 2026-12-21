@@ -1312,8 +1312,8 @@ ui_text() {
         case "$1:$label" in
             heading:*) color=$'\e[1;36m' ;;
             muted:*) color=$'\e[2m' ;;
-            good:*|'status:Link up'|status:Active|status:Enabled|status:On) color=$'\e[1;32m' ;;
-            down:*|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Unverified|status:Off|status:Unavailable)
+            good:*|'status:Link up'|status:Active|status:Enabled|status:On|status:*' ms') color=$'\e[1;32m' ;;
+            down:*|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Unverified|status:Off|status:Unavailable|'status:No reply')
                 color=$'\e[1;33m' ;;
             mode:GRE) color=$'\e[1;34m' ;;
             mode:VXLAN) color=$'\e[1;35m' ;;
@@ -1347,11 +1347,56 @@ server_network_info() {
     if [[ -n $location ]]; then printf '  Location  %s\n' "$location"; fi
 }
 
+sample_dashboard_ping() {
+    local device=$1 address=$2 sample=$3 result='Unavailable' output code
+    local pattern='=[[:space:]]*[0-9.]+/([0-9.]+)/'
+    if output=$(LC_ALL=C ping -4 -n -q -c 1 -W 0.8 -I "$device" "$address" 2>/dev/null); then
+        if [[ $output =~ $pattern ]]; then result="${BASH_REMATCH[1]} ms"; fi
+    else
+        code=$?
+        if (( code == 1 )); then result='No reply'; fi
+    fi
+    printf '%s %s %s\n' "$SECONDS" "$address" "$result" > "$sample.next" &&
+        mv -f -- "$sample.next" "$sample"
+}
+
+dashboard_tunnel_activity() {
+    local device=$1 state=$2 peer=$3 result='Link down' sample pid timestamp measured
+    local proto address incoming destination extra heading='Saved ports' rules=$ports_dir/$device.rules
+    if [[ $state == 'Link up' ]]; then
+        result='See Ping peer'
+        if [[ -n ${ping_dir:-} ]]; then
+            result='Measuring...'
+            sample=$ping_dir/$device
+            if [[ -f $sample ]] && read -r timestamp measured result < "$sample"; then
+                if [[ $measured != "$peer" ]] || (( SECONDS - timestamp > 3 )); then result='Measuring...'; fi
+            fi
+            pid=${ping_jobs[$device]:-}
+            if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
+                if [[ -n $pid ]]; then wait "$pid" 2>/dev/null || true; fi
+                sample_dashboard_ping "$device" "$peer" "$sample" >/dev/null 2>&1 &
+                ping_jobs[$device]=$!
+            fi
+        fi
+    fi
+    printf '    %-11s %s\n' 'Ping' "$(ui_text status "$result")"
+    if [[ ! -s $rules ]]; then
+        printf '    %-11s %s\n' "$heading" 'None'
+        return 0
+    fi
+    while read -r proto address incoming destination extra; do
+        [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$incoming" &&
+            port_number "$destination" && [[ -z $extra ]] || continue
+        printf '    %-11s %-3s %s:%s -> %s:%s\n' "$heading" "${proto^^}" "$address" "$incoming" "$peer" "$destination"
+        heading=''
+    done < "$rules"
+}
+
 dashboard() {
     local network_info=$1
     shift
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
-    local ipv4_forward ipv6_forward server_edge up=0 total up_segments up_bar down_bar
+    local ipv4_forward ipv6_forward server_edge device up=0 total up_segments up_bar down_bar
     local -a rows=()
     host_ipv4=$(host_addresses -4)
     host_ipv6=$(host_addresses -6)
@@ -1405,6 +1450,9 @@ dashboard() {
             "$(ui_text status "$state")"
         printf '    %-10s %s\n    %-10s %s -> %s\n    %-10s %s\n' \
             'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
+        device=gre-tunnel
+        if [[ $label != legacy ]]; then device=gre-iran$label; fi
+        dashboard_tunnel_activity "$device" "$state" "$inside_peer"
     done
 }
 
@@ -1616,15 +1664,29 @@ update_script() (
     printf 'Updated %s\nBackup saved to %s.previous\n' "$current" "$current"
 )
 
-menu() {
+cleanup_dashboard_pings() {
+    local pid
+    for pid in "${ping_jobs[@]}"; do wait "$pid" 2>/dev/null || true; done
+    if [[ -n $ping_dir ]]; then rm -rf -- "$ping_dir"; fi
+}
+
+menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
-    local choice number suggested action result network_info notice='' ui_color=''
+    local choice number suggested action result network_info notice='' ui_color='' ping_dir='' pending=''
     local -a args tunnels
+    local -A ping_jobs=()
     ui_terminal_style
     network_info=$(server_network_info)
+    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+        ping_dir=$(mktemp -d) || ping_dir=''
+        trap cleanup_dashboard_pings EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+    fi
     while true; do
         mapfile -t tunnels < <(list_tunnels)
-        if [[ $ui_color == true ]]; then printf '\e[H\e[2J'; fi
+        if [[ $ui_color == true || -n $ping_dir ]]; then printf '\e[H\e[2J'; fi
         dashboard "$network_info" "${tunnels[@]}"
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
@@ -1640,7 +1702,18 @@ menu() {
   0  Exit
 EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
-        read -r -p 'Select: ' choice || return 0
+        if [[ -n $ping_dir ]]; then
+            if read -e -r -t 1 -i "$pending" -p 'Select: ' choice; then
+                pending=''
+            else
+                result=$?
+                if (( result <= 128 )); then return 0; fi
+                pending=${choice:-}
+                continue
+            fi
+        else
+            read -r -p 'Select: ' choice || return 0
+        fi
         case ${choice,,} in
             1) choice=add-kharej ;;
             2) choice=add-iran ;;
@@ -1763,10 +1836,12 @@ EOF
             read -r -p 'Press Enter to return to the dashboard. ' action || return 0
         fi
         if [[ $choice == update-script && $result == 0 ]]; then
+            cleanup_dashboard_pings
+            trap - EXIT
             exec "$BASH" "${BASH_SOURCE[0]}"
         fi
     done
-}
+)
 
 if [[ ${1-} == --peer ]]; then
     select_peer "${2-}"
