@@ -79,7 +79,13 @@ Use an SSH or console connection independent of the tunnel when editing it. Coor
 
 While the main menu is idle, the tunnel cards refresh about every 10 seconds and show the latest ping to the peer's private tunnel IPv4. The header shows when the dashboard last refreshed. Basic terminals append a plain-text view rather than clearing the screen. **Ports** lists unique incoming port numbers from enabled rules. Open **4 Port forwarding** to see the protocols, addresses, and loaded rule status.
 
-**Today** and **Month** show received (RX) and transmitted (TX) traffic since local midnight and the start of the calendar month. Open the dashboard with `sudo` to start collection. A systemd timer samples the tunnel counters every minute, even with the dashboard closed. Totals survive reboots and start at the first sample. Traffic between samples is counted in the period when it is next sampled, and traffic just before an interface reset may be missed.
+**Today** and **Month** show received (RX) and transmitted (TX) traffic since local midnight and the start of the calendar month. Open the dashboard with `sudo` to start collection. A systemd timer samples the tunnel counters about every 10 seconds, even with the dashboard closed. Totals survive reboots and start at the first sample. Traffic between samples is counted in the period when it is next sampled, and traffic just before an interface reset may be missed.
+
+### Per-tunnel traffic limits
+
+Open **3 Tunnel controls → 11 Traffic limit** for a tunnel installed as a boot service. **Set / edit limit** lets you cap daily, monthly, or manually reset usage in GiB and count RX, TX, or both. Changing the size or direction of an existing limit preserves its usage. A new manual limit starts counting when you set it.
+
+At the next sample at or above the limit, the script stops the selected tunnel. Traffic can exceed the cap between samples. The tunnel cannot start while the current quota is exhausted, including at boot. Use **Reset limit usage**, raise or remove the limit, or wait for the next daily or monthly period. Use **Start tunnel** afterward. **Reset displayed totals** clears Today, Month, or both dashboard counters without adjusting the limit. Configure a limit from an SSH or console connection that does not use the selected tunnel.
 
 The dashboard asks [IPinfo](https://ipinfo.io/) for the ISP, city, region, and country of the server's public outgoing IP once per launch. The location is an estimate. Unavailable fields are hidden, and the lookup times out after two seconds.
 
