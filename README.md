@@ -16,7 +16,7 @@ If you already have the file on the server, run `sudo bash gre-tunnel.sh`.
 
 Choose **8 Update script** to download and check the latest dashboard script from GitHub. It replaces the local file and saves the previous version as `gre-tunnel.sh.previous` before reopening the dashboard. Run this on each server where you keep a copy.
 
-To refresh the services for existing tunnels, choose **M → 4 Restore saved tunnels**. The upgrade uses your saved tunnel numbers and addresses.
+To refresh the services for existing tunnels, run `sudo bash gre-tunnel.sh upgrade`. The upgrade uses your saved tunnel numbers and addresses.
 
 ## Add an Iran server
 
@@ -62,8 +62,8 @@ Choose an action, then enter the tunnel number when prompted.
 | **M → 1 Details** | View the tunnel's endpoints and private IP addresses. |
 | **M → 2 Bandwidth** | View live RX/TX rates and interface totals. |
 | **M → 3 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
-| **M → 4 Restore saved tunnels** | Refresh and start the saved tunnels. |
-| **M → 5 Refresh dashboard** | Refresh tunnel and forwarding status. |
+| **M → 4 Benchmark (Bench.sh)** | Test server disk and network performance. |
+| **M → 5 Cloudflare WARP (warp-yg)** | Open the upstream WARP setup tool. |
 | **M → 6 DNS settings** | Choose a DNS preset, test a lookup, or remove the script's DNS override. |
 
 **Link up** indicates that the local tunnel interface is up. Use **3 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
@@ -160,3 +160,7 @@ CAKE helps when the cap moves the bottleneck queue onto the tunnel interface. Co
 ## LightKnightBBR
 
 Open **M → 7 LightKnightBBR** to install or launch the upstream tool. The dashboard verifies the installer against a pinned checksum. After confirmation, the installer downloads the current upstream release. Configure congestion control inside the LightKnightBBR menu. [LightKnightBBR](https://github.com/kalilovers/LightKnightBBR)
+
+## Benchmark and WARP
+
+**M → 4** runs Bench.sh without root privileges in a temporary directory under `/var/tmp`. This tests the filesystem hosting that directory and uses network bandwidth. **M → 5** opens the third-party warp-yg Cloudflare WARP tool as root. Its setup can change routes and interrupt SSH. Both actions ask before launching and verify the downloaded entry script. The upstream tools may download additional files while running. [Bench.sh](https://bench.sh/) · [warp-yg](https://github.com/yonggekkk/warp-yg)
