@@ -1685,8 +1685,8 @@ menu() {
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
-    local dashboard_refresh=10 frame refresh_started remaining redraw=false prompt
-    local -a args tunnels read_options
+    local dashboard_refresh=10 frame refresh_started remaining redraw=false
+    local -a args tunnels
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
         redraw=true
@@ -1728,17 +1728,11 @@ EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
         remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
         if (( remaining < 1 )); then remaining=1; fi
-        prompt='Select: '
-        read_options=(-r -t "$remaining")
-        if [[ $redraw == true ]]; then
-            read_options+=(-e -i "$pending")
-        else
-            prompt+=$pending
-        fi
         choice=''
         result=0
-        read "${read_options[@]}" -p "$prompt" choice || result=$?
-        if [[ $redraw == false ]]; then choice=$pending$choice; fi
+        # Keep the refresh timer independent of Readline and ANSI redraw.
+        read -r -t "$remaining" -p "Select: $pending" choice || result=$?
+        choice=$pending$choice
         if (( result != 0 )); then
             if (( result <= 128 )); then return 0; fi
             pending=$choice
