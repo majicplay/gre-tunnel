@@ -70,6 +70,8 @@ Choose an action, then enter the tunnel number when prompted.
 
 **Link up** indicates that the local tunnel interface is up. Use **3 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
 
+While the main menu is idle in a compatible terminal, the tunnel cards refresh about once per second and show the latest ping to the peer's private tunnel IPv4. **Saved ports** lists configured TCP and UDP mappings. Open **5 Port forwarding** to check which rules are loaded.
+
 The dashboard asks [IPinfo](https://ipinfo.io/) for the ISP, city, region, and country of the server's public outgoing IP once per launch. The location is an estimate. Unavailable fields are hidden, and the lookup times out after two seconds.
 
 ### Server DNS
