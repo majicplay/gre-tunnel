@@ -292,3 +292,7 @@ sudo bash network-optimize.sh --peer 1 rollback
 پینگ پایه همچنان به مسیر ارتباطی وابسته است و ازدحام شبکه در مسیر یا لینک مشترک می‌تواند بر کیفیت اتصال تأثیر بگذارد.
 
 [مستندات رسمی Linux CAKE](https://man7.org/linux/man-pages/man8/tc-cake.8.html)
+
+## LightKnightBBR
+
+از **M → 7 LightKnightBBR** روی سرور موردنظر استفاده کنید. اگر ابزار نصب باشد، منوی `lbbr` باز می‌شود. در نصب اول، داشبورد فایل نصب را با جمع کنترلی نسخهٔ مشخص بررسی می‌کند. پس از تأیید، نصب‌کننده نسخهٔ فعلی برنامه را دریافت می‌کند. تنظیم BBR از منوی خود ابزار انجام می‌شود. [پروژهٔ LightKnightBBR](https://github.com/kalilovers/LightKnightBBR)
