@@ -68,6 +68,15 @@ Choose an action, then enter the tunnel number when prompted.
 
 **Link up** indicates that the local tunnel interface is up. Use **3 Tunnel controls → 6 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
 
+| Tunnel control | What it does |
+| --- | --- |
+| **7 Rename tunnel** | Save a local dashboard name up to 24 characters. Enter `/` to clear the name. |
+| **8 Ping history** | Show the last 10 samples, loss over up to 30 samples, and the last reply in this dashboard session. Unavailable probes are excluded from loss. |
+| **9 Peer setup preview** | Print the install command for the other server using the saved role, endpoints, tunnel IPs, MTU, and any VXLAN settings. |
+| **10 Edit tunnel** | Edit the saved endpoints, tunnel IPs, MTU, or tunnel type and VXLAN settings. The active boot service restarts and rolls back if the new settings fail validation. |
+
+Use an SSH or console connection independent of the tunnel when editing it. Coordinate changes to matching settings on both servers so the peer can reply after the restart.
+
 While the main menu is idle, the tunnel cards refresh about every 10 seconds and show the latest ping to the peer's private tunnel IPv4. The header shows when the dashboard last refreshed. Basic terminals append a plain-text view rather than clearing the screen. **Ports** lists unique incoming port numbers from saved rules. Open **4 Port forwarding** to see the protocols, addresses, and loaded rule status.
 
 The dashboard asks [IPinfo](https://ipinfo.io/) for the ISP, city, region, and country of the server's public outgoing IP once per launch. The location is an estimate. Unavailable fields are hidden, and the lookup times out after two seconds.
