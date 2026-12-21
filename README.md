@@ -52,10 +52,14 @@ Choose an action, then enter the tunnel number when prompted.
 | **3 Details** | View the tunnel's endpoints and private IP addresses. |
 | **4 Ping** | Three pings to the tunnel peer, with packet loss and latency. |
 | **5 Tunnel controls** | Start, stop, restart, or view service logs. |
+| **6 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
+| **7 Refresh dashboard** | Refresh tunnel and forwarding status. |
 | **8 Bandwidth** | View live RX/TX rates and interface totals. |
 | **9 Remove tunnel** | Remove the tunnel and its services on this server. |
 | **10 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
 | **11 Upgrade & start saved tunnels** | Refresh and start the saved tunnels. |
+
+**Link up** indicates that the local tunnel interface is up. Use **4 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
 
 ## Port forwarding
 
