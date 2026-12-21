@@ -1636,7 +1636,7 @@ lightknight_bbr() (
 
 update_script() (
     local current download='' backup=''
-    local url=https://raw.githubusercontent.com/majicplay/gre-tunnel/main/gre-tunnel.sh
+    local url="https://raw.githubusercontent.com/majicplay/gre-tunnel/main/gre-tunnel.sh?update=$(date +%s)-$RANDOM"
     (( EUID == 0 )) || die 'Run the dashboard with sudo to update the script.'
     command -v curl >/dev/null || die 'Install curl to download script updates.'
     current=$(realpath -e -- "${BASH_SOURCE[0]}") || die 'Save gre-tunnel.sh as a local file before updating it.'
@@ -1645,7 +1645,7 @@ update_script() (
     trap 'rm -f -- "$download" "$backup"' EXIT
     download=$(mktemp -- "$current.update.XXXXXX") || die 'Could not stage the download.'
     printf 'Downloading gre-tunnel.sh from majicplay/gre-tunnel...\n'
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --header 'Cache-Control: no-cache' \
         --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
     if ! grep -Fxq '#!/usr/bin/env bash' "$download" || ! grep -Fxq 'owner=gre-tunnel.sh' "$download" ||
        ! grep -Eq '^menu[[:blank:]]*\([[:blank:]]*\)[[:blank:]]*[{(]' "$download"; then
