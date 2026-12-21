@@ -1321,9 +1321,17 @@ ui_text() {
 }
 
 dashboard() {
-    local data number label state mode _
+    local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
+    local ipv4_forward ipv6_forward
+    host_ipv4=$(host_addresses -4)
+    host_ipv6=$(host_addresses -6)
+    ipv4_forward=$(forwarding_state net.ipv4.ip_forward)
+    ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
     printf '\n%s  /  %s\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}"
-    printf '\n'
+    printf '  IPv4  %s\n  IPv6  %s\n' "${host_ipv4:-None}" "${host_ipv6:-None}"
+    printf '  IP forwarding  IPv4 %s  |  IPv6 %s\n' \
+        "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
+    printf '\n%s (%s)\n' "$(ui_text heading Tunnels)" "$#"
     if (( $# == 0 )); then
         printf '  No tunnels yet. Choose 1 on Kharej or 2 on Iran.\n'
         return 0
@@ -1335,12 +1343,14 @@ dashboard() {
             fi
             tunnel_info
         ) || continue
-        read -r label state _ _ _ _ _ mode <<< "$data"
+        read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
         case $state in
             Connected) state='Link up' ;;
             *) state='Link down' ;;
         esac
-        printf '  #%-6s %-5s  %s\n' "$label" "$mode" "$(ui_text status "$state")"
+        printf '\n  #%-6s %-5s  %s  |  Boot %s\n' "$label" "$mode" \
+            "$(ui_text status "$state")" "$boot"
+        printf '    Endpoint   %s\n    Tunnel IP  %s -> %s\n' "$remote_address" "$inside_local" "$inside_peer"
     done
 }
 
@@ -1370,16 +1380,33 @@ menu() {
         dashboard "${tunnels[@]}"
         printf '\n%s\n' "$(ui_text heading Actions)"
         cat <<'EOF'
-  Setup and server              Tunnel tools
-   1  Add on Kharej              3  Details
-   2  Add on Iran                4  Ping peer
-   7  Refresh dashboard          5  Start / stop / logs
-  10  IP forwarding             6  Port forwarding
-  11  Restore saved tunnels      8  Bandwidth
-   0  Exit                       9  Remove tunnel
+  1 / 2  Add on Kharej / Iran
+      3  Details
+      4  Ping peer
+      5  Tunnel controls
+      6  Port forwarding
+      M  More actions
+      0  Exit
 EOF
         if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
-        read -r -p 'Select an option: ' choice || return 0
+        read -r -p 'Select: ' choice || return 0
+        if [[ ${choice,,} == m ]]; then
+            printf '\n%s\n' "$(ui_text heading 'More actions')"
+            cat <<'EOF'
+   7  Refresh dashboard
+   8  Bandwidth
+   9  Remove tunnel
+  10  IP forwarding
+  11  Restore saved tunnels
+   0  Back
+EOF
+            read -r -p 'Select: ' choice || return 0
+            case $choice in
+                7|8|9|10|11) ;;
+                0|'') continue ;;
+                *) notice='Choose an option from More actions.'; continue ;;
+            esac
+        fi
         case $choice in
             1) args=(install a) ;;
             2) args=(install b) ;;
