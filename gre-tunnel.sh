@@ -513,6 +513,7 @@ up() {
     fi
 
     (( EUID == 0 )) || die 'Run this command with sudo.'
+    if [[ $check_only == false ]]; then check_traffic_limit || return 1; fi
     local_addresses=$(ip -o "$family" address show to "$local_endpoint")
     [[ -n $local_addresses ]] || die "$local_endpoint must be assigned to this server."
     peer_route=$(ip -o "$family" route get "$peer_endpoint" from "$local_endpoint") || die 'The peer endpoint needs an existing route from the local endpoint.'
@@ -1227,10 +1228,12 @@ EOF
 )
 
 manage_service() {
-    lock_changes /run/gre-tunnel-service.lock
+    lock_changes /run/gre-tunnel-service.lock || die 'Could not lock tunnel service changes.'
     managed_file || die 'Set up the boot service before using start or restart.'
     require_systemd
-    systemctl "$1" "$service"
+    check_traffic_limit || return 1
+    systemctl "$1" "$service" || return 1
+    systemctl is-active --quiet "$service" || die 'The tunnel service did not start.'
     printf '%s is active.\n' "$service"
     if [[ ${2-} == --offer-ports && -t 0 ]] && (test_tunnel); then
         offer_port_forwarding
@@ -1337,6 +1340,7 @@ edit_tunnel() (
     fragment=$(systemctl show --property=FragmentPath --value "$service") || return 1
     [[ $fragment == "$unit_file" ]] || die 'The service is loaded from a different path.'
     systemctl is-active --quiet "$service" || die 'Start the tunnel before applying an edit.'
+    check_traffic_limit || return 1
     (up --check "${args[@]}") || return 1
     if systemctl is-active --quiet "$port_service"; then port_active=true; fi
     if systemctl is-active --quiet "$speed_service"; then speed_active=true; fi
@@ -1407,6 +1411,7 @@ uninstall_service() {
         remove_interface
         rm -f -- "$names_dir/$interface.name" "$ports_dir/$interface.undo"
         clear_tunnel_traffic || printf 'Could not clear saved traffic totals.\n' >&2
+        remove_traffic_limit_guard || printf 'Could not remove the traffic limit startup check.\n' >&2
         printf 'No boot service was installed for %s.\n' "$interface"
         return
     fi
@@ -1415,6 +1420,7 @@ uninstall_service() {
     remove_interface
     rm -f -- "$unit_file" "$installed_script" "$names_dir/$interface.name" "$ports_dir/$interface.undo"
     clear_tunnel_traffic || printf 'Could not clear saved traffic totals.\n' >&2
+    remove_traffic_limit_guard || printf 'Could not remove the traffic limit startup check.\n' >&2
     systemctl daemon-reload
     printf '%s was removed.\n' "$service"
 }
@@ -1558,16 +1564,17 @@ list_tunnels() {
 read_traffic_state() {
     local path=$1 index
     IFS=' ' read -r -a traffic_state < "$path" || return 1
-    [[ ${#traffic_state[@]} == 9 && ${traffic_state[0]} =~ ^[a-f0-9-]+$ &&
+    [[ ( ${#traffic_state[@]} == 9 || ${#traffic_state[@]} == 11 ) && ${traffic_state[0]} =~ ^[a-f0-9-]+$ &&
         ${traffic_state[2]} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
-    for index in 1 3 4 5 6 7 8; do
+    if (( ${#traffic_state[@]} == 9 )); then traffic_state+=("${traffic_state[7]}" "${traffic_state[8]}"); fi
+    for index in 1 3 4 5 6 7 8 9 10; do
         [[ ${traffic_state[index]} =~ ^(0|[1-9][0-9]{0,17})$ ]] || return 1
     done
 }
 
 record_tunnel_traffic() (
     local device=$1 boot=$2 day=$3 path=$net_dir/$1 file=$traffic_dir/$1
-    local ifindex current_ifindex rx tx rx_delta=0 tx_delta=0 day_rx=0 day_tx=0 month_rx=0 month_tx=0 stage=''
+    local ifindex current_ifindex rx tx rx_delta=0 tx_delta=0 day_rx=0 day_tx=0 month_rx=0 month_tx=0 total_rx=0 total_tx=0 stage=''
     local -a traffic_state=()
     IFS= read -r ifindex < "$path/ifindex" &&
         IFS= read -r rx < "$path/statistics/rx_bytes" && IFS= read -r tx < "$path/statistics/tx_bytes" &&
@@ -1575,6 +1582,8 @@ record_tunnel_traffic() (
     [[ $ifindex == "$current_ifindex" && $ifindex =~ ^[1-9][0-9]*$ &&
         $rx =~ ^(0|[1-9][0-9]{0,17})$ && $tx =~ ^(0|[1-9][0-9]{0,17})$ ]] || return 1
     if [[ -f $file ]] && read_traffic_state "$file"; then
+        if [[ $boot == "${traffic_state[0]}" && $ifindex == "${traffic_state[1]}" && $day == "${traffic_state[2]}" &&
+            $rx == "${traffic_state[3]}" && $tx == "${traffic_state[4]}" ]]; then return 0; fi
         rx_delta=$rx tx_delta=$tx
         if [[ $boot == "${traffic_state[0]}" && $ifindex == "${traffic_state[1]}" ]]; then
             if (( rx >= traffic_state[3] )); then rx_delta=$((rx - traffic_state[3])); fi
@@ -1582,18 +1591,20 @@ record_tunnel_traffic() (
         fi
         if [[ $day == "${traffic_state[2]}" ]]; then day_rx=${traffic_state[5]} day_tx=${traffic_state[6]}; fi
         if [[ ${day%-*} == "${traffic_state[2]%-*}" ]]; then month_rx=${traffic_state[7]} month_tx=${traffic_state[8]}; fi
+        total_rx=${traffic_state[9]} total_tx=${traffic_state[10]}
     fi
     trap 'rm -f -- "$stage"' EXIT
     stage=$(mktemp -- "$file.XXXXXX") || return 1
-    printf '%s %s %s %s %s %s %s %s %s\n' "$boot" "$ifindex" "$day" "$rx" "$tx" \
-        "$((day_rx + rx_delta))" "$((day_tx + tx_delta))" "$((month_rx + rx_delta))" "$((month_tx + tx_delta))" > "$stage" &&
+    printf '%s %s %s %s %s %s %s %s %s %s %s\n' "$boot" "$ifindex" "$day" "$rx" "$tx" \
+        "$((day_rx + rx_delta))" "$((day_tx + tx_delta))" "$((month_rx + rx_delta))" "$((month_tx + tx_delta))" \
+        "$((total_rx + rx_delta))" "$((total_tx + tx_delta))" > "$stage" &&
         chmod 0644 "$stage" && mv -fT -- "$stage" "$file"
 )
 
-sample_tunnel_traffic() (
+collect_tunnel_counters() (
     lock_changes /run/gre-tunnel-traffic.lock || return 1
     install -d -m 0755 -- "$traffic_dir" || return 1
-    local day boot path device
+    local day boot path device result=0
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
     printf -v day '%(%F)T' -1
@@ -1602,14 +1613,37 @@ sample_tunnel_traffic() (
         device=${path##*/}
         [[ $device == gre-tunnel ]] || valid_peer_number "${device#gre-iran}" || continue
         read_tunnel "$device" || continue
-        record_tunnel_traffic "$device" "$boot" "$day" 2>/dev/null || printf 'Could not sample %s.\n' "$device" >&2
+        if ! record_tunnel_traffic "$device" "$boot" "$day" 2>/dev/null; then
+            printf 'Could not sample %s.\n' "$device" >&2
+            result=1
+        fi
     done
+    return "$result"
+)
+
+sample_tunnel_traffic() (
+    local file device result=0
+    collect_tunnel_counters || result=1
+    for file in "$traffic_dir"/*.limit; do
+        [[ -f $file ]] || continue
+        device=${file##*/}
+        device=${device%.limit}
+        (
+            if [[ $device != gre-tunnel ]]; then
+                [[ $device == gre-iran* ]] && valid_peer_number "${device#gre-iran}" || return 0
+                select_peer "${device#gre-iran}"
+            fi
+            enforce_traffic_limit
+        ) || result=1
+    done
+    return "$result"
 )
 
 clear_tunnel_traffic() (
     if [[ -d $traffic_dir ]]; then
         lock_changes /run/gre-tunnel-traffic.lock || return 1
-        rm -f -- "$traffic_dir/$interface"
+        rm -f -- "$traffic_dir/$interface" "$traffic_dir/$interface.limit" \
+            "$traffic_dir/$interface.daily-display" "$traffic_dir/$interface.monthly-display"
     fi
 )
 
@@ -1625,7 +1659,8 @@ install_traffic_collector() (
             die "Traffic collector cannot replace $helper."
     fi
     if cmp -s -- "${BASH_SOURCE[0]}" "$helper" && managed_file "$unit_dir/$traffic_unit" &&
-        managed_file "$unit_dir/$traffic_timer" && systemctl is-enabled --quiet "$traffic_timer" &&
+        managed_file "$unit_dir/$traffic_timer" && grep -Fxq 'OnUnitActiveSec=10s' "$unit_dir/$traffic_timer" &&
+        systemctl is-enabled --quiet "$traffic_timer" &&
         systemctl is-active --quiet "$traffic_timer"; then return 0; fi
     trap '
         rm -f -- "$helper_stage"
@@ -1646,10 +1681,10 @@ EOF
     cat > "$stage/$traffic_timer" <<EOF || return 1
 $unit_marker
 [Unit]
-Description=Sample GRE Tunnel traffic every minute
+Description=Sample GRE Tunnel traffic every ten seconds
 [Timer]
 OnActiveSec=1s
-OnUnitActiveSec=1min
+OnUnitActiveSec=10s
 AccuracySec=1s
 [Install]
 WantedBy=timers.target
@@ -1658,11 +1693,264 @@ EOF
         mv -fT -- "$helper_stage" "$helper" &&
         mv -fT -- "$stage/$traffic_unit" "$unit_dir/$traffic_unit" &&
         mv -fT -- "$stage/$traffic_timer" "$unit_dir/$traffic_timer" &&
-        systemctl daemon-reload && systemctl enable --now "$traffic_timer"
+        systemctl daemon-reload && systemctl enable "$traffic_timer" && systemctl restart "$traffic_timer"
 )
+
+read_traffic_limit() {
+    local file=$traffic_dir/$1.limit
+    IFS=' ' read -r -a traffic_limit < "$file" || return 1
+    [[ ${#traffic_limit[@]} == 6 &&
+        ${traffic_limit[0]} =~ ^(daily|monthly|manual)$ && ${traffic_limit[1]} =~ ^(both|rx|tx)$ &&
+        ${traffic_limit[2]} =~ ^[1-9][0-9]{0,17}$ && ${traffic_limit[3]} =~ ^(none|manual|[0-9]{4}-[0-9]{2}(-[0-9]{2})?)$ &&
+        ${traffic_limit[4]} =~ ^(0|[1-9][0-9]{0,17})$ && ${traffic_limit[5]} =~ ^(0|[1-9][0-9]{0,17})$ ]]
+}
+
+traffic_period_totals() {
+    local file=$traffic_dir/$1 period=$2 today epoch rx=0 tx=0
+    local -a traffic_state=()
+    printf -v today '%(%F)T' -1
+    if [[ -f $file ]]; then read_traffic_state "$file" 2>/dev/null || return 1; fi
+    case $period in
+        daily)
+            epoch=$today
+            if [[ ${traffic_state[2]:-} == "$today" ]]; then rx=${traffic_state[5]} tx=${traffic_state[6]}; fi
+            ;;
+        monthly)
+            epoch=${today%-*}
+            local sampled_day=${traffic_state[2]:-}
+            if [[ ${sampled_day%-*} == "$epoch" ]]; then rx=${traffic_state[7]} tx=${traffic_state[8]}; fi
+            ;;
+        manual) epoch=manual; rx=${traffic_state[9]:-0}; tx=${traffic_state[10]:-0} ;;
+    esac
+    printf '%s %s %s\n' "$epoch" "$rx" "$tx"
+}
+
+traffic_limit_usage() {
+    local totals epoch rx tx
+    totals=$(traffic_period_totals "$1" "${traffic_limit[0]}") || return 1
+    read -r epoch rx tx <<< "$totals"
+    if [[ $epoch == "${traffic_limit[3]}" ]]; then
+        rx=$((rx > traffic_limit[4] ? rx - traffic_limit[4] : 0))
+        tx=$((tx > traffic_limit[5] ? tx - traffic_limit[5] : 0))
+    fi
+    case ${traffic_limit[1]} in
+        rx) printf '%s\n' "$rx" ;;
+        tx) printf '%s\n' "$tx" ;;
+        both) printf '%s\n' "$((rx + tx))" ;;
+    esac
+}
+
+check_traffic_limit() {
+    local -a traffic_limit=()
+    local used
+    [[ -e $traffic_dir/$interface.limit ]] || return 0
+    if ! read_traffic_limit "$interface" || ! used=$(traffic_limit_usage "$interface"); then
+        printf 'Start blocked because the saved traffic limit or counters could not be read.\n' >&2
+        return 1
+    fi
+    if (( used >= traffic_limit[2] )); then
+        printf 'Traffic limit reached for %s. Raise, reset, or remove the limit before starting it.\n' "$interface" >&2
+        return 1
+    fi
+}
+
+stop_at_traffic_limit() {
+    local -a traffic_limit=()
+    local used tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    [[ -f $traffic_dir/$interface.limit ]] || return 0
+    read_traffic_limit "$interface" && used=$(traffic_limit_usage "$interface") || return 1
+    (( used >= traffic_limit[2] )) || return 0
+    if systemctl is-active --quiet "$service"; then
+        systemctl stop "$service" || return 1
+    elif read_tunnel; then
+        remove_interface || return 1
+    else
+        return 0
+    fi
+    printf 'Stopped %s at its traffic limit.\n' "$interface"
+}
+
+enforce_traffic_limit() (
+    if check_traffic_limit 2>/dev/null; then return 0; fi
+    lock_changes /run/gre-tunnel-service.lock || return 1
+    lock_changes /run/gre-tunnel-traffic.lock || return 1
+    stop_at_traffic_limit || die "Could not enforce the traffic limit for $interface."
+)
+
+install_traffic_limit_guard() (
+    local file=$unit_dir/$service.d/90-gre-traffic-limit.conf stage='' peer_option=''
+    if [[ -e $file || -L $file ]]; then
+        managed_file "$file" || die "Traffic limits cannot replace $file."
+    fi
+    if [[ $peer_number != legacy ]]; then peer_option=" --peer $peer_number"; fi
+    install -d -m 0755 -- "${file%/*}" || return 1
+    stage=$(mktemp -- "$file.XXXXXX") || return 1
+    trap 'rm -f -- "$stage"' EXIT
+    cat > "$stage" <<EOF || return 1
+$unit_marker
+[Service]
+ExecCondition=/bin/bash $script_dir/traffic.sh$peer_option _check-traffic-limit
+EOF
+    chmod 0644 "$stage" && mv -fT -- "$stage" "$file" && systemctl daemon-reload
+)
+
+remove_traffic_limit_guard() {
+    local file=$unit_dir/$service.d/90-gre-traffic-limit.conf
+    if managed_file "$file"; then rm -f -- "$file" && systemctl daemon-reload; fi
+}
+
+refresh_selected_traffic() {
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4 boot day
+    if ! read_tunnel; then return 0; fi
+    IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
+    printf -v day '%(%F)T' -1
+    record_tunnel_traffic "$interface" "$boot" "$day"
+}
+
+change_traffic_limit() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to manage traffic limits.'
+    local action=$1 file=$traffic_dir/$interface.limit original='' period=monthly direction=both limit=''
+    local value default_gib answer totals epoch rx tx base_epoch=none base_rx=0 base_tx=0 stage=''
+    local -a traffic_limit=()
+    if [[ -f $file ]]; then
+        original=$(<"$file")
+        if read_traffic_limit "$interface"; then
+            period=${traffic_limit[0]} direction=${traffic_limit[1]} limit=${traffic_limit[2]}
+            base_epoch=${traffic_limit[3]} base_rx=${traffic_limit[4]} base_tx=${traffic_limit[5]}
+        elif [[ $action == reset ]]; then
+            die 'The saved traffic limit is invalid. Edit or remove it first.'
+        fi
+    elif [[ $action != set ]]; then
+        printf 'No traffic limit is set.\n'
+        return 0
+    fi
+    case $action in
+        set)
+            read -r -p "Period (daily/monthly/manual) [$period]: " value || return 0
+            period=${value:-$period}
+            [[ $period =~ ^(daily|monthly|manual)$ ]] || die 'Choose daily, monthly, or manual.'
+            read -r -p "Count traffic (both/rx/tx) [$direction]: " value || return 0
+            direction=${value:-$direction}
+            [[ $direction =~ ^(both|rx|tx)$ ]] || die 'Choose both, rx, or tx.'
+            default_gib=''
+            if [[ -n $limit ]]; then default_gib=$(LC_ALL=C awk -v bytes="$limit" 'BEGIN { printf "%.3f", bytes / 1073741824 }'); fi
+            read -r -p "Limit in GiB${default_gib:+ [$default_gib]}: " value || return 0
+            if [[ -n $value ]]; then
+                [[ $value =~ ^(0|[1-9][0-9]{0,5})(\.[0-9]{1,3})?$ ]] || die 'Enter a limit in GiB up to 999999.999, with up to three decimal places.'
+                limit=$(LC_ALL=C awk -v gib="$value" 'BEGIN { printf "%.0f", gib * 1073741824 }') || return 1
+            fi
+            [[ $limit =~ ^[1-9][0-9]*$ ]] || die 'Enter a limit greater than zero.'
+            printf 'The tunnel stops when sampled usage reaches this limit. Use an SSH connection independent of the tunnel.\n'
+            read -r -p 'Save this traffic limit? [y/N] ' answer || return 0
+            ;;
+        reset) read -r -p 'Reset usage counted toward the limit? [y/N] ' answer || return 0 ;;
+        remove) read -r -p 'Remove the traffic limit? [y/N] ' answer || return 0 ;;
+    esac
+    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+
+    require_systemd
+    if [[ $action == set ]]; then install_traffic_collector || die 'Could not start the traffic collector.'; fi
+    lock_changes /run/gre-tunnel-service.lock || return 1
+    lock_changes /run/gre-tunnel-traffic.lock || return 1
+    managed_file || die 'Install the tunnel as a boot service before setting a limit.'
+    if [[ -f $file ]]; then value=$(<"$file"); else value=''; fi
+    [[ $value == "$original" ]] || die 'The traffic limit changed while the prompt was open.'
+    if [[ $action == remove ]]; then
+        rm -f -- "$file" && remove_traffic_limit_guard || die 'Could not remove the traffic limit.'
+        printf 'Traffic limit removed. Start the tunnel if needed.\n'
+        return
+    fi
+    install -d -m 0755 -- "$traffic_dir" || return 1
+    refresh_selected_traffic || die 'Could not read current tunnel traffic.'
+    if [[ $action == reset || $period != "${traffic_limit[0]:-}" ]]; then
+        base_epoch=none base_rx=0 base_tx=0
+        if [[ $action == reset || $period == manual ]]; then
+            totals=$(traffic_period_totals "$interface" "$period") || die 'Could not read the saved traffic counters.'
+            read -r base_epoch base_rx base_tx <<< "$totals"
+        fi
+    fi
+    if [[ $action == set ]]; then install_traffic_limit_guard || die 'Could not install the traffic limit startup check.'; fi
+    stage=$(mktemp -- "$file.XXXXXX") || return 1
+    trap 'rm -f -- "$stage"' EXIT
+    printf '%s %s %s %s %s %s\n' "$period" "$direction" "$limit" "$base_epoch" "$base_rx" "$base_tx" > "$stage" &&
+        chmod 0644 "$stage" && mv -fT -- "$stage" "$file" || die 'Could not save the traffic limit.'
+    if [[ $action == reset ]]; then
+        printf 'Traffic limit usage reset. Start the tunnel if needed.\n'
+    else
+        printf 'Traffic limit saved.\n'
+        stop_at_traffic_limit || die 'The limit was saved, but the tunnel could not be stopped.'
+    fi
+)
+
+traffic_limit_summary() {
+    local device=$1 used status='' direction
+    local -a traffic_limit=()
+    if [[ ! -f $traffic_dir/$device.limit ]]; then return 0; fi
+    if ! read_traffic_limit "$device" || ! used=$(traffic_limit_usage "$device"); then
+        printf 'Unavailable\n'
+        return
+    fi
+    case ${traffic_limit[1]} in
+        both) direction='RX+TX' ;;
+        *) direction=${traffic_limit[1]^^} ;;
+    esac
+    if (( used >= traffic_limit[2] )); then status=' Reached'; fi
+    LC_ALL=C awk -v used="$used" -v cap="${traffic_limit[2]}" -v period="${traffic_limit[0]}" \
+        -v direction="$direction" -v status="$status" 'BEGIN {
+            printf "%s %s %.3f/%.3f GiB%s\n", period, direction, used / 1073741824, cap / 1073741824, status
+        }'
+}
+
+reset_traffic_display() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to reset traffic totals.'
+    local window answer period totals file stage=''
+    local -a periods
+    read -r -p 'Reset displayed totals (today/month/both): ' window || return 0
+    case $window in
+        today) periods=(daily) ;;
+        month) periods=(monthly) ;;
+        both) periods=(daily monthly) ;;
+        '') return 0 ;;
+        *) die 'Choose today, month, or both.' ;;
+    esac
+    read -r -p 'Reset these dashboard totals? Limit usage stays as it is. [y/N] ' answer || return 0
+    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+    lock_changes /run/gre-tunnel-traffic.lock || return 1
+    tunnel_info >/dev/null || die 'This tunnel no longer exists.'
+    install -d -m 0755 -- "$traffic_dir" || return 1
+    refresh_selected_traffic || die 'Could not read current tunnel traffic.'
+    trap 'rm -f -- "$stage"' EXIT
+    for period in "${periods[@]}"; do
+        totals=$(traffic_period_totals "$interface" "$period") || return 1
+        file=$traffic_dir/$interface.$period-display
+        stage=$(mktemp -- "$file.XXXXXX") || return 1
+        printf '%s\n' "$totals" > "$stage" && chmod 0644 "$stage" && mv -fT -- "$stage" "$file" || return 1
+    done
+    printf 'Dashboard traffic totals reset.\n'
+)
+
+traffic_limit_menu() {
+    local choice summary
+    while true; do
+        summary=$(traffic_limit_summary "$interface")
+        printf '\nTraffic limit / Tunnel #%s\n  %s\n' "$peer_number" "${summary:-No limit set}"
+        printf '\n  1  Set / edit limit     4  Start tunnel\n  2  Reset limit usage    5  Reset displayed totals\n  3  Remove limit         0  Back\n'
+        read -r -p 'Select: ' choice || return 0
+        case $choice in
+            1) change_traffic_limit set || true ;;
+            2) change_traffic_limit reset || true ;;
+            3) change_traffic_limit remove || true ;;
+            4) (manage_service start) || true ;;
+            5) reset_traffic_display || true ;;
+            0|'') return 0 ;;
+            *) printf 'Choose a traffic limit option.\n' ;;
+        esac
+    done
+}
 
 dashboard_traffic() {
     local file=$traffic_dir/$1 day day_rx=0 day_tx=0 month_rx=0 month_tx=0
+    local epoch offset_rx offset_tx
     local -a traffic_state=()
     if [[ ! -f $file ]] || ! read_traffic_state "$file" 2>/dev/null; then
         printf '  %-9s %s\n  %-9s %s\n' 'Today' 'No samples' 'Month' 'No samples'
@@ -1671,6 +1959,14 @@ dashboard_traffic() {
     printf -v day '%(%F)T' -1
     if [[ $day == "${traffic_state[2]}" ]]; then day_rx=${traffic_state[5]} day_tx=${traffic_state[6]}; fi
     if [[ ${day%-*} == "${traffic_state[2]%-*}" ]]; then month_rx=${traffic_state[7]} month_tx=${traffic_state[8]}; fi
+    if [[ -f $file.daily-display ]] && read -r epoch offset_rx offset_tx 2>/dev/null < "$file.daily-display" &&
+        [[ $epoch == "$day" && $offset_rx =~ ^(0|[1-9][0-9]{0,17})$ && $offset_tx =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
+        day_rx=$((day_rx > offset_rx ? day_rx - offset_rx : 0)) day_tx=$((day_tx > offset_tx ? day_tx - offset_tx : 0))
+    fi
+    if [[ -f $file.monthly-display ]] && read -r epoch offset_rx offset_tx 2>/dev/null < "$file.monthly-display" &&
+        [[ $epoch == "${day%-*}" && $offset_rx =~ ^(0|[1-9][0-9]{0,17})$ && $offset_tx =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
+        month_rx=$((month_rx > offset_rx ? month_rx - offset_rx : 0)) month_tx=$((month_tx > offset_tx ? month_tx - offset_tx : 0))
+    fi
     LC_ALL=C awk -v dr="$day_rx" -v dt="$day_tx" -v mr="$month_rx" -v mt="$month_tx" '
         function size(bytes, unit) {
             unit = 1
@@ -1698,7 +1994,7 @@ ui_text() {
             heading:*) color=$'\e[1;36m' ;;
             muted:*) color=$'\e[2m' ;;
             good:*|'status:Link up'|status:Active|status:Enabled|status:On|status:*' ms') color=$'\e[1;32m' ;;
-            down:*|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Paused|status:Unverified|status:Off|status:Unavailable|'status:No reply')
+            down:*|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Paused|status:Unverified|status:Off|status:Unavailable|'status:No reply'|status:*' Reached')
                 color=$'\e[1;33m' ;;
             mode:GRE) color=$'\e[1;34m' ;;
             mode:VXLAN) color=$'\e[1;35m' ;;
@@ -1795,7 +2091,7 @@ dashboard_tunnel_activity() {
 }
 
 print_dashboard_cards() {
-    local columns=$1 left=$2 right=$3 line index left_width=0 right_width=0
+    local columns=$1 left=$2 right=$3 line index lines left_width=0 right_width=0
     local color_pattern=$'\e''\[[0-9;]*m'
     local -a left_lines right_lines left_lengths=()
     if [[ -z $right ]]; then
@@ -1804,13 +2100,15 @@ print_dashboard_cards() {
     fi
     mapfile -t left_lines <<< "$left"
     mapfile -t right_lines <<< "$right"
+    lines=${#left_lines[@]}
+    if (( ${#right_lines[@]} > lines )); then lines=${#right_lines[@]}; fi
     # Measure visible characters so the color codes do not affect alignment.
-    for index in "${!left_lines[@]}"; do
-        line=${left_lines[index]}
+    for ((index=0; index<lines; index++)); do
+        line=${left_lines[index]:-}
         while [[ $line =~ $color_pattern ]]; do line=${line/"${BASH_REMATCH[0]}"/}; done
         left_lengths[index]=${#line}
         if (( ${#line} > left_width )); then left_width=${#line}; fi
-        line=${right_lines[index]}
+        line=${right_lines[index]:-}
         while [[ $line =~ $color_pattern ]]; do line=${line/"${BASH_REMATCH[0]}"/}; done
         if (( ${#line} > right_width )); then right_width=${#line}; fi
     done
@@ -1819,8 +2117,12 @@ print_dashboard_cards() {
         return
     fi
     printf '\n'
-    for index in "${!left_lines[@]}"; do
-        printf '%s%*s%s\n' "${left_lines[index]}" "$((left_width + 4 - left_lengths[index]))" '' "${right_lines[index]}"
+    for ((index=0; index<lines; index++)); do
+        if [[ -n ${right_lines[index]:-} ]]; then
+            printf '%s%*s%s\n' "${left_lines[index]:-}" "$((left_width + 4 - left_lengths[index]))" '' "${right_lines[index]}"
+        else
+            printf '%s\n' "${left_lines[index]}"
+        fi
     done
 }
 
@@ -1829,7 +2131,7 @@ dashboard() {
     shift 2
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
     local ipv4_forward ipv6_forward server_edge device result up=0 total up_segments up_bar down_bar
-    local left_card='' card name
+    local left_card='' card name quota
     local -a rows=()
     local -A probes=()
     host_ipv4=$(host_addresses -4)
@@ -1903,6 +2205,7 @@ dashboard() {
             *) state='Link down'; result=$state ;;
         esac
         name=$(tunnel_name "$device")
+        quota=$(traffic_limit_summary "$device")
         card=$(
             printf '%s   %s   %s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
                 "$(ui_text status "$state")"
@@ -1910,6 +2213,7 @@ dashboard() {
                 'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
             dashboard_tunnel_activity "$device" "$result"
             dashboard_traffic "$device"
+            if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
         )
         if [[ -z $left_card ]]; then
             left_card=$card
@@ -2265,6 +2569,7 @@ Tunnel controls
   3   Restart       8   Ping history
   4   Logs          9   Peer setup preview
   5   Details      10   Edit tunnel
+                   11   Traffic limit
   0   Back
 EOF
                 read -r -p 'Select: ' action || return 0
@@ -2279,6 +2584,7 @@ EOF
                     8) choice=ping-history; args=() ;;
                     9) args=(peer-preview) ;;
                     10) args=(edit) ;;
+                    11) args=(traffic-limit) ;;
                     *) continue ;;
                 esac
                 ;;
@@ -2397,6 +2703,7 @@ case ${1-} in
     _apply-ports) apply_port_rules ;;
     _remove-ports) remove_port_table ;;
     _sample-traffic) sample_tunnel_traffic ;;
+    _check-traffic-limit) check_traffic_limit ;;
     forwarding) shift; forwarding "$@" ;;
     dns-menu) dns_menu ;;
     lightknight-bbr) lightknight_bbr ;;
@@ -2410,6 +2717,7 @@ case ${1-} in
     rename) rename_tunnel ;;
     peer-preview) peer_setup_preview ;;
     edit) edit_tunnel ;;
+    traffic-limit) traffic_limit_menu ;;
     down) down ;;
     uninstall) uninstall_service ;;
     _remove-interface) remove_interface ;;
