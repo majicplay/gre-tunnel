@@ -1760,12 +1760,11 @@ dashboard_menu() (
         cat <<'EOF'
   1  Add on Kharej
   2  Add on Iran
-  3  Ping peer
-  4  Tunnel controls
-  5  Port forwarding
-  6  Remove tunnel
-  7  Update server
-  8  Update script
+  3  Tunnel controls
+  4  Port forwarding
+  5  Remove tunnel
+  6  Update server
+  7  Update script
   M  More actions
   0  Exit
 EOF
@@ -1786,36 +1785,33 @@ EOF
         case ${choice,,} in
             1) choice=add-kharej ;;
             2) choice=add-iran ;;
-            3) choice=ping ;;
-            4) choice=controls ;;
-            5) choice=ports ;;
-            6) choice=remove ;;
-            7) choice=update-server ;;
-            8) choice=update-script ;;
+            3) choice=controls ;;
+            4) choice=ports ;;
+            5) choice=remove ;;
+            6) choice=update-server ;;
+            7) choice=update-script ;;
             m)
                 printf '\n%s\n' "$(ui_text heading 'More actions')"
                 cat <<'EOF'
-  1  Details
-  2  Bandwidth
-  3  IP forwarding
-  4  Benchmark (Bench.sh)
-  5  Cloudflare WARP (warp-yg)
-  6  DNS settings
-  7  LightKnightBBR
-  8  Media IP Check
+  1  Bandwidth
+  2  IP forwarding
+  3  Benchmark (Bench.sh)
+  4  Cloudflare WARP (warp-yg)
+  5  DNS settings
+  6  LightKnightBBR
+  7  Media IP Check
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
                 case ${choice,,} in
-                    1) choice=details ;;
-                    2) choice=bandwidth ;;
-                    3) choice=forwarding ;;
-                    4) choice=benchmark ;;
-                    5) choice=cf-warp ;;
+                    1) choice=bandwidth ;;
+                    2) choice=forwarding ;;
+                    3) choice=benchmark ;;
+                    4) choice=cf-warp ;;
+                    5) choice=dns ;;
+                    6) choice=lightknight-bbr ;;
+                    7) choice=media-ip-check ;;
                     0|'') continue ;;
-                    6) choice=dns ;;
-                    7) choice=lightknight-bbr ;;
-                    8) choice=media-ip-check ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
                 ;;
@@ -1825,8 +1821,6 @@ EOF
         case $choice in
             add-kharej) args=(install a) ;;
             add-iran) args=(install b) ;;
-            details) args=(status brief) ;;
-            ping) args=(test) ;;
             controls)
                 printf '\nTunnel controls\n  1  Start       4  Logs\n  2  Stop        5  Details\n  3  Restart     6  Ping peer\n  0  Back\n'
                 read -r -p 'Select: ' action || return 0
