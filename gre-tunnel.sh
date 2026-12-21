@@ -1463,6 +1463,35 @@ EOF
     change_dns "$provider"
 }
 
+lightknight_bbr() (
+    local installer answer
+    local launcher=/usr/local/bin/lbbr
+    local url=https://raw.githubusercontent.com/kalilovers/LightKnightBBR/6a2d84d479248f1ec4fabf67ca6eff10a84011ac/install.sh
+    local digest=c74ef1eb43399557e56aa1c5a2d8bafea9b7f4493fef7e0d518f093e7cafc1a9
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to use LightKnightBBR.'
+    if [[ -x $launcher ]]; then
+        "$launcher"
+        return $?
+    fi
+    printf '\nLightKnightBBR installs packages and downloads its current release.\n'
+    read -r -p 'Install LightKnightBBR on this server? [y/N] ' answer || return 0
+    [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+    command -v curl >/dev/null && command -v sha256sum >/dev/null || die 'Install curl and coreutils first.'
+    installer=$(mktemp) || die 'Could not stage the LightKnightBBR installer.'
+    trap 'rm -f -- "$installer"' EXIT
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 60 --output "$installer" "$url" || die 'LightKnightBBR download failed.'
+    printf '%s  %s\n' "$digest" "$installer" | sha256sum --check --status || die 'LightKnightBBR installer checksum mismatch.'
+    "$BASH" -n "$installer" || die 'LightKnightBBR installer failed syntax validation.'
+    command -v apt-get >/dev/null && command -v sudo >/dev/null || die 'LightKnightBBR requires APT and sudo.'
+    if ! command -v bc >/dev/null; then
+        apt-get update && apt-get install -y bc || die 'Could not install the LightKnightBBR prerequisite bc.'
+    fi
+    "$BASH" "$installer" || return $?
+    [[ -x $launcher ]] || die 'LightKnightBBR installation did not create lbbr.'
+    "$launcher"
+)
+
 update_script() (
     local current download='' backup=''
     local url=https://raw.githubusercontent.com/majicplay/gre-tunnel/main/gre-tunnel.sh
@@ -1535,6 +1564,7 @@ EOF
   4  Restore saved tunnels
   5  Refresh dashboard
   6  DNS settings
+  7  LightKnightBBR
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -1545,6 +1575,7 @@ EOF
                     4) choice=restore ;;
                     5|r|0|'') continue ;;
                     6) choice=dns ;;
+                    7) choice=lightknight-bbr ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
                 ;;
@@ -1582,6 +1613,7 @@ EOF
                 ;;
             restore) args=(upgrade) ;;
             dns) args=(dns-menu) ;;
+            lightknight-bbr) args=(lightknight-bbr) ;;
             update-script) args=(update-script) ;;
             update-server)
                 printf '\nUpdate packages on %s. APT may remove packages during the upgrade and cleanup.\n' "${HOSTNAME:-this server}"
@@ -1590,7 +1622,8 @@ EOF
                 args=(update-server)
                 ;;
         esac
-        if [[ $choice != update-server && $choice != update-script && $choice != forwarding && $choice != restore && $choice != dns ]]; then
+        if [[ $choice != update-server && $choice != update-script && $choice != forwarding && $choice != restore &&
+              $choice != dns && $choice != lightknight-bbr ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -1665,6 +1698,7 @@ case ${1-} in
     _remove-ports) remove_port_table ;;
     forwarding) shift; forwarding "$@" ;;
     dns-menu) dns_menu ;;
+    lightknight-bbr) lightknight_bbr ;;
     update-server) update_server ;;
     update-script) update_script ;;
     upgrade) upgrade_saved_tunnels ;;
