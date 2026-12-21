@@ -1828,13 +1828,15 @@ EOF
             details) args=(status brief) ;;
             ping) args=(test) ;;
             controls)
-                printf '\nTunnel controls\n  1  Start   2  Stop   3  Restart   4  Logs   0  Back\n'
+                printf '\nTunnel controls\n  1  Start       4  Logs\n  2  Stop        5  Details\n  3  Restart     6  Ping peer\n  0  Back\n'
                 read -r -p 'Select: ' action || return 0
                 case $action in
                     1) args=(start --offer-ports) ;;
                     2) args=(down) ;;
                     3) args=(restart) ;;
                     4) args=(logs) ;;
+                    5) args=(status brief) ;;
+                    6) args=(test) ;;
                     *) continue ;;
                 esac
                 ;;
