@@ -12,7 +12,7 @@ curl -fsSLo gre-tunnel.sh 'https://raw.githubusercontent.com/majicplay/gre-tunne
 
 If you already have the file on the server, run `sudo bash gre-tunnel.sh`.
 
-To refresh the services for existing tunnels, choose **11 Upgrade & start saved tunnels**. The upgrade uses your saved tunnel numbers and addresses.
+To refresh the services for existing tunnels, choose **M → 4 Restore saved tunnels**. The upgrade uses your saved tunnel numbers and addresses.
 
 ## Add an Iran server
 
@@ -49,22 +49,22 @@ Choose an action, then enter the tunnel number when prompted.
 
 | Menu | What it shows or changes |
 | --- | --- |
-| **M → 3 Details** | View the tunnel's endpoints and private IP addresses. |
-| **4 Ping** | Three pings to the tunnel peer, with packet loss and latency. |
-| **5 Tunnel controls** | Start, stop, restart, or view service logs. |
-| **6 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
-| **M → R Refresh dashboard** | Refresh tunnel and forwarding status. |
+| **3 Ping peer** | Three pings to the tunnel peer, with packet loss and latency. |
+| **4 Tunnel controls** | Start, stop, restart, or view service logs. |
+| **5 Port forwarding** | View, add, edit, or remove TCP and UDP forwarding rules. |
+| **6 Remove tunnel** | Remove the tunnel and its services on this server. |
 | **7 Update server** | Run APT update, upgrade, full-upgrade, and autoremove on the current server after confirmation. |
-| **8 Bandwidth** | View live RX/TX rates and interface totals. |
-| **9 Remove tunnel** | Remove the tunnel and its services on this server. |
-| **10 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
-| **11 Upgrade & start saved tunnels** | Refresh and start the saved tunnels. |
+| **M → 1 Details** | View the tunnel's endpoints and private IP addresses. |
+| **M → 2 Bandwidth** | View live RX/TX rates and interface totals. |
+| **M → 3 IP forwarding** | Enable IPv4 or IPv6 forwarding for the server. |
+| **M → 4 Restore saved tunnels** | Refresh and start the saved tunnels. |
+| **M → 5 Refresh dashboard** | Refresh tunnel and forwarding status. |
 
-**Link up** indicates that the local tunnel interface is up. Use **4 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
+**Link up** indicates that the local tunnel interface is up. Use **3 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
 
 ## Port forwarding
 
-After setup or a dashboard start succeeds at pinging the peer, the script offers to forward TCP, UDP, or both. Open **6 Port forwarding** and select a tunnel to see its numbered rules. **Active** means the tunnel is up and both NAT rules are loaded in the kernel. Choose **Edit by number** to change a rule, **Remove by number** to delete it, or **Refresh** to check its current status. TCP and UDP are listed separately so you can manage them independently.
+After setup or a dashboard start succeeds at pinging the peer, the script offers to forward TCP, UDP, or both. Open **5 Port forwarding** and select a tunnel to see its numbered rules. **Active** means the tunnel is up and both NAT rules are loaded in the kernel. Choose **Edit by number** to change a rule, **Remove by number** to delete it, or **Refresh** to check its current status. TCP and UDP are listed separately so you can manage them independently.
 
 Run the port forwarding setup on the server that receives incoming traffic. Choose one of its assigned IPv4 addresses and enter one port or a comma-separated list such as `80,443,8443`. The script forwards to the peer's private tunnel IPv4. A list keeps the same port numbers on the peer. For one port, you can also enter a different destination port.
 
