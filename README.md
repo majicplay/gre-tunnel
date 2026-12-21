@@ -68,6 +68,8 @@ Choose an action, then enter the tunnel number when prompted.
 
 **Link up** indicates that the local tunnel interface is up. Use **3 Ping peer** to check whether the other server responds. When there is one tunnel, press Enter at the tunnel prompt to select it. Set `NO_COLOR=1` for a plain-text dashboard.
 
+The dashboard asks [IPinfo](https://ipinfo.io/) for the network operator of the server's public outgoing IP once per launch. The ISP line is hidden if the lookup fails or takes more than two seconds.
+
 ### Server DNS
 
 Open **M → 6 DNS settings** on each server you want to configure. Choose [Quad9](https://quad9.net/service/service-addresses-and-features/) for malware blocking, [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) for standard DNS without filtering, or [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using). Which resolver responds fastest depends on the server's network.
