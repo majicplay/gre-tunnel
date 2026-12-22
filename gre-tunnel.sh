@@ -3209,9 +3209,8 @@ EOF
   5  DNS settings
   6  LightKnightBBR
   7  Media IP Check
-  8  Auto Swap
-  9  Disk & log cleaner
-  10 IPv6 on/off
+  8  Disk & log cleaner
+  9  IPv6 on/off
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -3223,9 +3222,8 @@ EOF
                     5) choice=dns ;;
                     6) choice=lightknight-bbr ;;
                     7) choice=media-ip-check ;;
-                    8) choice=swap ;;
-                    9) choice=clean-disk ;;
-                    10) choice=ipv6 ;;
+                    8) choice=clean-disk ;;
+                    9) choice=ipv6 ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -3280,7 +3278,6 @@ EOF
             benchmark|cf-warp|media-ip-check) args=("$choice") ;;
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
-            swap) args=(swap-menu) ;;
             ipv6) args=(ipv6-menu) ;;
             clean-disk)
                 printf '\nClean old system logs (journalctl, rotated /var/log files) and APT cache on %s.\n' "${HOSTNAME:-this server}"
@@ -3304,7 +3301,7 @@ EOF
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != swap && $choice != clean-disk && $choice != ipv6 ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
