@@ -1764,6 +1764,7 @@ EOF
             ;;
         a|kharej) remove_speed_service ;;
     esac
+    ensure_auto_defaults >/dev/null 2>&1 || true
     if [[ $peer_number != legacy ]]; then
         printf 'Use tunnel number %s on the other server.\n' "$peer_number"
     fi
@@ -2286,6 +2287,7 @@ collect_tunnel_counters() (
 
 sample_tunnel_traffic() (
     local file device result=0
+    auto_fix_ip_if_needed || true
     collect_tunnel_counters || result=1
     for file in "$traffic_dir"/*.limit; do
         [[ -f $file ]] || continue
@@ -3509,6 +3511,38 @@ EOF
     esac
 }
 
+auto_fix_ip_if_needed() (
+    (( EUID == 0 )) || return 0
+    local file family need_fix=false
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    for file in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
+        read_saved_tunnel "$file" || continue
+        family=$(endpoint_family "$saved_local") || continue
+        if [[ -z $(ip -o "$family" address show to "$saved_local" 2>/dev/null) ]]; then
+            need_fix=true
+            break
+        fi
+    done
+    if [[ $need_fix == true ]]; then
+        fix_ip_change --yes >/dev/null 2>&1 || true
+    fi
+)
+
+ensure_auto_defaults() (
+    (( EUID == 0 )) || return 0
+    local current
+    current=$(realpath -e -- "${BASH_SOURCE[0]}" 2>/dev/null) || return 0
+    [[ -f $current && -r $current && $current != "$script_dir"/* ]] || return 0
+    if ! { managed_shortcut && [[ -x $shortcut_file ]] && grep -Fq "target=$(printf '%q' "$current")" "$shortcut_file"; }; then
+        install_shortcut >/dev/null 2>&1 || true
+    fi
+    if ! { [[ $(auto_update_state) == On ]] && managed_file "$unit_dir/$auto_update_unit" &&
+        grep -Fxq "ExecStart=/bin/bash $current update-script" "$unit_dir/$auto_update_unit"; }; then
+        enable_auto_update >/dev/null 2>&1 || true
+    fi
+    auto_fix_ip_if_needed || true
+)
+
 fix_ip_one() (
     local new_local=$1 old_local=$2
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
@@ -3525,9 +3559,13 @@ fix_ip_one() (
     if [[ $saved_type == vxlan ]]; then
         args+=(vxlan "$saved_vni" "$saved_port")
     fi
-    if systemctl is-active --quiet "$service"; then was_active=true; fi
-    if systemctl is-active --quiet "$port_service"; then port_active=true; fi
-    if systemctl is-active --quiet "$speed_service"; then speed_active=true; fi
+    if systemctl is-active --quiet "$service"; then
+        was_active=true
+    elif systemctl is-enabled --quiet "$service" 2>/dev/null && check_traffic_limit 2>/dev/null; then
+        was_active=true
+    fi
+    if systemctl is-active --quiet "$port_service" || systemctl is-enabled --quiet "$port_service" 2>/dev/null; then port_active=true; fi
+    if systemctl is-active --quiet "$speed_service" || systemctl is-enabled --quiet "$speed_service" 2>/dev/null; then speed_active=true; fi
     (up --check "${args[@]}") || return 1
 
     trap '
@@ -3693,6 +3731,7 @@ fix_ip_change() (
 cleanup_dashboard() {
     if [[ -n $network_job ]]; then wait "$network_job" 2>/dev/null || true; fi
     if [[ -n $traffic_job ]]; then wait "$traffic_job" 2>/dev/null || true; fi
+    if [[ -n ${defaults_job:-} ]]; then wait "$defaults_job" 2>/dev/null || true; fi
     if [[ -n $ping_dir ]]; then rm -rf -- "$ping_dir"; fi
 }
 
@@ -3704,7 +3743,7 @@ menu() {
 dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
-    local dashboard_refresh=10 frame refresh_started remaining redraw=false columns traffic_job=''
+    local dashboard_refresh=10 frame refresh_started remaining redraw=false columns traffic_job='' defaults_job=''
     local -a args tunnels
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
@@ -3721,6 +3760,10 @@ dashboard_menu() (
                 mv -f -- "$ping_dir/network-info.next" "$ping_dir/network-info"
         ) >/dev/null 2>&1 &
         network_job=$!
+    fi
+    if (( EUID == 0 )); then
+        (ensure_auto_defaults) >/dev/null 2>&1 &
+        defaults_job=$!
     fi
     while true; do
         refresh_started=$SECONDS
@@ -3792,10 +3835,7 @@ EOF
   7  Media IP Check
   8  Disk & log cleaner
   9  IPv6 on/off
-  10 Auto-update (1 day)
-  11 Safe reboot
-  12 Global "gre" shortcut
-  13 Auto-fix after IP change
+  10 Safe reboot
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -3809,10 +3849,7 @@ EOF
                     7) choice=media-ip-check ;;
                     8) choice=clean-disk ;;
                     9) choice=ipv6 ;;
-                    10) choice=auto-update ;;
-                    11) choice=reboot ;;
-                    12) choice=shortcut ;;
-                    13) choice=fix-ip ;;
+                    10) choice=reboot ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -3869,10 +3906,7 @@ EOF
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             ipv6) args=(ipv6-menu) ;;
-            auto-update) args=(auto-update-menu) ;;
             reboot) args=(reboot) ;;
-            shortcut) args=(shortcut-menu) ;;
-            fix-ip) args=(fix-ip) ;;
             clean-disk)
                 printf '\nClean old system logs (journalctl, rotated /var/log files) and APT cache on %s.\n' "${HOSTNAME:-this server}"
                 read -r -p 'Start disk & log cleanup? [y/N] ' action || return 0
@@ -3895,7 +3929,7 @@ EOF
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != auto-update && $choice != reboot && $choice != shortcut && $choice != fix-ip ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != reboot ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
