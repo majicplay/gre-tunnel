@@ -1086,8 +1086,11 @@ up() {
         ip link set dev "$interface" up
     else
         if [[ $mode == vxlan ]]; then
+            if command -v modprobe >/dev/null; then
+                modprobe vxlan 2>/dev/null || true
+            fi
             ip link add "$interface" type vxlan id "$vni" local "$local_endpoint" remote "$peer_endpoint" \
-                dev "$underlay" dstport "$vxlan_port" nolearning || die 'Could not create VXLAN. Check kernel support and whether this VNI and port are already in use.'
+                dev "$underlay" dstport "$vxlan_port" nolearning || die 'Could not create VXLAN. Check kernel vxlan support (modprobe vxlan) and whether this VNI/UDP port is already in use.'
         else
             ip "$family" tunnel add "$interface" mode "$mode" local "$local_endpoint" remote "$peer_endpoint" || die 'Could not create GRE. Check for an existing tunnel using these endpoints and GRE support on this server.'
         fi
@@ -1096,7 +1099,7 @@ up() {
            ! ip link set dev "$interface" up ||
            ! ip link set dev "$interface" alias "$signature"; then
             ip link delete dev "$interface"
-            die 'Could not configure the new GRE interface.'
+            die "Could not configure the new ${mode^^} interface."
         fi
     fi
 
@@ -1930,7 +1933,8 @@ switch_tunnel_mode() (
     (( EUID == 0 )) || die 'Run the dashboard with sudo to switch tunnel mode.'
     require_systemd
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
-    local target_type target_desc staged='' backup='' rollback=false was_active=false port_active=false speed_active=false
+    local target_type target_desc staged='' backup='' script_tmp='' script_backup=''
+    local rollback=false was_active=false port_active=false speed_active=false
     local answer fragment original
     local -a args=()
 
@@ -1971,10 +1975,14 @@ switch_tunnel_mode() (
 
     trap '
         if [[ $rollback == true ]]; then
-            systemctl stop "$service" || true
+            systemctl stop "$service" 2>/dev/null || true
+            (remove_interface) >/dev/null 2>&1 || true
+            if [[ -n $script_backup && -f $script_backup ]]; then
+                mv -fT -- "$script_backup" "$installed_script" 2>/dev/null || true
+            fi
             if cp -p -- "$backup" "$staged" && mv -fT -- "$staged" "$unit_file" &&
                 systemctl daemon-reload &&
-                { [[ $was_active == false ]] || systemctl restart "$service"; } &&
+                { [[ $was_active == false ]] || systemctl start "$service"; } &&
                 { [[ $port_active == false ]] || systemctl start "$port_service"; } &&
                 { [[ $speed_active == false ]] || systemctl start "$speed_service"; }; then
                 printf "Previous tunnel mode restored.\n" >&2
@@ -1983,7 +1991,7 @@ switch_tunnel_mode() (
                 backup=""
             fi
         fi
-        rm -f -- "$staged" "$backup"
+        rm -f -- "$staged" "$backup" "$script_tmp" "$script_backup"
     ' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
@@ -2001,13 +2009,31 @@ switch_tunnel_mode() (
         END { if (replaced != 1) exit 1 }
     ' "$backup" > "$staged" && chmod --reference="$backup" "$staged" || die 'Could not stage the tunnel mode change.'
 
+    install -d -m 0755 -- "${installed_script%/*}" || die 'Could not create the service script directory.'
+    if [[ -f $installed_script ]]; then
+        script_backup=$(mktemp -- "${installed_script}.rollback.XXXXXX") || return 1
+        cp -p -- "$installed_script" "$script_backup" || return 1
+    fi
+    script_tmp=$(mktemp -- "${installed_script}.XXXXXX") || return 1
+    install -m 0644 -- "${BASH_SOURCE[0]}" "$script_tmp" || die 'Could not stage the updated tunnel helper script.'
+
     rollback=true
+    if [[ $was_active == true ]]; then
+        systemctl stop "$service" || true
+    fi
+    (remove_interface) >/dev/null 2>&1 || true
+    mv -fT -- "$script_tmp" "$installed_script" || return 1
     mv -fT -- "$staged" "$unit_file" || return 1
     if [[ $was_active == true ]]; then
-        systemctl daemon-reload && systemctl restart "$service" &&
+        if ! { systemctl daemon-reload && systemctl start "$service" &&
             { [[ $port_active == false ]] || systemctl start "$port_service"; } &&
-            { [[ $speed_active == false ]] || systemctl start "$speed_service"; } ||
+            { [[ $speed_active == false ]] || systemctl start "$speed_service"; }; }; then
+            if command -v journalctl >/dev/null; then
+                printf '\nRecent service log:\n' >&2
+                journalctl --unit="$service" --lines=10 --no-pager >&2 || true
+            fi
             die "Could not start tunnel #$peer_number in ${target_type^^} mode."
+        fi
     else
         systemctl daemon-reload || die 'Could not reload systemd.'
     fi
