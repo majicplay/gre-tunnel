@@ -45,8 +45,8 @@ usage() {
     cat <<'EOF'
 Usage:
   sudo bash gre-tunnel.sh
-  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6]]]
-  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6]]]]
+  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [ipip|vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6]]]
+  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [ipip|vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6]]]]
   sudo bash gre-tunnel.sh install ROLE
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
@@ -94,7 +94,7 @@ other server. Endpoints must both be IPv4 or both be routed IPv6.
 Each number has a different default IPv4 pair. If overriding the pair, pass
 A_IPV4 and B_IPV4 in the same order on both ends and use unused addresses.
 MTU defaults to auto. A numeric MTU is an override in bytes.
-Guided setup offers GRE and unicast VXLAN. For VXLAN, use the same VNI and
+Guided setup offers GRE, unicast VXLAN, and lightweight IPIP. For VXLAN, use the same VNI and
 UDP port on both ends. The default UDP port is 4789.
 Run without arguments to open the dashboard. Guided setup detects the local
 endpoint from the route to the peer. Installation starts the tunnel, enables
@@ -310,6 +310,10 @@ auto_mtu() {
     fi
     if [[ $mode == vxlan ]]; then
         overhead=$((ping_headers + 22)) # IP, UDP, VXLAN, and the inner Ethernet header.
+    elif [[ $mode == ipip ]]; then
+        overhead=20 # Outer IPv4 header only (4 bytes lighter than GRE).
+    elif [[ $mode == ip6tnl ]]; then
+        overhead=40 # Outer IPv6 header only.
     fi
     path_mtu=$(link_mtu "$device") || die "Could not read the MTU for $device. Enter a manual MTU."
     if [[ $route =~ $route_mtu ]] && (( BASH_REMATCH[2] < path_mtu )); then
@@ -1167,6 +1171,8 @@ set_auto_mtu_one() (
             new_args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" auto)
             if [[ $saved_type == vxlan ]]; then
                 new_args+=(vxlan "$saved_vni" "$saved_port")
+            elif [[ $saved_type == ipip ]]; then
+                new_args+=(ipip)
             fi
             if [[ -n $saved_a6 && -n $saved_b6 ]]; then
                 new_args+=(ipv6 "$saved_a6" "$saved_b6")
@@ -1295,20 +1301,25 @@ remove_interface() {
 up() {
     local check_only=false
     if [[ ${1-} == --check ]]; then check_only=true; shift; fi
-    (( $# == 3 || $# == 5 || $# == 6 || $# == 9 || $# == 12 )) || die 'See --help for the up command.'
+    (( $# == 3 || $# == 5 || $# == 6 || $# == 7 || $# == 9 || $# == 10 || $# == 12 )) || die 'See --help for the up command.'
     local role=$1 local_endpoint=$2 peer_endpoint=$3
     local a_ipv4=${4-$default_a} b_ipv4=${5-$default_b} requested_mtu=${6-auto}
     local inner_local inner_peer inner_local6='' inner_peer6='' a_ipv6='' b_ipv6=''
     local family mode local_addresses peer_route underlay mtu signature details
-    local vni='' vxlan_port=''
+    local vni='' vxlan_port='' use_ipip=false
     local device_pattern='[[:space:]]dev[[:space:]]+([^[:space:]]+)'
 
     if (( $# > 6 )); then
         shift 6
         while (( $# > 0 )); do
             case $1 in
+                ipip)
+                    [[ $use_ipip == false && -z $vni ]] || die 'Choose only one tunnel mode (gre, vxlan, or ipip).'
+                    use_ipip=true
+                    shift 1
+                    ;;
                 vxlan)
-                    (( $# >= 3 )) && [[ -z $vni ]] || die 'Use vxlan followed by the VNI and UDP port.'
+                    (( $# >= 3 )) && [[ -z $vni && $use_ipip == false ]] || die 'Use vxlan followed by the VNI and UDP port.'
                     vni=$2 vxlan_port=$3
                     shift 3
                     ;;
@@ -1344,6 +1355,15 @@ up() {
     if [[ -n $vni ]]; then
         validate_vxlan "$vni" "$vxlan_port"
         mode=vxlan
+    elif [[ $use_ipip == true ]]; then
+        if [[ $family == -6 ]]; then
+            mode=ip6tnl
+        else
+            mode=ipip
+            if [[ -n $a_ipv6 ]]; then
+                die 'IPIP over IPv4 endpoints carries IPv4 inner traffic only; use GRE, VXLAN, or IPv6 endpoints for inner IPv6.'
+            fi
+        fi
     elif [[ $family == -6 ]]; then
         mode=ip6gre
     fi
@@ -1393,6 +1413,11 @@ up() {
             fi
             ip link add "$interface" type vxlan id "$vni" local "$local_endpoint" remote "$peer_endpoint" \
                 dev "$underlay" dstport "$vxlan_port" nolearning || die 'Could not create VXLAN. Check kernel vxlan support (modprobe vxlan) and whether this VNI/UDP port is already in use.'
+        elif [[ $mode == ipip || $mode == ip6tnl ]]; then
+            if command -v modprobe >/dev/null; then
+                if [[ $mode == ip6tnl ]]; then modprobe ip6_tunnel 2>/dev/null || true; else modprobe ipip 2>/dev/null || true; fi
+            fi
+            ip "$family" tunnel add "$interface" mode "$mode" local "$local_endpoint" remote "$peer_endpoint" || die "Could not create ${mode^^}. Check kernel support and for an existing tunnel using these endpoints."
         else
             ip "$family" tunnel add "$interface" mode "$mode" local "$local_endpoint" remote "$peer_endpoint" || die 'Could not create GRE. Check for an existing tunnel using these endpoints and GRE support on this server.'
         fi
@@ -1413,7 +1438,8 @@ up() {
     fi
 
     enable_tunnel_forwarding
-    printf 'Tunnel %s ready. Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' "$interface" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
+    auto_allow_ufw_tunnel "$interface" "$mode" "$peer_endpoint" "$vxlan_port" || true
+    printf 'Tunnel %s ready (%s). Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' "$interface" "${mode^^}" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
     if [[ -n $inner_local6 ]]; then
         printf 'Private IPv6: %s -> %s.\n' "$inner_local6" "$inner_peer6"
     fi
@@ -1449,6 +1475,10 @@ read_saved_tunnel() {
             idx=6
             while (( idx < ${#tokens[@]} )); do
                 case ${tokens[idx]} in
+                    ipip)
+                        saved_type=ipip
+                        ((idx += 1))
+                        ;;
                     vxlan)
                         saved_type=vxlan
                         saved_vni=${tokens[idx+1]:-}
@@ -1487,8 +1517,10 @@ assert_unique() {
               $family == "$(endpoint_family "$saved_local")" ]]; then
             die "VXLAN VNI $vni and UDP port $vxlan_port are already reserved by ${entry##*/}."
         fi
-        if [[ $mode != vxlan && $saved_type != vxlan && $local_endpoint == "$saved_local" && $peer_endpoint == "$saved_remote" ]]; then
-            die "These endpoints already belong to ${entry##*/}."
+        local mode_kind=gre
+        if [[ $mode == ipip || $mode == ip6tnl ]]; then mode_kind=ipip; elif [[ $mode == vxlan ]]; then mode_kind=vxlan; fi
+        if [[ $mode_kind != vxlan && $saved_type == "$mode_kind" && $local_endpoint == "$saved_local" && $peer_endpoint == "$saved_remote" ]]; then
+            die "These endpoints already belong to ${entry##*/} (${saved_type^^})."
         fi
     done
 
@@ -1599,7 +1631,8 @@ apply_port_rules() {
         return
     fi
     batch=$(port_batch "$rules") || return 1
-    nft -f - <<< "$batch"
+    nft -f - <<< "$batch" || return 1
+    auto_allow_ufw_ports || true
 }
 
 install_port_service() (
@@ -1739,6 +1772,66 @@ ensure_nftables_enabled() {
         fi
     fi
 }
+
+ufw_is_active() {
+    command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'
+}
+
+auto_allow_ufw_tunnel() {
+    local dev=$1 mode=$2 peer_ip=$3 vxlan_port=${4-}
+    (( EUID == 0 )) || return 0
+    ufw_is_active || return 0
+    if [[ $mode == vxlan && -n $vxlan_port ]]; then
+        ufw allow in proto udp from "$peer_ip" to any port "$vxlan_port" comment 'gre-tunnel' >/dev/null 2>&1 || true
+    elif [[ -n $peer_ip ]]; then
+        ufw allow in from "$peer_ip" comment 'gre-tunnel' >/dev/null 2>&1 || true
+    fi
+    if [[ -n $dev ]]; then
+        ufw allow in on "$dev" comment 'gre-tunnel' >/dev/null 2>&1 || true
+        ufw route allow in on "$dev" comment 'gre-tunnel' >/dev/null 2>&1 || true
+        ufw route allow out on "$dev" comment 'gre-tunnel' >/dev/null 2>&1 || true
+    fi
+}
+
+auto_allow_ufw_ports() {
+    local rules=$ports_dir/$interface.rules proto address public_port peer_port rule_state extra
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    (( EUID == 0 )) || return 0
+    [[ -s $rules ]] || return 0
+    ufw_is_active || return 0
+    read_port_endpoints || return 0
+    while read -r proto address public_port peer_port rule_state extra; do
+        valid_port_rule "$proto" "$address" "$public_port" "$peer_port" "$rule_state" "$extra" || continue
+        [[ $rule_state != paused ]] || continue
+        ufw allow in proto "$proto" to "$address" port "$public_port" comment 'gre-tunnel-port' >/dev/null 2>&1 || true
+        if [[ -n ${tunnel_peer_ipv4:-} ]]; then
+            ufw route allow in proto "$proto" to "$tunnel_peer_ipv4" port "$peer_port" comment 'gre-tunnel-port' >/dev/null 2>&1 || true
+        fi
+    done < "$rules"
+}
+
+ensure_ufw_rules() (
+    (( EUID == 0 )) || return 0
+    ufw_is_active || return 0
+    local number
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    for number in $(list_tunnels); do
+        (
+            if [[ $number != legacy ]]; then
+                select_peer "$number"
+            fi
+            if read_saved_tunnel "$unit_file"; then
+                auto_allow_ufw_tunnel "$interface" "$saved_type" "$saved_remote" "$saved_port"
+            elif read_tunnel; then
+                auto_allow_ufw_tunnel "$interface" "$tunnel_mode" "$tunnel_remote" ""
+            fi
+            if [[ -s $ports_dir/$interface.rules ]]; then
+                auto_allow_ufw_ports
+            fi
+        ) || true
+    done
+)
 
 load_port_service() {
     ensure_nftables_enabled
@@ -2183,7 +2276,7 @@ peer_setup_preview() {
     esac
     if [[ $peer_number != legacy ]]; then command+=(--peer "$peer_number"); fi
     command+=(install "$peer_role" "$saved_remote" "$saved_local" "$saved_a" "$saved_b" "$saved_mtu")
-    if [[ $saved_type == vxlan ]]; then command+=(vxlan "$saved_vni" "$saved_port"); fi
+    if [[ $saved_type == vxlan ]]; then command+=(vxlan "$saved_vni" "$saved_port"); elif [[ $saved_type == ipip ]]; then command+=(ipip); fi
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then command+=(ipv6 "$saved_a6" "$saved_b6"); fi
     printf '\nPeer setup preview\nRun on the other server from the directory containing gre-tunnel.sh.\n\n'
     printf '%q ' "${command[@]}"
@@ -2195,7 +2288,7 @@ edit_tunnel() (
     require_systemd
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
     local staged='' backup='' rollback=false port_active=false speed_active=false index value answer fragment
-    local -a labels=('Local endpoint' 'Peer endpoint' 'Kharej tunnel IPv4' 'Iran tunnel IPv4' 'MTU' 'Tunnel type (gre/vxlan)')
+    local -a labels=('Local endpoint' 'Peer endpoint' 'Kharej tunnel IPv4' 'Iran tunnel IPv4' 'MTU' 'Tunnel type (gre/vxlan/ipip)')
     local -a settings args old_args
     local original
 
@@ -2203,7 +2296,7 @@ edit_tunnel() (
     read_saved_tunnel "$unit_file" || die 'Could not read the saved tunnel settings.'
     settings=("$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" "$saved_type")
     old_args=("$saved_role" "${settings[@]:0:5}")
-    if [[ $saved_type == vxlan ]]; then old_args+=(vxlan "$saved_vni" "$saved_port"); fi
+    if [[ $saved_type == vxlan ]]; then old_args+=(vxlan "$saved_vni" "$saved_port"); elif [[ $saved_type == ipip ]]; then old_args+=(ipip); fi
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then old_args+=(ipv6 "$saved_a6" "$saved_b6"); fi
     printf '\nEdit tunnel #%s\nPress Enter to keep a value. The tunnel will restart when you apply changes.\n' "$peer_number"
     for index in "${!labels[@]}"; do
@@ -2213,6 +2306,7 @@ edit_tunnel() (
     args=("$saved_role" "${settings[@]:0:5}")
     case ${settings[5],,} in
         gre) ;;
+        ipip) args+=(ipip) ;;
         vxlan)
             saved_vni=${saved_vni:-$default_vni}
             saved_port=${saved_port:-$default_vxlan_port}
@@ -2233,7 +2327,7 @@ edit_tunnel() (
                 args+=("${value:-$saved_port}")
             fi
             ;;
-        *) die 'Choose GRE or VXLAN.' ;;
+        *) die 'Choose GRE, VXLAN, or IPIP.' ;;
     esac
     local new_a6=$saved_a6 new_b6=$saved_b6
     read -r -p "Inner IPv6 for Kharej [${saved_a6:-none}] (/ clears): " value || return 0
@@ -2317,25 +2411,67 @@ switch_tunnel_mode() (
 
     original=$(cat -- "$unit_file" 2>/dev/null) || die 'Install the tunnel as a boot service before switching mode.'
     read_saved_tunnel "$unit_file" || die 'Could not read the saved tunnel settings.'
-    if [[ $saved_type == vxlan ]]; then
+    local req_mode='' auto_yes=false opt_choice
+    local -a alt_modes=()
+    for answer in "$@"; do
+        case ${answer,,} in
+            --yes) auto_yes=true ;;
+            gre|vxlan|ipip) req_mode=${answer,,} ;;
+        esac
+    done
+    if [[ -n $req_mode ]]; then
+        [[ $req_mode != "$saved_type" ]] || { printf 'Tunnel #%s is already %s.\n' "$peer_number" "${saved_type^^}"; return 0; }
+        target_type=$req_mode
+    elif [[ -t 0 && $auto_yes == false ]]; then
+        case $saved_type in
+            gre) alt_modes=(vxlan ipip) ;;
+            vxlan) alt_modes=(gre ipip) ;;
+            ipip) alt_modes=(gre vxlan) ;;
+            *) alt_modes=(vxlan ipip) ;;
+        esac
+        printf '\nSwitch tunnel #%s (current: %s)\n  1  %s\n  2  %s\n  0  Back\n' \
+            "$peer_number" "${saved_type^^}" "${alt_modes[0]^^}" "${alt_modes[1]^^}"
+        read -r -p 'Target mode: ' opt_choice || return 0
+        case $opt_choice in
+            1) target_type=${alt_modes[0]} ;;
+            2) target_type=${alt_modes[1]} ;;
+            0|'') return 0 ;;
+            *) die 'Choose a target tunnel mode.' ;;
+        esac
+    elif [[ $saved_type == vxlan ]]; then
         target_type=gre
-        target_desc='GRE'
-        args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
     else
         target_type=vxlan
-        target_desc="VXLAN (default VNI $default_vni, UDP port $default_vxlan_port)"
-        args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" vxlan "$default_vni" "$default_vxlan_port")
     fi
+
+    case $target_type in
+        gre)
+            target_desc='GRE'
+            args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
+            ;;
+        ipip)
+            target_desc='IPIP (lightweight, 20B overhead)'
+            args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" ipip)
+            ;;
+        vxlan)
+            target_desc="VXLAN (default VNI $default_vni, UDP port $default_vxlan_port)"
+            args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" vxlan "$default_vni" "$default_vxlan_port")
+            ;;
+    esac
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then
-        args+=(ipv6 "$saved_a6" "$saved_b6")
+        if [[ $target_type == ipip && $(endpoint_family "$saved_local" 2>/dev/null || true) == -4 ]]; then
+            printf 'Note: Dropping inner IPv6 because IPv4 IPIP carries IPv4 inner traffic only.\n'
+        else
+            args+=(ipv6 "$saved_a6" "$saved_b6")
+        fi
     fi
 
     printf '\nSwitch tunnel #%s: %s -> %s\n' "$peer_number" "${saved_type^^}" "$target_desc"
     if [[ $target_type == vxlan ]]; then
-        printf 'Allow UDP port %s from %s in your firewall on both servers.\n' "$default_vxlan_port" "$saved_remote"
+        printf 'Allow UDP port %s from %s in your firewall on both servers (auto-allowed if UFW is active).\n' "$default_vxlan_port" "$saved_remote"
     fi
     printf 'Remember to switch the other server to %s as well.\n' "${target_type^^}"
-    if [[ -t 0 && ${1-} != --yes ]]; then
+    if [[ -t 0 && $auto_yes == false ]]; then
         read -r -p 'Switch tunnel mode now? [y/N] ' answer || return 0
         [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
     fi
@@ -2483,6 +2619,8 @@ upgrade_saved_tunnels() {
         args+=(install "$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
         if [[ $saved_type == vxlan ]]; then
             args+=(vxlan "$saved_vni" "$saved_port")
+        elif [[ $saved_type == ipip ]]; then
+            args+=(ipip)
         fi
         if [[ -n $saved_a6 && -n $saved_b6 ]]; then
             args+=(ipv6 "$saved_a6" "$saved_b6")
@@ -2513,10 +2651,11 @@ configure() {
             *) die 'Use role a (Kharej) or b (Iran).' ;;
         esac
         printf '\nConfigure %s -> %s (tunnel %s)\n' "$local_name" "$peer_name" "$peer_number"
-        read -r -p "Tunnel type (gre/vxlan) [$saved_type]: " type
+        read -r -p "Tunnel type (gre/vxlan/ipip) [$saved_type]: " type
         type=${type:-$saved_type}
         case ${type,,} in
             gre) type=gre ;;
+            ipip) type=ipip ;;
             vxlan)
                 type=vxlan
                 saved_vni=${saved_vni:-$default_vni}
@@ -2538,7 +2677,7 @@ configure() {
                 fi
                 validate_vxlan "$vni" "$port"
                 ;;
-            *) die 'Choose GRE or VXLAN.' ;;
+            *) die 'Choose GRE, VXLAN, or IPIP.' ;;
         esac
         read -r -p "$peer_name endpoint IPv4 or IPv6: " peer_endpoint
         family=$(endpoint_family "$peer_endpoint") || die 'Enter the peer endpoint as an IPv4 or IPv6 address.'
@@ -2553,7 +2692,9 @@ configure() {
         fi
         read -r -p "Inner IPv4 for Kharej [$saved_a]: " a_ipv4
         read -r -p "Inner IPv4 for Iran [$saved_b]: " b_ipv4
-        if [[ -n $saved_a6 && -n $saved_b6 ]]; then
+        if [[ $type == ipip && $family == -4 ]]; then
+            use_ipv6=n
+        elif [[ -n $saved_a6 && -n $saved_b6 ]]; then
             read -r -p 'Keep private IPv6 inside the tunnel? [Y/n] ' use_ipv6
             use_ipv6=${use_ipv6:-y}
         else
@@ -2573,6 +2714,8 @@ configure() {
         set -- "$role" "$local_endpoint" "$peer_endpoint" "${a_ipv4:-$saved_a}" "${b_ipv4:-$saved_b}" "$saved_mtu"
         if [[ $type == vxlan ]]; then
             set -- "$@" vxlan "$vni" "$port"
+        elif [[ $type == ipip ]]; then
+            set -- "$@" ipip
         fi
         if [[ -n $a_ipv6 && -n $b_ipv6 ]]; then
             set -- "$@" ipv6 "$a_ipv6" "$b_ipv6"
@@ -2605,11 +2748,11 @@ tunnel_info() {
     else
         return 1
     fi
-    if [[ $tunnel_mode == vxlan ]]; then
-        tunnel_mode=VXLAN
-    else
-        tunnel_mode=GRE
-    fi
+    case $tunnel_mode in
+        vxlan) tunnel_mode=VXLAN ;;
+        ipip|ip6tnl) tunnel_mode=IPIP ;;
+        *) tunnel_mode=GRE ;;
+    esac
     printf '%s %s %s %s %s %s %s %s\n' "$peer_number" "$tunnel_state" "$boot_state" "$tunnel_local" "$tunnel_remote" "$tunnel_ipv4" "$tunnel_peer_ipv4" "$tunnel_mode"
 }
 
@@ -3072,6 +3215,7 @@ ui_text() {
             quality:Unstable) color=$'\e[1;31m' ;;
             mode:GRE) color=$'\e[1;34m' ;;
             mode:VXLAN) color=$'\e[1;35m' ;;
+            mode:IPIP) color=$'\e[1;36m' ;;
         esac
     fi
     if [[ -n $color ]]; then
@@ -4100,6 +4244,7 @@ ensure_auto_defaults() (
         ensure_nftables_enabled
     fi
     ensure_speed_listeners || true
+    ensure_ufw_rules || true
     auto_fix_ip_if_needed || true
 )
 
@@ -4139,6 +4284,8 @@ fix_ip_one() (
     args=("$saved_role" "$new_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
     if [[ $saved_type == vxlan ]]; then
         args+=(vxlan "$saved_vni" "$saved_port")
+    elif [[ $saved_type == ipip ]]; then
+        args+=(ipip)
     fi
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then
         args+=(ipv6 "$saved_a6" "$saved_b6")
@@ -4467,7 +4614,7 @@ EOF
                 printf ' %s\n' "$(ui_text muted 'Configuration')"
                 cat <<'EOF'
   10  Edit tunnel
-  11  Switch GRE <-> VXLAN
+  11  Switch mode (GRE/VXLAN/IPIP)
   12  Rename tunnel
   13  Traffic limit
   14  Peer setup preview
