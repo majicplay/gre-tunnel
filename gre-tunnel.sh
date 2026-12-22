@@ -52,7 +52,7 @@ Usage:
   bash gre-tunnel.sh test
   bash gre-tunnel.sh jitter-test
   sudo bash gre-tunnel.sh speed-listen
-  sudo bash gre-tunnel.sh speed-test [send|receive]
+  sudo bash gre-tunnel.sh speed-test [send|receive|bidir]
   sudo bash gre-tunnel.sh mtu-test
   bash gre-tunnel.sh bandwidth
   sudo bash gre-tunnel.sh ports
@@ -404,17 +404,21 @@ speed_server() {
 
 speed_test() {
     local direction=$1 tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
-    local -a bind_device=() reverse=()
+    local -a bind_device=() mode_flags=()
     local result options peer_route
     case $direction in
         listen|send) ;;
-        receive) reverse=(-R) ;;
-        *) die 'Choose send or receive.' ;;
+        receive) mode_flags=(-R) ;;
+        bidir|both) direction=bidir; mode_flags=(--bidir) ;;
+        *) die 'Choose send, receive, or bidir.' ;;
     esac
     require_running_tunnel
     (( EUID == 0 )) || die 'Use sudo to bind the speed test to the tunnel.'
     command -v iperf3 >/dev/null || die 'The optional speed test requires iperf3 on both servers.'
     options=$(iperf3 --help 2>&1) || options=''
+    if [[ $direction == bidir && $options != *--bidir* ]]; then
+        die 'Installed iperf3 does not support --bidir (requires iperf3 3.7+).'
+    fi
     if [[ $options == *--bind-dev* ]]; then
         bind_device=(--bind-dev "$interface")
     elif [[ $direction != listen ]]; then
@@ -426,7 +430,7 @@ speed_test() {
             printf 'Automatic speed listener is active on %s:%s.\n' "$tunnel_ipv4" "$speed_port"
             return 0
         fi
-        printf '\nSpeed listener | %s:%s\nStart Send or Receive on the peer within 2 minutes.\n' "$tunnel_ipv4" "$speed_port"
+        printf '\nSpeed listener | %s:%s\nStart Send, Receive, or Bidirectional test on the peer within 2 minutes.\n' "$tunnel_ipv4" "$speed_port"
         if timeout -k 2 120 iperf3 -s -1 -B "$tunnel_ipv4" "${bind_device[@]}" -p "$speed_port"; then
             return 0
         else
@@ -440,8 +444,8 @@ speed_test() {
 
     printf '\nSpeed test | %s | 10 seconds | peer %s\n' "$direction" "$tunnel_peer_ipv4"
     if ! timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
-        -p "$speed_port" --connect-timeout 2500 -t 10 -f m "${reverse[@]}"; then
-        printf 'Speed test failed. Check tunnel ping and that Iran is running the updated setup.\n' >&2
+        -p "$speed_port" --connect-timeout 2500 -t 10 -f m "${mode_flags[@]}"; then
+        printf 'Speed test failed. Check tunnel ping and that Iran is running the updated setup (with iperf3).\n' >&2
         return 1
     fi
 }
@@ -4310,13 +4314,13 @@ EOF
                 cat <<'EOF'
 
 Tunnel controls
-  1   Start         7   Rename tunnel
-  2   Stop          8   Ping history
-  3   Restart       9   Peer setup preview
-  4   Logs         10   Edit tunnel
-  5   Details      11   Traffic limit
-  6   Ping peer    12   Switch GRE <-> VXLAN
-                   13   Jitter & burst test
+  1   Start         8   Ping history
+  2   Stop          9   Peer setup preview
+  3   Restart      10   Edit tunnel
+  4   Logs         11   Traffic limit
+  5   Details      12   Switch GRE <-> VXLAN
+  6   Ping peer    13   Jitter & burst test
+  7   Rename       14   Bidirectional speed test
   0   Back
 EOF
                 read -r -p 'Select: ' action || return 0
@@ -4334,6 +4338,7 @@ EOF
                     11) args=(traffic-limit) ;;
                     12) args=(switch-mode) ;;
                     13) args=(jitter-test) ;;
+                    14) args=(speed-test bidir) ;;
                     *) continue ;;
                 esac
                 ;;
