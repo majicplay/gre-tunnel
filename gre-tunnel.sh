@@ -1415,9 +1415,18 @@ up() {
                 dev "$underlay" dstport "$vxlan_port" nolearning || die 'Could not create VXLAN. Check kernel vxlan support (modprobe vxlan) and whether this VNI/UDP port is already in use.'
         elif [[ $mode == ipip || $mode == ip6tnl ]]; then
             if command -v modprobe >/dev/null; then
-                if [[ $mode == ip6tnl ]]; then modprobe ip6_tunnel 2>/dev/null || true; else modprobe ipip 2>/dev/null || true; fi
+                modprobe ipip 2>/dev/null || true
+                if [[ $mode == ip6tnl ]]; then
+                    modprobe ip6_tunnel 2>/dev/null || true
+                fi
             fi
-            ip "$family" tunnel add "$interface" mode "$mode" local "$local_endpoint" remote "$peer_endpoint" || die "Could not create ${mode^^}. Check kernel support and for an existing tunnel using these endpoints."
+            if [[ $mode == ip6tnl ]]; then
+                ip -6 tunnel add "$interface" mode any remote "$peer_endpoint" local "$local_endpoint" ttl 255 ||
+                    die 'Could not create IPIP (IPv6). Check kernel ip6_tunnel support and for an existing tunnel using these endpoints.'
+            else
+                ip -4 tunnel add "$interface" mode ipip remote "$peer_endpoint" local "$local_endpoint" ttl 255 ||
+                    die 'Could not create IPIP. Check kernel ipip support and for an existing tunnel using these endpoints.'
+            fi
         else
             ip "$family" tunnel add "$interface" mode "$mode" local "$local_endpoint" remote "$peer_endpoint" || die 'Could not create GRE. Check for an existing tunnel using these endpoints and GRE support on this server.'
         fi
@@ -1437,6 +1446,13 @@ up() {
         } || die "Could not configure private IPv6 ($inner_local6 -> $inner_peer6) on $interface."
     fi
 
+    ip -4 route replace "$inner_peer/32" dev "$interface" 2>/dev/null || true
+    if command -v sysctl >/dev/null; then
+        sysctl -q -w "net/ipv4/conf/$interface/rp_filter=0" 2>/dev/null || true
+        if [[ $mode == ipip || $mode == ip6tnl ]] && [[ $(sysctl -n net.ipv4.conf.all.rp_filter 2>/dev/null || true) == 1 ]]; then
+            sysctl -q -w net.ipv4.conf.all.rp_filter=2 2>/dev/null || true
+        fi
+    fi
     enable_tunnel_forwarding
     auto_allow_ufw_tunnel "$interface" "$mode" "$peer_endpoint" "$vxlan_port" || true
     printf 'Tunnel %s ready (%s). Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' "$interface" "${mode^^}" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
