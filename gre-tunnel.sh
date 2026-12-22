@@ -2552,7 +2552,7 @@ print_dashboard_cards() {
 }
 
 server_system_stats() {
-    local edge=$1 load1 cores uptime_sec days hours mins up_text='' ram_line disk_line
+    local edge=$1 load1 cores uptime_sec days hours mins up_text='' ram_line
     read -r load1 _ < /proc/loadavg 2>/dev/null || load1='?'
     cores=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || printf '?')
     if read -r uptime_sec _ < /proc/uptime 2>/dev/null; then
@@ -2589,15 +2589,6 @@ server_system_stats() {
             }
         }
     ' /proc/meminfo 2>/dev/null || true)
-    disk_line=$(LC_ALL=C df -Pk / 2>/dev/null | awk '
-        function fmt(kib) {
-            if (kib >= 1048576) return sprintf("%.1f GiB", kib / 1048576)
-            return sprintf("%.0f MiB", kib / 1024)
-        }
-        NR==2 && $2 > 0 {
-            printf "%s / %s (%s)", fmt($3), fmt($2), $5
-        }
-    ' || true)
     if [[ -n $up_text ]]; then
         printf '  %s  Uptime         %s\n' "$edge" "$up_text"
     fi
@@ -2605,16 +2596,13 @@ server_system_stats() {
     if [[ -n $ram_line ]]; then
         printf '  %s  RAM            %s\n' "$edge" "$ram_line"
     fi
-    if [[ -n $disk_line ]]; then
-        printf '  %s  Disk (/)       %s\n' "$edge" "$disk_line"
-    fi
 }
 
 dashboard() {
     local network_info=$1 columns=$2
     shift 2
     local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
-    local ipv4_forward ipv6_forward bbr_status server_edge device result up=0 total up_segments up_bar down_bar
+    local ipv4_forward ipv6_forward server_edge device result up=0 total up_segments up_bar down_bar
     local left_card='' card name quota
     local -a rows=()
     local -A probes=()
@@ -2622,7 +2610,6 @@ dashboard() {
     host_ipv6=$(host_addresses -6)
     ipv4_forward=$(forwarding_state net.ipv4.ip_forward)
     ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
-    bbr_status=$(bbr_state)
     server_edge=$(ui_text heading '|')
     printf '\n%s  /  %s  |  Updated %(%H:%M:%S)T\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}" -1
     printf '  %s\n' "$(ui_text heading '+-- Server status ----------------')"
@@ -2636,7 +2623,6 @@ dashboard() {
     server_system_stats "$server_edge"
     printf '  %s  IP forwarding  IPv4 %s  |  IPv6 %s\n' "$server_edge" \
         "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
-    printf '  %s  TCP BBR        %s\n' "$server_edge" "$(ui_text status "$bbr_status")"
     printf '  %s\n' "$(ui_text heading '+---------------------------------')"
     for number in "$@"; do
         data=$(
