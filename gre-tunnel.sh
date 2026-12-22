@@ -12,6 +12,8 @@ net_dir=/sys/class/net
 sysctl_dir=/etc/sysctl.d
 limits_dir=/etc/security/limits.d
 systemd_conf_dir=/etc/systemd/system.conf.d
+swap_file=/swapfile-gre-tunnel
+fstab_file=/etc/fstab
 dns_config=/etc/systemd/resolved.conf.d/90-gre-tunnel-dns.conf
 ports_dir=/etc/gre-tunnel/ports
 names_dir=/etc/gre-tunnel/names
@@ -50,6 +52,9 @@ Usage:
   sudo bash gre-tunnel.sh forwarding [4|6]
   sudo bash gre-tunnel.sh bbr
   sudo bash gre-tunnel.sh file-limit
+  sudo bash gre-tunnel.sh tcp-cleanup
+  sudo bash gre-tunnel.sh swap [auto|SIZE_MB|remove]
+  sudo bash gre-tunnel.sh clean-disk
   sudo bash gre-tunnel.sh auto-mtu
   sudo bash gre-tunnel.sh optimize-server
   sudo bash gre-tunnel.sh upgrade
@@ -553,6 +558,216 @@ EOF
         fi
     fi
     printf 'Open files limit (ulimit -n %s) set and saved for reboot.\n' "$target"
+)
+
+enable_tcp_cleanup() (
+    local config=$sysctl_dir/99-z-gre-tunnel-tcp-cleanup.conf temp='' entry key value applied=0
+    local -a settings=(
+        'net.ipv4.tcp_fin_timeout=15'
+        'net.ipv4.tcp_keepalive_time=600'
+        'net.ipv4.tcp_keepalive_intvl=30'
+        'net.ipv4.tcp_keepalive_probes=5'
+        'net.ipv4.tcp_tw_reuse=1'
+        'net.ipv4.tcp_max_tw_buckets=262144'
+        'net.netfilter.nf_conntrack_tcp_timeout_time_wait=30'
+        'net.netfilter.nf_conntrack_tcp_timeout_fin_wait=30'
+        'net.netfilter.nf_conntrack_tcp_timeout_close_wait=30'
+    )
+    local -a saved_lines=()
+    lock_changes /run/gre-tunnel-tcp-cleanup.lock || die 'Could not lock connection cleanup settings.'
+    command -v sysctl >/dev/null || die 'Install procps for sysctl.'
+    if [[ -e $config || -L $config ]]; then
+        managed_file "$config" || die "$config is managed outside this script."
+    fi
+    for entry in "${settings[@]}"; do
+        key=${entry%%=*}
+        value=${entry#*=}
+        if ! sysctl -n "$key" >/dev/null 2>&1; then
+            continue
+        fi
+        if [[ $(sysctl -n "$key" 2>/dev/null || true) != "$value" ]]; then
+            sysctl -q -w "$key=$value" || die "Could not set $key=$value."
+        fi
+        saved_lines+=("$key = $value")
+        ((applied += 1))
+    done
+    (( applied > 0 )) || die 'TCP cleanup sysctl keys are unavailable on this kernel.'
+
+    install -d -m 0755 -- "$sysctl_dir" || die "Could not create $sysctl_dir."
+    trap 'rm -f -- "$temp"' EXIT
+    temp=$(mktemp "${config}.XXXXXX") || die 'Could not create the TCP cleanup settings file.'
+    {
+        printf '%s\n' "$unit_marker"
+        printf '%s\n' "${saved_lines[@]}"
+    } > "$temp" || die 'Could not write the TCP cleanup settings.'
+    chmod 0644 "$temp" || die 'Could not set TCP cleanup file permissions.'
+    if ! cmp -s "$temp" "$config"; then
+        mv -fT -- "$temp" "$config" || die 'Could not save TCP cleanup settings for reboot.'
+    fi
+    printf 'Faster connection cleanup enabled (%s settings) and saved for reboot.\n' "$applied"
+)
+
+setup_swap() (
+    local requested=${1:-auto} size_mb ram_kb ram_mb avail_mb active_swaps
+    local swappiness_conf=$sysctl_dir/99-z-gre-tunnel-swap.conf temp_fstab='' temp_sysctl=''
+    local fstab_marker='# Installed by gre-tunnel.sh swap'
+    lock_changes /run/gre-tunnel-swap.lock || die 'Could not lock swap settings.'
+    command -v mkswap >/dev/null && command -v swapon >/dev/null && command -v swapoff >/dev/null ||
+        die 'Install util-linux for mkswap and swapon.'
+
+    active_swaps=$(swapon --show=NAME --noheadings 2>/dev/null || true)
+    if [[ " $active_swaps " == *" $swap_file "* ]]; then
+        printf 'Managed swap %s is already active.\n' "$swap_file"
+        swapon --show 2>/dev/null || true
+        return 0
+    fi
+    if [[ -n $active_swaps ]]; then
+        printf 'Swap is already active on this server:\n'
+        swapon --show 2>/dev/null || true
+        return 0
+    fi
+    if [[ -e $swap_file || -L $swap_file ]]; then
+        die "$swap_file already exists. Remove it first or run: sudo bash gre-tunnel.sh swap remove"
+    fi
+
+    if [[ $requested == auto ]]; then
+        ram_kb=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null) || ram_kb=''
+        [[ $ram_kb =~ ^[0-9]+$ ]] || die 'Could not read total server RAM.'
+        ram_mb=$((ram_kb / 1024))
+        if (( ram_mb <= 4096 )); then
+            size_mb=2048
+        else
+            size_mb=1024
+        fi
+    else
+        [[ $requested =~ ^[1-9][0-9]{2,4}$ ]] && (( requested >= 256 && requested <= 16384 )) ||
+            die 'Enter auto or a swap size in MB from 256 to 16384.'
+        size_mb=$requested
+    fi
+
+    avail_mb=$(LC_ALL=C df -Pm / | awk 'NR==2 { print $4 }') || avail_mb=''
+    [[ $avail_mb =~ ^[0-9]+$ ]] || die 'Could not check free disk space on /.'
+    (( avail_mb >= size_mb + 512 )) ||
+        die "Not enough free disk space on / (${avail_mb} MB free; need at least $((size_mb + 512)) MB)."
+
+    trap 'rm -f -- "$temp_fstab" "$temp_sysctl"' EXIT
+    printf 'Creating %s MB swap file at %s...\n' "$size_mb" "$swap_file"
+    if ! { command -v fallocate >/dev/null && fallocate -l "${size_mb}M" "$swap_file" 2>/dev/null; }; then
+        dd if=/dev/zero of="$swap_file" bs=1M count="$size_mb" status=none || {
+            rm -f -- "$swap_file"
+            die 'Could not allocate swap file.'
+        }
+    fi
+    if ! chmod 0600 "$swap_file" || ! mkswap "$swap_file" >/dev/null || ! swapon "$swap_file"; then
+        rm -f -- "$swap_file"
+        die 'Could not enable swap file. Some virtual servers (like OpenVZ/LXC) do not allow swap.'
+    fi
+
+    if [[ -f $fstab_file ]] && ! grep -Fq "$swap_file" "$fstab_file"; then
+        temp_fstab=$(mktemp "${fstab_file}.gre.XXXXXX") || die 'Could not stage /etc/fstab update.'
+        cp -p -- "$fstab_file" "$temp_fstab" || die 'Could not copy /etc/fstab.'
+        printf '%s none swap sw 0 0 %s\n' "$swap_file" "$fstab_marker" >> "$temp_fstab" || die 'Could not update /etc/fstab.'
+        mv -fT -- "$temp_fstab" "$fstab_file" || die 'Could not save /etc/fstab.'
+    fi
+
+    if command -v sysctl >/dev/null && sysctl -n vm.swappiness >/dev/null 2>&1; then
+        if [[ ! -e $swappiness_conf && ! -L $swappiness_conf ]] || managed_file "$swappiness_conf"; then
+            sysctl -q -w vm.swappiness=10 || true
+            install -d -m 0755 -- "$sysctl_dir" || true
+            temp_sysctl=$(mktemp "${swappiness_conf}.XXXXXX") || temp_sysctl=''
+            if [[ -n $temp_sysctl ]]; then
+                printf '%s\nvm.swappiness = 10\n' "$unit_marker" > "$temp_sysctl" &&
+                    chmod 0644 "$temp_sysctl" && mv -fT -- "$temp_sysctl" "$swappiness_conf" || true
+            fi
+        fi
+    fi
+    printf 'Swap enabled (%s MB at %s) and saved for reboot.\n' "$size_mb" "$swap_file"
+)
+
+remove_swap() (
+    local swappiness_conf=$sysctl_dir/99-z-gre-tunnel-swap.conf temp_fstab=''
+    local fstab_marker='# Installed by gre-tunnel.sh swap'
+    lock_changes /run/gre-tunnel-swap.lock || die 'Could not lock swap settings.'
+    if [[ ! -e $swap_file && ! -L $swap_file ]] && { [[ ! -f $fstab_file ]] || ! grep -Fq "$fstab_marker" "$fstab_file"; }; then
+        printf 'No managed swap file to remove.\n'
+        return 0
+    fi
+    if command -v swapon >/dev/null && swapon --show=NAME --noheadings 2>/dev/null | grep -Fxq "$swap_file"; then
+        swapoff "$swap_file" || die "Could not turn off $swap_file."
+    fi
+    if [[ -f $swap_file && ! -L $swap_file ]]; then
+        rm -f -- "$swap_file" || die "Could not delete $swap_file."
+    fi
+    trap 'rm -f -- "$temp_fstab"' EXIT
+    if [[ -f $fstab_file ]] && grep -Fq "$fstab_marker" "$fstab_file"; then
+        temp_fstab=$(mktemp "${fstab_file}.gre.XXXXXX") || die 'Could not stage /etc/fstab cleanup.'
+        grep -Fv "$fstab_marker" "$fstab_file" > "$temp_fstab" || true
+        chmod --reference="$fstab_file" "$temp_fstab" && mv -fT -- "$temp_fstab" "$fstab_file" ||
+            die 'Could not clean /etc/fstab.'
+    fi
+    if managed_file "$swappiness_conf"; then
+        rm -f -- "$swappiness_conf" || true
+    fi
+    printf 'Managed swap removed.\n'
+)
+
+swap_command() {
+    case ${1:-auto} in
+        remove) remove_swap ;;
+        *) setup_swap "${1:-auto}" ;;
+    esac
+}
+
+swap_menu() {
+    local choice size
+    printf '\nAuto Swap  /  %s\n' "${HOSTNAME:-Unknown}"
+    if command -v swapon >/dev/null && [[ -n $(swapon --show --noheadings 2>/dev/null || true) ]]; then
+        swapon --show
+    else
+        printf '  Swap: None active\n'
+    fi
+    cat <<'EOF'
+
+  1  Auto create swap (recommended: 1-2 GB)
+  2  Create custom size swap (MB)
+  3  Remove managed swap
+  0  Back
+EOF
+    read -r -p 'Select: ' choice || return 0
+    case $choice in
+        1) setup_swap auto ;;
+        2)
+            read -r -p 'Swap size in MB (256-16384) [2048]: ' size || return 0
+            setup_swap "${size:-2048}"
+            ;;
+        3) remove_swap ;;
+        0|'') return 0 ;;
+        *) die 'Choose a swap option from the menu.' ;;
+    esac
+}
+
+clean_disk() (
+    (( EUID == 0 )) || die 'Run this command with sudo to clean disk and logs.'
+    local before_kb after_kb freed_mb
+    before_kb=$(LC_ALL=C df -Pk / | awk 'NR==2 { print $4 }') || before_kb=0
+    printf '\nCleaning system logs and package caches...\n'
+    if command -v journalctl >/dev/null; then
+        journalctl --vacuum-time=7d --vacuum-size=100M || true
+    fi
+    if command -v apt-get >/dev/null; then
+        apt-get clean || true
+        apt-get autoremove -y || true
+    fi
+    if [[ -d /var/log ]]; then
+        find /var/log -maxdepth 3 -type f \( -name '*.gz' -o -name '*.old' -o -name '*.[0-9]' \) -delete 2>/dev/null || true
+    fi
+    if [[ -d /var/tmp ]]; then
+        find /var/tmp -maxdepth 1 -type d -name 'gre-tunnel-tool.*' -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
+    fi
+    after_kb=$(LC_ALL=C df -Pk / | awk 'NR==2 { print $4 }') || after_kb=$before_kb
+    freed_mb=$(( after_kb > before_kb ? (after_kb - before_kb) / 1024 : 0 ))
+    printf 'Disk cleanup complete. Freed about %s MiB.\n' "$freed_mb"
+    LC_ALL=C df -h /
 )
 
 set_auto_mtu_one() (
@@ -2336,6 +2551,65 @@ print_dashboard_cards() {
     done
 }
 
+server_system_stats() {
+    local edge=$1 load1 cores uptime_sec days hours mins up_text='' ram_line disk_line
+    read -r load1 _ < /proc/loadavg 2>/dev/null || load1='?'
+    cores=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || printf '?')
+    if read -r uptime_sec _ < /proc/uptime 2>/dev/null; then
+        uptime_sec=${uptime_sec%%.*}
+        if [[ $uptime_sec =~ ^[0-9]+$ ]]; then
+            days=$((uptime_sec / 86400))
+            hours=$(((uptime_sec % 86400) / 3600))
+            mins=$(((uptime_sec % 3600) / 60))
+            if (( days > 0 )); then up_text+="${days}d "; fi
+            if (( days > 0 || hours > 0 )); then up_text+="${hours}h "; fi
+            up_text+="${mins}m"
+        fi
+    fi
+    ram_line=$(LC_ALL=C awk '
+        function fmt(kib) {
+            if (kib >= 1048576) return sprintf("%.1f GiB", kib / 1048576)
+            return sprintf("%.0f MiB", kib / 1024)
+        }
+        /^MemTotal:/ { mt = $2 }
+        /^MemAvailable:/ { ma = $2; has_ma = 1 }
+        /^MemFree:/ { mf = $2 }
+        /^SwapTotal:/ { st = $2 }
+        /^SwapFree:/ { sf = $2 }
+        END {
+            if (mt > 0) {
+                avail = has_ma ? ma : mf
+                used = mt > avail ? mt - avail : 0
+                out = sprintf("%s / %s (%d%%)", fmt(used), fmt(mt), int((used * 100) / mt + 0.5))
+                if (st > 0) {
+                    sused = st > sf ? st - sf : 0
+                    out = out sprintf("  |  Swap %s / %s", fmt(sused), fmt(st))
+                }
+                print out
+            }
+        }
+    ' /proc/meminfo 2>/dev/null || true)
+    disk_line=$(LC_ALL=C df -Pk / 2>/dev/null | awk '
+        function fmt(kib) {
+            if (kib >= 1048576) return sprintf("%.1f GiB", kib / 1048576)
+            return sprintf("%.0f MiB", kib / 1024)
+        }
+        NR==2 && $2 > 0 {
+            printf "%s / %s (%s)", fmt($3), fmt($2), $5
+        }
+    ' || true)
+    if [[ -n $up_text ]]; then
+        printf '  %s  Uptime         %s\n' "$edge" "$up_text"
+    fi
+    printf '  %s  CPU            Load %s (%s cores)\n' "$edge" "$load1" "$cores"
+    if [[ -n $ram_line ]]; then
+        printf '  %s  RAM            %s\n' "$edge" "$ram_line"
+    fi
+    if [[ -n $disk_line ]]; then
+        printf '  %s  Disk (/)       %s\n' "$edge" "$disk_line"
+    fi
+}
+
 dashboard() {
     local network_info=$1 columns=$2
     shift 2
@@ -2359,6 +2633,7 @@ dashboard() {
             printf '  %s  %-14s %s\n' "$server_edge" "$label" "$data"
         done <<< "$network_info"
     fi
+    server_system_stats "$server_edge"
     printf '  %s  IP forwarding  IPv4 %s  |  IPv6 %s\n' "$server_edge" \
         "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
     printf '  %s  TCP BBR        %s\n' "$server_edge" "$(ui_text status "$bbr_status")"
@@ -2461,36 +2736,42 @@ update_server() {
 
 optimize_server() (
     (( EUID == 0 )) || die 'Run this command with sudo to optimize the server.'
-    local update_status='OK' bbr_status='OK' forward_status='OK' limit_status='OK' mtu_status='OK'
+    local update_status='OK' bbr_status='OK' forward_status='OK' limit_status='OK' cleanup_status='OK' mtu_status='OK'
     local result=0
 
     printf '\n=== Server Optimization ===\n'
 
-    printf '\n[1/5] Updating server packages...\n'
+    printf '\n[1/6] Updating server packages...\n'
     if ! (update_server); then
         update_status='Failed'
         result=1
     fi
 
-    printf '\n[2/5] Enabling TCP BBR...\n'
+    printf '\n[2/6] Enabling TCP BBR...\n'
     if ! (enable_bbr); then
         bbr_status='Failed'
         result=1
     fi
 
-    printf '\n[3/5] Enabling IP forwarding...\n'
+    printf '\n[3/6] Enabling IP forwarding...\n'
     if ! (enable_all_forwarding); then
         forward_status='Failed'
         result=1
     fi
 
-    printf '\n[4/5] Setting open files limit (ulimit -n 100000)...\n'
+    printf '\n[4/6] Setting open files limit (ulimit -n 100000)...\n'
     if ! (enable_file_limit); then
         limit_status='Failed'
         result=1
     fi
 
-    printf '\n[5/5] Setting automatic tunnel MTU...\n'
+    printf '\n[5/6] Enabling faster connection cleanup...\n'
+    if ! (enable_tcp_cleanup); then
+        cleanup_status='Failed'
+        result=1
+    fi
+
+    printf '\n[6/6] Setting automatic tunnel MTU...\n'
     if ! (set_auto_mtu); then
         mtu_status='Failed'
         result=1
@@ -2501,6 +2782,7 @@ optimize_server() (
     printf '  %-18s %s\n' 'TCP BBR' "$bbr_status"
     printf '  %-18s %s\n' 'IP forwarding' "$forward_status"
     printf '  %-18s %s\n' 'Open files limit' "$limit_status"
+    printf '  %-18s %s\n' 'TCP cleanup' "$cleanup_status"
     printf '  %-18s %s\n' 'Auto MTU' "$mtu_status"
 
     return "$result"
@@ -2798,6 +3080,8 @@ EOF
   5  DNS settings
   6  LightKnightBBR
   7  Media IP Check
+  8  Auto Swap
+  9  Disk & log cleaner
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -2809,6 +3093,8 @@ EOF
                     5) choice=dns ;;
                     6) choice=lightknight-bbr ;;
                     7) choice=media-ip-check ;;
+                    8) choice=swap ;;
+                    9) choice=clean-disk ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -2863,6 +3149,13 @@ EOF
             benchmark|cf-warp|media-ip-check) args=("$choice") ;;
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
+            swap) args=(swap-menu) ;;
+            clean-disk)
+                printf '\nClean old system logs (journalctl, rotated /var/log files) and APT cache on %s.\n' "${HOSTNAME:-this server}"
+                read -r -p 'Start disk & log cleanup? [y/N] ' action || return 0
+                [[ ${action,,} == y || ${action,,} == yes ]] || continue
+                args=(clean-disk)
+                ;;
             update-script) args=(update-script) ;;
             optimize-server)
                 printf '\nOptimize %s in one step:\n' "${HOSTNAME:-this server}"
@@ -2870,7 +3163,8 @@ EOF
                 printf '  2. Enable TCP BBR (fq + bbr)\n'
                 printf '  3. Enable IPv4 and IPv6 forwarding\n'
                 printf '  4. Set open files limit (ulimit -n 100000)\n'
-                printf '  5. Set automatic MTU on managed tunnels\n'
+                printf '  5. Enable faster TCP/conntrack connection cleanup\n'
+                printf '  6. Set automatic MTU on managed tunnels\n'
                 read -r -p 'Start server optimization? [y/N] ' action || return 0
                 [[ ${action,,} == y || ${action,,} == yes ]] || continue
                 args=(optimize-server)
@@ -2878,7 +3172,7 @@ EOF
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check ]]; then
+              $choice != media-ip-check && $choice != swap && $choice != clean-disk ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -2971,6 +3265,10 @@ case ${1-} in
     forwarding) shift; forwarding "$@" ;;
     bbr) enable_bbr ;;
     file-limit) enable_file_limit ;;
+    tcp-cleanup) enable_tcp_cleanup ;;
+    swap) shift; swap_command "$@" ;;
+    swap-menu) swap_menu ;;
+    clean-disk) clean_disk ;;
     auto-mtu) set_auto_mtu ;;
     dns-menu) dns_menu ;;
     lightknight-bbr) lightknight_bbr ;;
