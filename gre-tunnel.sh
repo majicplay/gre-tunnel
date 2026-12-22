@@ -3800,6 +3800,118 @@ ui_arrow_select() {
     done
 }
 
+
+ui_menu_select() {
+    # Interactive menu supporting BOTH Up/Down arrows + Enter AND typing a number/key + Enter.
+    # Usage: ui_menu_select TITLE KEY1:LABEL1 KEY2:LABEL2 ...
+    # Sets ui_selected_key and returns 0, or returns 1 on cancel/EOF.
+    local title=$1
+    shift
+    local -a keys=() labels=()
+    local item k l
+    for item in "$@"; do
+        keys+=("${item%%:*}")
+        labels+=("${item#*:}")
+    done
+    local count=${#keys[@]}
+    (( count > 0 )) || return 1
+    ui_selected_key=''
+
+    # Non-TTY fallback
+    if [[ ! -t 0 || ! -t 1 || ${TERM:-dumb} == dumb ]]; then
+        local idx reply
+        printf '\n%s\n' "$title"
+        for ((idx=0; idx<count; idx++)); do
+            printf '  %-2s  %s\n' "${keys[idx]}" "${labels[idx]}"
+        done
+        read -r -p 'Select: ' reply || return 1
+        ui_selected_key=$reply
+        return 0
+    fi
+
+    local selected=0 typed='' key='' seq='' idx match_idx
+    local ui_color=''
+    ui_terminal_style
+    printf '\n%s %s\n' "$(ui_text heading "$title")" "$(ui_text muted '(Up/Down + Enter, or type number + Enter)')"
+    for ((idx=0; idx<count; idx++)); do
+        if (( idx == selected )); then
+            printf '  \e[1;36m> %-2s  %s\e[0m\n' "${keys[idx]}" "${labels[idx]}"
+        else
+            printf '    %-2s  %s\n' "${keys[idx]}" "${labels[idx]}"
+        fi
+    done
+    printf 'Select: %s' "$typed"
+
+    while true; do
+        IFS= read -rsn1 key || return 1
+        case $key in
+            '')
+                printf '\n'
+                if [[ -n $typed ]]; then
+                    ui_selected_key=$typed
+                else
+                    ui_selected_key=${keys[selected]}
+                fi
+                return 0
+                ;;
+            $'\e')
+                seq=''
+                IFS= read -rsn1 -t 0.05 seq || seq=''
+                if [[ $seq == '[' || $seq == 'O' ]]; then
+                    IFS= read -rsn1 -t 0.05 seq || seq=''
+                    case $seq in
+                        A) selected=$(( (selected - 1 + count) % count )); typed='' ;;
+                        B) selected=$(( (selected + 1) % count )); typed='' ;;
+                    esac
+                else
+                    printf '\n'
+                    return 1
+                fi
+                ;;
+            $'\x7f'|$'\b')
+                if [[ -n $typed ]]; then
+                    typed=${typed%?}
+                fi
+                ;;
+            k|K)
+                if [[ -z $typed ]]; then
+                    selected=$(( (selected - 1 + count) % count ))
+                fi
+                ;;
+            j|J)
+                if [[ -z $typed ]]; then
+                    selected=$(( (selected + 1) % count ))
+                fi
+                ;;
+            [0-9a-zA-Z])
+                if (( ${#typed} < 4 )); then
+                    typed+=$key
+                    match_idx=-1
+                    for ((idx=0; idx<count; idx++)); do
+                        if [[ ${keys[idx],,} == "${typed,,}" ]]; then
+                            match_idx=$idx
+                            break
+                        fi
+                    done
+                    if (( match_idx >= 0 )); then
+                        selected=$match_idx
+                    fi
+                fi
+                ;;
+        esac
+        printf '\r\e[2K\e[%dA' "$count"
+        for ((idx=0; idx<count; idx++)); do
+            printf '\r\e[2K'
+            if (( idx == selected )); then
+                printf '  \e[1;36m> %-2s  %s\e[0m\n' "${keys[idx]}" "${labels[idx]}"
+            else
+                printf '    %-2s  %s\n' "${keys[idx]}" "${labels[idx]}"
+            fi
+        done
+        printf '\r\e[2KSelect: %s' "$typed"
+    done
+}
+
 server_network_info() {
     local response org city region country location='' pattern='^AS[0-9]+ [^[:cntrl:]]+$'
     local -a fields
@@ -5053,7 +5165,21 @@ dashboard_menu() (
     [[ -t 0 ]] || die 'Open the menu in a terminal or use explicit arguments. See --help.'
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
     local dashboard_refresh=10 frame refresh_started remaining redraw=false columns traffic_job='' defaults_job=''
+    local action_idx=0 ui_selected_key='' key='' seq='' idx match_idx act_count
+    local -a action_keys=(1 2 3 4 5 6 7 M 0)
+    local -a action_labels=(
+        'Add on Kharej'
+        'Add on Iran'
+        'Tunnel controls'
+        'Port forwarding'
+        'Remove tunnel'
+        'Update script'
+        'Optimize server'
+        'More actions'
+        'Exit'
+    )
     local -a args tunnels
+    act_count=${#action_keys[@]}
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
         redraw=true
@@ -5094,36 +5220,124 @@ dashboard_menu() (
         frame=$(dashboard "$network_info" "$columns" "${tunnels[@]}")
         if [[ $redraw == true ]]; then printf '\e[H\e[2J'; fi
         printf '%s\n' "$frame"
-        printf '\n%s\n' "$(ui_text heading Actions)"
-        cat <<'EOF'
-  1  Add on Kharej
-  2  Add on Iran
-  3  Tunnel controls
-  4  Port forwarding
-  5  Remove tunnel
-  6  Update script
-  7  Optimize server
-  M  More actions
-  0  Exit
-EOF
-        if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; fi
+        printf '\n%s %s\n' "$(ui_text heading Actions)" "$(ui_text muted '(Up/Down + Enter, or type 1-7 / M / 0)')"
+        if [[ $redraw == true ]]; then
+            for ((idx=0; idx<act_count; idx++)); do
+                if (( idx == action_idx )); then
+                    printf '  \e[1;36m> %-2s  %s\e[0m\n' "${action_keys[idx]}" "${action_labels[idx]}"
+                else
+                    printf '    %-2s  %s\n' "${action_keys[idx]}" "${action_labels[idx]}"
+                fi
+            done
+        else
+            for ((idx=0; idx<act_count; idx++)); do
+                printf '  %-2s  %s\n' "${action_keys[idx]}" "${action_labels[idx]}"
+            done
+        fi
+        local extra_lines=0
+        if [[ -n $notice ]]; then printf '\n  %s\n' "$notice"; notice=''; ((extra_lines += 2)); fi
         if [[ -n $ping_dir && -s $ping_dir/traffic-error ]]; then
             printf '\n  %s\n' "$(<"$ping_dir/traffic-error")"
             rm -f -- "$ping_dir/traffic-error" || true
+            ((extra_lines += 2))
         fi
-        remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
-        if (( remaining < 1 )); then remaining=1; fi
         choice=''
-        result=0
-        # Keep the refresh timer independent of Readline and ANSI redraw.
-        read -r -t "$remaining" -p "Select: $pending" choice || result=$?
-        choice=$pending$choice
-        if (( result != 0 )); then
-            if (( result <= 128 )); then return 0; fi
-            pending=$choice
-            continue
+        if [[ $redraw == true ]]; then
+            printf 'Select: %s' "$pending"
+            while true; do
+                remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
+                if (( remaining < 1 )); then
+                    break
+                fi
+                key=''
+                result=0
+                IFS= read -rsn1 -t "$remaining" key || result=$?
+                if (( result != 0 )); then
+                    if (( result <= 128 )); then printf '\n'; return 0; fi
+                    break
+                fi
+                case $key in
+                    '')
+                        printf '\n'
+                        if [[ -n $pending ]]; then
+                            choice=$pending
+                        else
+                            choice=${action_keys[action_idx]}
+                        fi
+                        pending=''
+                        break
+                        ;;
+                    $'\e')
+                        seq=''
+                        IFS= read -rsn1 -t 0.05 seq || seq=''
+                        if [[ $seq == '[' || $seq == 'O' ]]; then
+                            IFS= read -rsn1 -t 0.05 seq || seq=''
+                            case $seq in
+                                A) action_idx=$(( (action_idx - 1 + act_count) % act_count )); pending='' ;;
+                                B) action_idx=$(( (action_idx + 1) % act_count )); pending='' ;;
+                            esac
+                        fi
+                        ;;
+                    $'\x7f'|$'\b')
+                        if [[ -n $pending ]]; then pending=${pending%?}; fi
+                        ;;
+                    k|K)
+                        if [[ -z $pending ]]; then
+                            action_idx=$(( (action_idx - 1 + act_count) % act_count ))
+                        fi
+                        ;;
+                    j|J)
+                        if [[ -z $pending ]]; then
+                            action_idx=$(( (action_idx + 1) % act_count ))
+                        fi
+                        ;;
+                    [0-9a-zA-Z])
+                        if (( ${#pending} < 4 )); then
+                            pending+=$key
+                            match_idx=-1
+                            for ((idx=0; idx<act_count; idx++)); do
+                                if [[ ${action_keys[idx],,} == "${pending,,}" ]]; then
+                                    match_idx=$idx
+                                    break
+                                fi
+                            done
+                            if (( match_idx >= 0 )); then
+                                action_idx=$match_idx
+                            fi
+                        fi
+                        ;;
+                esac
+                # Redraw only the Actions list & Select prompt in place (no full-screen flicker)
+                printf '\r\e[2K\e[%dA' "$((act_count + extra_lines))"
+                for ((idx=0; idx<act_count; idx++)); do
+                    printf '\r\e[2K'
+                    if (( idx == action_idx )); then
+                        printf '  \e[1;36m> %-2s  %s\e[0m\n' "${action_keys[idx]}" "${action_labels[idx]}"
+                    else
+                        printf '    %-2s  %s\n' "${action_keys[idx]}" "${action_labels[idx]}"
+                    fi
+                done
+                if (( extra_lines > 0 )); then
+                    printf '\e[%dB' "$extra_lines"
+                fi
+                printf '\r\e[2KSelect: %s' "$pending"
+            done
+            if [[ -z $choice ]]; then
+                continue
+            fi
+        else
+            remaining=$((dashboard_refresh - (SECONDS - refresh_started)))
+            if (( remaining < 1 )); then remaining=1; fi
+            result=0
+            read -r -t "$remaining" -p "Select: $pending" choice || result=$?
+            choice=$pending$choice
+            if (( result != 0 )); then
+                if (( result <= 128 )); then return 0; fi
+                pending=$choice
+                continue
+            fi
+            pending=''
         fi
-        pending=''
         case ${choice,,} in
             1) choice=add-kharej ;;
             2) choice=add-iran ;;
@@ -5133,25 +5347,10 @@ EOF
             6) choice=update-script ;;
             7) choice=optimize-server ;;
             m)
-                printf '\n%s\n' "$(ui_text heading 'More actions')"
-                printf ' %s\n' "$(ui_text muted 'Server settings')"
-                cat <<'EOF'
-  1  Bandwidth
-  2  IP forwarding
-  3  DNS settings
-  4  IPv6 on/off
-  5  Disk & log cleaner
-EOF
-                printf ' %s\n' "$(ui_text muted 'External scripts')"
-                cat <<'EOF'
-  6  Benchmark (Bench.sh)
-  7  Cloudflare WARP (warp-yg)
-  8  LightKnightBBR
-  9  Media IP Check
-
-  0  Back
-EOF
-                read -r -p 'Select: ' choice || return 0
+                if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '0:Back'; then
+                    continue
+                fi
+                choice=$ui_selected_key
                 case ${choice,,} in
                     1) choice=bandwidth ;;
                     2) choice=forwarding ;;
@@ -5173,33 +5372,10 @@ EOF
             add-kharej) args=(install a) ;;
             add-iran) args=(install b) ;;
             controls)
-                printf '\n%s\n' "$(ui_text heading 'Tunnel controls')"
-                printf ' %s\n' "$(ui_text muted 'Service & info')"
-                cat <<'EOF'
-  1   Start
-  2   Stop
-  3   Restart
-  4   Details
-  5   Logs
-EOF
-                printf ' %s\n' "$(ui_text muted 'Diagnostics & speed')"
-                cat <<'EOF'
-  6   Ping peer
-  7   Ping history
-  8   Jitter & burst test
-  9   Bidirectional speed test
-EOF
-                printf ' %s\n' "$(ui_text muted 'Configuration')"
-                cat <<'EOF'
-  10  Edit tunnel
-  11  Switch mode (GRE/VXLAN/IPIP/SIT/ERSPAN)
-  12  Rename tunnel
-  13  Traffic limit
-  14  Peer setup preview
-
-  0   Back
-EOF
-                read -r -p 'Select: ' action || return 0
+                if ! ui_menu_select 'Tunnel controls'                     '1:Start'                     '2:Stop'                     '3:Restart'                     '4:Details'                     '5:Logs'                     '6:Ping peer'                     '7:Ping history'                     '8:Jitter & burst test'                     '9:Bidirectional speed test'                     '10:Edit tunnel'                     '11:Switch mode (GRE/VXLAN/IPIP/SIT/ERSPAN)'                     '12:Rename tunnel'                     '13:Traffic limit'                     '14:Peer setup preview'                     '0:Back'; then
+                    continue
+                fi
+                action=$ui_selected_key
                 case $action in
                     1) args=(start --offer-ports) ;;
                     2) args=(down) ;;
