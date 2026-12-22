@@ -34,6 +34,8 @@ port_table=gre_ports_legacy
 peer_number=legacy
 default_a=10.200.0.1
 default_b=10.200.0.2
+default_a6=fd00:200::1
+default_b6=fd00:200::2
 default_vni=88
 default_vxlan_port=4789
 
@@ -41,8 +43,8 @@ usage() {
     cat <<'EOF'
 Usage:
   sudo bash gre-tunnel.sh
-  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [vxlan VNI UDP_PORT]]]
-  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [vxlan VNI UDP_PORT]]]]
+  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6]]]
+  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6]]]]
   sudo bash gre-tunnel.sh install ROLE
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
@@ -115,9 +117,12 @@ select_peer() {
     unit_file=$unit_dir/$service
     speed_unit_file=$unit_dir/$speed_service
     installed_script=$script_dir/$interface.sh
-    local block=$(( (peer_number - 1) * 4 ))
+    local block=$(( (peer_number - 1) * 4 )) hex_peer
     default_a="10.200.$((block / 256)).$((block % 256 + 1))"
     default_b="10.200.$((block / 256)).$((block % 256 + 2))"
+    printf -v hex_peer '%x' "$peer_number"
+    default_a6="fd00:200:${hex_peer}::1"
+    default_b6="fd00:200:${hex_peer}::2"
     default_vni=$((87 + peer_number))
 }
 
@@ -150,6 +155,107 @@ endpoint_family() {
 validate_vxlan() {
     [[ $1 =~ ^(0|[1-9][0-9]{0,7})$ ]] && (( $1 <= 16777215 )) || die 'Enter a VXLAN VNI from 0 to 16777215.'
     [[ $2 =~ ^[1-9][0-9]{0,4}$ ]] && (( $2 <= 65535 )) || die 'Enter a VXLAN UDP port from 1 to 65535.'
+}
+
+ipv6_addr() {
+    [[ $1 == *:* && $1 =~ ^[[:xdigit:]:.]+$ && $1 != */* && $1 != *%* && $1 != :: && $1 != ::1 ]]
+}
+
+random_vxlan_vni() {
+    local attempt candidate entry
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6
+    local -A used_vnis=()
+    for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
+        read_saved_tunnel "$entry" || continue
+        if [[ $saved_type == vxlan && -n $saved_vni ]]; then
+            used_vnis[$saved_vni]=1
+        fi
+    done
+    for ((attempt=0; attempt<50; attempt++)); do
+        candidate=$(( 1000 + ((RANDOM * 512 + RANDOM) % 16000000) ))
+        if [[ -z ${used_vnis[$candidate]:-} ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    printf '%s\n' "$default_vni"
+}
+
+random_vxlan_port() {
+    local attempt candidate entry sockets=''
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6
+    local -A used_ports=()
+    for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
+        read_saved_tunnel "$entry" || continue
+        if [[ $saved_type == vxlan && -n $saved_port ]]; then
+            used_ports[$saved_port]=1
+        fi
+    done
+    if command -v ss >/dev/null; then
+        sockets=$(ss -H -lnu 2>/dev/null || true)
+    fi
+    for ((attempt=0; attempt<60; attempt++)); do
+        candidate=$(( 20000 + ((RANDOM * 2 + RANDOM) % 40000) ))
+        [[ -z ${used_ports[$candidate]:-} ]] || continue
+        if [[ -n $sockets ]] && grep -qE ":$candidate([[:space:]]|$)" <<< "$sockets"; then
+            continue
+        fi
+        printf '%s\n' "$candidate"
+        return 0
+    done
+    printf '%s\n' "$default_vxlan_port"
+}
+
+check_subnet_clash() {
+    local a_ipv4=$1 b_ipv4=$2 routes clash
+    routes=$(ip -o -4 route show 2>/dev/null) || return 0
+    [[ -n $routes ]] || return 0
+    clash=$(LC_ALL=C awk -v ip1="$a_ipv4" -v ip2="$b_ipv4" -v self="$interface" '
+        function ip2num(ip,   o) {
+            if (split(ip, o, ".") != 4) return -1
+            return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4]
+        }
+        function in_subnet(ipn, netn, plen,   block) {
+            if (ipn < 0 || netn < 0 || plen < 1 || plen > 32) return 0
+            block = 2 ^ (32 - plen)
+            return (int(ipn / block) == int(netn / block))
+        }
+        BEGIN {
+            n1 = ip2num(ip1)
+            n2 = ip2num(ip2)
+        }
+        {
+            dest = $1
+            if (dest == "default" || dest == "0.0.0.0/0" || dest ~ /^(local|broadcast|unreachable|blackhole|prohibit)$/) next
+            dev = ""
+            for (i = 2; i < NF; i++) {
+                if ($i == "dev") { dev = $(i + 1); break }
+            }
+            if (dev == "" || dev == self || dev ~ /^(gre-tunnel|gre-iran[0-9]+)$/) next
+            if (dest ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/) {
+                if (index(dest, "/") > 0) {
+                    split(dest, p, "/")
+                    net = p[1]; plen = p[2] + 0
+                } else {
+                    net = dest; plen = 32
+                }
+                netn = ip2num(net)
+                if (in_subnet(n1, netn, plen)) {
+                    printf "%s %s %s\n", ip1, dest, dev
+                    exit 0
+                }
+                if (in_subnet(n2, netn, plen)) {
+                    printf "%s %s %s\n", ip2, dest, dev
+                    exit 0
+                }
+            }
+        }
+    ' <<< "$routes")
+    if [[ -n $clash ]]; then
+        local clash_ip clash_net clash_dev
+        read -r clash_ip clash_net clash_dev <<< "$clash"
+        die "Inner IPv4 $clash_ip clashes with existing subnet $clash_net on interface $clash_dev. Choose a different tunnel number or IPv4 pair."
+    fi
 }
 
 detect_endpoint() {
@@ -945,6 +1051,9 @@ set_auto_mtu_one() (
             if [[ $saved_type == vxlan ]]; then
                 new_args+=(vxlan "$saved_vni" "$saved_port")
             fi
+            if [[ -n $saved_a6 && -n $saved_b6 ]]; then
+                new_args+=(ipv6 "$saved_a6" "$saved_b6")
+            fi
             trap 'rm -f -- "$staged"' EXIT
             staged=$(mktemp -- "$unit_file.mtu.XXXXXX") || die "Could not stage MTU update for $service."
             awk -v settings="${new_args[*]}" '
@@ -1023,8 +1132,16 @@ status() {
     read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
     printf '\nConnection %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n' \
         "$label" 'Type' "$mode" 'State' "$state" 'Start on boot' "$boot" 'Endpoints' "$local_address -> $remote_address" 'Tunnel IPv4' "$inside_local -> $inside_peer"
-    if [[ $mode == VXLAN ]] && read_saved_tunnel "$unit_file" && [[ $saved_type == vxlan ]]; then
-        printf ' %-13s %s\n %-13s %s\n' 'VXLAN VNI' "$saved_vni" 'VXLAN UDP port' "$saved_port"
+    if read_saved_tunnel "$unit_file"; then
+        if [[ -n $saved_a6 && -n $saved_b6 ]]; then
+            case ${saved_role,,} in
+                a|kharej) printf ' %-13s %s\n' 'Tunnel IPv6' "$saved_a6 -> $saved_b6" ;;
+                *) printf ' %-13s %s\n' 'Tunnel IPv6' "$saved_b6 -> $saved_a6" ;;
+            esac
+        fi
+        if [[ $mode == VXLAN && $saved_type == vxlan ]]; then
+            printf ' %-13s %s\n %-13s %s\n' 'VXLAN VNI' "$saved_vni" 'VXLAN UDP port' "$saved_port"
+        fi
     fi
     if [[ ${1-} == brief ]]; then
         return 0
@@ -1061,30 +1178,53 @@ remove_interface() {
 up() {
     local check_only=false
     if [[ ${1-} == --check ]]; then check_only=true; shift; fi
-    (( $# == 3 || $# == 5 || $# == 6 || $# == 9 )) || die 'See --help for the up command.'
+    (( $# == 3 || $# == 5 || $# == 6 || $# == 9 || $# == 12 )) || die 'See --help for the up command.'
     local role=$1 local_endpoint=$2 peer_endpoint=$3
     local a_ipv4=${4-$default_a} b_ipv4=${5-$default_b} requested_mtu=${6-auto}
-    local inner_local inner_peer family mode local_addresses peer_route underlay mtu signature details
-    local vni=${8-} vxlan_port=${9-}
+    local inner_local inner_peer inner_local6='' inner_peer6='' a_ipv6='' b_ipv6=''
+    local family mode local_addresses peer_route underlay mtu signature details
+    local vni='' vxlan_port=''
     local device_pattern='[[:space:]]dev[[:space:]]+([^[:space:]]+)'
+
+    if (( $# > 6 )); then
+        shift 6
+        while (( $# > 0 )); do
+            case $1 in
+                vxlan)
+                    (( $# >= 3 )) && [[ -z $vni ]] || die 'Use vxlan followed by the VNI and UDP port.'
+                    vni=$2 vxlan_port=$3
+                    shift 3
+                    ;;
+                ipv6)
+                    (( $# >= 3 )) && [[ -z $a_ipv6 ]] || die 'Use ipv6 followed by Kharej and Iran inner IPv6 addresses.'
+                    a_ipv6=$2 b_ipv6=$3
+                    shift 3
+                    ;;
+                *) die 'See --help for the up command.' ;;
+            esac
+        done
+    fi
 
     ipv4 "$a_ipv4" && ipv4 "$b_ipv4" || die 'Both inner addresses must be unicast IPv4 addresses without a prefix.'
     [[ $a_ipv4 != "$b_ipv4" ]] || die 'Choose two different inner IPv4 addresses.'
+    if [[ -n $a_ipv6 || -n $b_ipv6 ]]; then
+        ipv6_addr "$a_ipv6" && ipv6_addr "$b_ipv6" || die 'Both inner IPv6 addresses must be valid IPv6 addresses without a prefix.'
+        [[ $a_ipv6 != "$b_ipv6" ]] || die 'Choose two different inner IPv6 addresses.'
+    fi
     if [[ $requested_mtu != auto ]]; then
         [[ $requested_mtu =~ ^[1-9][0-9]{2,4}$ ]] && (( requested_mtu >= 576 && requested_mtu <= 65535 )) ||
             die 'Enter auto or an MTU from 576 to 65535 bytes.'
     fi
     case ${role,,} in
-        a|kharej) inner_local=$a_ipv4; inner_peer=$b_ipv4 ;;
-        b|iran) inner_local=$b_ipv4; inner_peer=$a_ipv4 ;;
+        a|kharej) inner_local=$a_ipv4; inner_peer=$b_ipv4; inner_local6=$a_ipv6; inner_peer6=$b_ipv6 ;;
+        b|iran) inner_local=$b_ipv4; inner_peer=$a_ipv4; inner_local6=$b_ipv6; inner_peer6=$a_ipv6 ;;
         *) die 'Use role a (Kharej) or b (Iran).' ;;
     esac
 
     family=$(endpoint_family "$local_endpoint") || die 'Enter a valid local IPv4 or IPv6 endpoint without a prefix or scope ID.'
     [[ $family == "$(endpoint_family "$peer_endpoint")" ]] || die 'Use two IPv4 endpoints or two IPv6 endpoints.'
     mode=gre
-    if (( $# == 9 )); then
-        [[ $7 == vxlan ]] || die 'Use vxlan followed by the VNI and UDP port.'
+    if [[ -n $vni ]]; then
         validate_vxlan "$vni" "$vxlan_port"
         mode=vxlan
     elif [[ $family == -6 ]]; then
@@ -1093,6 +1233,9 @@ up() {
     [[ $local_endpoint != "$peer_endpoint" ]] || die 'Choose two different endpoints.'
     if [[ $family == -4 && ( $a_ipv4 == "$local_endpoint" || $a_ipv4 == "$peer_endpoint" || $b_ipv4 == "$local_endpoint" || $b_ipv4 == "$peer_endpoint" ) ]]; then
         die 'Choose inner IPv4 addresses different from the server endpoints.'
+    fi
+    if [[ -n $a_ipv6 && $family == -6 && ( $a_ipv6 == "$local_endpoint" || $a_ipv6 == "$peer_endpoint" || $b_ipv6 == "$local_endpoint" || $b_ipv6 == "$peer_endpoint" ) ]]; then
+        die 'Choose inner IPv6 addresses different from the server endpoints.'
     fi
 
     (( EUID == 0 )) || die 'Run this command with sudo.'
@@ -1112,7 +1255,8 @@ up() {
     fi
 
     lock_changes /run/gre-tunnel.lock || die 'Could not lock tunnel changes.'
-    assert_unique "$a_ipv4" "$b_ipv4" "$local_endpoint" "$peer_endpoint" "$mode" "$vni" "$vxlan_port" "$family"
+    assert_unique "$a_ipv4" "$b_ipv4" "$local_endpoint" "$peer_endpoint" "$mode" "$vni" "$vxlan_port" "$family" "$a_ipv6" "$b_ipv6"
+    check_subnet_clash "$a_ipv4" "$b_ipv4"
     if [[ $check_only == true ]]; then return 0; fi
     signature="$owner $mode $local_endpoint $peer_endpoint $inner_local $inner_peer"
     if ip link show dev "$interface" >/dev/null 2>&1; then
@@ -1144,8 +1288,18 @@ up() {
         fi
     fi
 
+    if [[ -n $inner_local6 ]]; then
+        ip -6 address replace "$inner_local6" peer "$inner_peer6/128" dev "$interface" 2>/dev/null || {
+            ip -6 address replace "$inner_local6/128" dev "$interface" &&
+                ip -6 route replace "$inner_peer6/128" dev "$interface"
+        } || die "Could not configure private IPv6 ($inner_local6 -> $inner_peer6) on $interface."
+    fi
+
     enable_tunnel_forwarding
     printf 'Tunnel %s ready. Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' "$interface" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
+    if [[ -n $inner_local6 ]]; then
+        printf 'Private IPv6: %s -> %s.\n' "$inner_local6" "$inner_peer6"
+    fi
     if [[ $mode == vxlan ]]; then
         printf 'VXLAN VNI %s, UDP port %s. Use these values on the peer.\n' "$vni" "$vxlan_port"
     fi
@@ -1158,15 +1312,40 @@ managed_file() {
 }
 
 read_saved_tunnel() {
-    local file=$1 line
+    local file=$1 line idx
+    local -a tokens=()
     managed_file "$file" || return 1
     while IFS= read -r line; do
         if [[ $line == ExecStart=*' up '* ]]; then
-            IFS=' ' read -r saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port <<< "${line#* up }"
-            saved_a=${saved_a:-10.200.0.1}
-            saved_b=${saved_b:-10.200.0.2}
-            saved_mtu=${saved_mtu:-auto}
-            saved_type=${saved_type:-gre}
+            IFS=' ' read -r -a tokens <<< "${line#* up }"
+            saved_role=${tokens[0]:-}
+            saved_local=${tokens[1]:-}
+            saved_remote=${tokens[2]:-}
+            saved_a=${tokens[3]:-10.200.0.1}
+            saved_b=${tokens[4]:-10.200.0.2}
+            saved_mtu=${tokens[5]:-auto}
+            saved_type=gre
+            saved_vni=''
+            saved_port=''
+            saved_a6=''
+            saved_b6=''
+            idx=6
+            while (( idx < ${#tokens[@]} )); do
+                case ${tokens[idx]} in
+                    vxlan)
+                        saved_type=vxlan
+                        saved_vni=${tokens[idx+1]:-}
+                        saved_port=${tokens[idx+2]:-}
+                        ((idx += 3))
+                        ;;
+                    ipv6)
+                        saved_a6=${tokens[idx+1]:-}
+                        saved_b6=${tokens[idx+2]:-}
+                        ((idx += 3))
+                        ;;
+                    *) ((idx += 1)) ;;
+                esac
+            done
             return 0
         fi
     done < "$file"
@@ -1175,14 +1354,17 @@ read_saved_tunnel() {
 
 assert_unique() {
     local a_ipv4=$1 b_ipv4=$2 local_endpoint=$3 peer_endpoint=$4 entry
-    local mode=$5 vni=$6 vxlan_port=$7 family=$8
-    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local mode=$5 vni=$6 vxlan_port=$7 family=$8 a_ipv6=${9-} b_ipv6=${10-}
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
 
     for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
         [[ $entry != "$unit_file" ]] && read_saved_tunnel "$entry" || continue
         if [[ $a_ipv4 == "$saved_a" || $a_ipv4 == "$saved_b" || $b_ipv4 == "$saved_a" || $b_ipv4 == "$saved_b" ]]; then
             die "An inner IPv4 address is already reserved by ${entry##*/}. Choose a different tunnel number or IPv4 pair."
+        fi
+        if [[ -n $a_ipv6 && -n $saved_a6 && ( $a_ipv6 == "$saved_a6" || $a_ipv6 == "$saved_b6" || $b_ipv6 == "$saved_a6" || $b_ipv6 == "$saved_b6" ) ]]; then
+            die "An inner IPv6 address is already reserved by ${entry##*/}. Choose a different inner IPv6 pair."
         fi
         if [[ $mode == vxlan && $saved_type == vxlan && $vni == "$saved_vni" && $vxlan_port == "$saved_port" &&
               $family == "$(endpoint_family "$saved_local")" ]]; then
@@ -1888,6 +2070,7 @@ peer_setup_preview() {
     if [[ $peer_number != legacy ]]; then command+=(--peer "$peer_number"); fi
     command+=(install "$peer_role" "$saved_remote" "$saved_local" "$saved_a" "$saved_b" "$saved_mtu")
     if [[ $saved_type == vxlan ]]; then command+=(vxlan "$saved_vni" "$saved_port"); fi
+    if [[ -n $saved_a6 && -n $saved_b6 ]]; then command+=(ipv6 "$saved_a6" "$saved_b6"); fi
     printf '\nPeer setup preview\nRun on the other server from the directory containing gre-tunnel.sh.\n\n'
     printf '%q ' "${command[@]}"
     printf '\n'
@@ -1907,6 +2090,7 @@ edit_tunnel() (
     settings=("$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" "$saved_type")
     old_args=("$saved_role" "${settings[@]:0:5}")
     if [[ $saved_type == vxlan ]]; then old_args+=(vxlan "$saved_vni" "$saved_port"); fi
+    if [[ -n $saved_a6 && -n $saved_b6 ]]; then old_args+=(ipv6 "$saved_a6" "$saved_b6"); fi
     printf '\nEdit tunnel #%s\nPress Enter to keep a value. The tunnel will restart when you apply changes.\n' "$peer_number"
     for index in "${!labels[@]}"; do
         read -r -p "${labels[index]} [${settings[index]}]: " value || return 0
@@ -1918,13 +2102,40 @@ edit_tunnel() (
         vxlan)
             saved_vni=${saved_vni:-$default_vni}
             saved_port=${saved_port:-$default_vxlan_port}
-            read -r -p "VXLAN VNI [$saved_vni]: " value || return 0
-            args+=(vxlan "${value:-$saved_vni}")
-            read -r -p "VXLAN UDP port [$saved_port]: " value || return 0
-            args+=("${value:-$saved_port}")
+            read -r -p "VXLAN VNI [$saved_vni] (or 'r' for random): " value || return 0
+            if [[ ${value,,} == r || ${value,,} == random ]]; then
+                local rand_vni rand_port
+                rand_vni=$(random_vxlan_vni)
+                rand_port=$(random_vxlan_port)
+                printf 'Selected clean random VXLAN: VNI %s, UDP port %s\n' "$rand_vni" "$rand_port"
+                args+=(vxlan "$rand_vni" "$rand_port")
+            else
+                args+=(vxlan "${value:-$saved_vni}")
+                read -r -p "VXLAN UDP port [$saved_port] (or 'r' for random): " value || return 0
+                if [[ ${value,,} == r || ${value,,} == random ]]; then
+                    value=$(random_vxlan_port)
+                    printf 'Selected clean random UDP port: %s\n' "$value"
+                fi
+                args+=("${value:-$saved_port}")
+            fi
             ;;
         *) die 'Choose GRE or VXLAN.' ;;
     esac
+    local new_a6=$saved_a6 new_b6=$saved_b6
+    read -r -p "Inner IPv6 for Kharej [${saved_a6:-none}] (/ clears): " value || return 0
+    if [[ $value == / ]]; then
+        new_a6='' new_b6=''
+    elif [[ -n $value ]]; then
+        new_a6=$value
+        read -r -p "Inner IPv6 for Iran [${saved_b6:-$default_b6}]: " value || return 0
+        new_b6=${value:-${saved_b6:-$default_b6}}
+    elif [[ -n $saved_a6 ]]; then
+        read -r -p "Inner IPv6 for Iran [$saved_b6]: " value || return 0
+        new_b6=${value:-$saved_b6}
+    fi
+    if [[ -n $new_a6 && -n $new_b6 ]]; then
+        args+=(ipv6 "$new_a6" "$new_b6")
+    fi
     if [[ ${args[*]} == "${old_args[*]}" ]]; then printf 'No settings changed.\n'; return 0; fi
     printf 'Apply from a connection that works independently of this tunnel.\n'
     printf 'The new settings are kept only if the peer replies after restart.\n'
@@ -2000,6 +2211,9 @@ switch_tunnel_mode() (
         target_type=vxlan
         target_desc="VXLAN (default VNI $default_vni, UDP port $default_vxlan_port)"
         args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" vxlan "$default_vni" "$default_vxlan_port")
+    fi
+    if [[ -n $saved_a6 && -n $saved_b6 ]]; then
+        args+=(ipv6 "$saved_a6" "$saved_b6")
     fi
 
     printf '\nSwitch tunnel #%s: %s -> %s\n' "$peer_number" "${saved_type^^}" "$target_desc"
@@ -2156,6 +2370,9 @@ upgrade_saved_tunnels() {
         if [[ $saved_type == vxlan ]]; then
             args+=(vxlan "$saved_vni" "$saved_port")
         fi
+        if [[ -n $saved_a6 && -n $saved_b6 ]]; then
+            args+=(ipv6 "$saved_a6" "$saved_b6")
+        fi
         "$BASH" "${BASH_SOURCE[0]}" "${args[@]}" || result=1
     done
     [[ $found == true ]] || die 'No saved tunnels to upgrade.'
@@ -2168,10 +2385,10 @@ configure() {
     if (( $# <= 1 )); then
         (( EUID == 0 )) || die 'Run this command with sudo.'
         [[ -t 0 ]] || die 'Use explicit arguments in a non-interactive shell. See --help.'
-        local role=${1-} local_name peer_name local_endpoint peer_endpoint family detected candidates a_ipv4 b_ipv4 type vni port
-        local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+        local role=${1-} local_name peer_name local_endpoint peer_endpoint family detected candidates a_ipv4 b_ipv4 type vni port use_ipv6 a_ipv6='' b_ipv6=''
+        local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6
         if ! read_saved_tunnel "$unit_file"; then
-            saved_a=$default_a saved_b=$default_b saved_mtu=auto saved_type=gre saved_vni='' saved_port=''
+            saved_a=$default_a saved_b=$default_b saved_mtu=auto saved_type=gre saved_vni='' saved_port='' saved_a6='' saved_b6=''
         fi
         if [[ -z $role ]]; then
             read -r -p 'This server (a for Kharej, b for Iran): ' role
@@ -2190,10 +2407,21 @@ configure() {
                 type=vxlan
                 saved_vni=${saved_vni:-$default_vni}
                 saved_port=${saved_port:-$default_vxlan_port}
-                read -r -p "VXLAN VNI [$saved_vni]: " vni
-                read -r -p "VXLAN UDP port [$saved_port]: " port
-                vni=${vni:-$saved_vni}
-                port=${port:-$saved_port}
+                read -r -p "VXLAN VNI [$saved_vni] (or 'r' for clean random VNI + port): " vni
+                if [[ ${vni,,} == r || ${vni,,} == random ]]; then
+                    vni=$(random_vxlan_vni)
+                    port=$(random_vxlan_port)
+                    printf 'Selected clean random VXLAN: VNI %s, UDP port %s (use these on the peer).\n' "$vni" "$port"
+                else
+                    vni=${vni:-$saved_vni}
+                    read -r -p "VXLAN UDP port [$saved_port] (or 'r' for random): " port
+                    if [[ ${port,,} == r || ${port,,} == random ]]; then
+                        port=$(random_vxlan_port)
+                        printf 'Selected clean random UDP port: %s\n' "$port"
+                    else
+                        port=${port:-$saved_port}
+                    fi
+                fi
                 validate_vxlan "$vni" "$port"
                 ;;
             *) die 'Choose GRE or VXLAN.' ;;
@@ -2211,9 +2439,29 @@ configure() {
         fi
         read -r -p "Inner IPv4 for Kharej [$saved_a]: " a_ipv4
         read -r -p "Inner IPv4 for Iran [$saved_b]: " b_ipv4
+        if [[ -n $saved_a6 && -n $saved_b6 ]]; then
+            read -r -p 'Keep private IPv6 inside the tunnel? [Y/n] ' use_ipv6
+            use_ipv6=${use_ipv6:-y}
+        else
+            read -r -p 'Configure private IPv6 inside the tunnel? [y/N] ' use_ipv6
+            use_ipv6=${use_ipv6:-n}
+        fi
+        if [[ ${use_ipv6,,} == y || ${use_ipv6,,} == yes ]]; then
+            saved_a6=${saved_a6:-$default_a6}
+            saved_b6=${saved_b6:-$default_b6}
+            read -r -p "Inner IPv6 for Kharej [$saved_a6]: " a_ipv6
+            read -r -p "Inner IPv6 for Iran [$saved_b6]: " b_ipv6
+            a_ipv6=${a_ipv6:-$saved_a6}
+            b_ipv6=${b_ipv6:-$saved_b6}
+            ipv6_addr "$a_ipv6" && ipv6_addr "$b_ipv6" && [[ $a_ipv6 != "$b_ipv6" ]] ||
+                die 'Enter two different valid IPv6 addresses without a prefix.'
+        fi
         set -- "$role" "$local_endpoint" "$peer_endpoint" "${a_ipv4:-$saved_a}" "${b_ipv4:-$saved_b}" "$saved_mtu"
         if [[ $type == vxlan ]]; then
             set -- "$@" vxlan "$vni" "$port"
+        fi
+        if [[ -n $a_ipv6 && -n $b_ipv6 ]]; then
+            set -- "$@" ipv6 "$a_ipv6" "$b_ipv6"
         fi
         set -- --offer-ports "$@"
     fi
@@ -3061,9 +3309,19 @@ next_peer_number() {
     return 1
 }
 
+repair_apt() {
+    if command -v dpkg >/dev/null; then
+        DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
+    fi
+    if command -v apt-get >/dev/null; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -f -y || true
+    fi
+}
+
 update_server() {
     (( EUID == 0 )) || die 'Run the dashboard with sudo to update the server.'
     command -v apt >/dev/null || die 'Update server requires APT on this server.'
+    repair_apt
     apt update && apt upgrade -y && apt full-upgrade -y && apt autoremove -y || return "$?"
     printf '\nServer update complete.\n'
 }
@@ -3118,6 +3376,15 @@ optimize_server() (
     printf '  %-18s %s\n' 'Open files limit' "$limit_status"
     printf '  %-18s %s\n' 'TCP cleanup' "$cleanup_status"
     printf '  %-18s %s\n' 'Auto MTU' "$mtu_status"
+
+    if [[ -t 0 ]]; then
+        local reboot_answer
+        printf '\n'
+        read -r -p 'Safe reboot this server now to apply all updates and settings? [y/N] ' reboot_answer || return "$result"
+        if [[ ${reboot_answer,,} == y || ${reboot_answer,,} == yes ]]; then
+            safe_reboot --yes
+        fi
+    fi
 
     return "$result"
 )
@@ -3639,6 +3906,9 @@ fix_ip_one() (
     if [[ $saved_type == vxlan ]]; then
         args+=(vxlan "$saved_vni" "$saved_port")
     fi
+    if [[ -n $saved_a6 && -n $saved_b6 ]]; then
+        args+=(ipv6 "$saved_a6" "$saved_b6")
+    fi
     if systemctl is-active --quiet "$service"; then
         was_active=true
     elif systemctl is-enabled --quiet "$service" 2>/dev/null && check_traffic_limit 2>/dev/null; then
@@ -3915,7 +4185,6 @@ EOF
   7  Media IP Check
   8  Disk & log cleaner
   9  IPv6 on/off
-  10 Safe reboot
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -3929,7 +4198,6 @@ EOF
                     7) choice=media-ip-check ;;
                     8) choice=clean-disk ;;
                     9) choice=ipv6 ;;
-                    10) choice=reboot ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -3988,7 +4256,6 @@ EOF
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             ipv6) args=(ipv6-menu) ;;
-            reboot) args=(reboot) ;;
             clean-disk)
                 printf '\nClean old system logs (journalctl, rotated /var/log files) and APT cache on %s.\n' "${HOSTNAME:-this server}"
                 read -r -p 'Start disk & log cleanup? [y/N] ' action || return 0
@@ -4011,7 +4278,7 @@ EOF
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != reboot ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
