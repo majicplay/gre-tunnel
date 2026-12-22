@@ -46,6 +46,7 @@ Usage:
   sudo bash gre-tunnel.sh install ROLE
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
+  bash gre-tunnel.sh jitter-test
   sudo bash gre-tunnel.sh speed-listen
   sudo bash gre-tunnel.sh speed-test [send|receive]
   sudo bash gre-tunnel.sh mtu-test
@@ -236,6 +237,41 @@ test_tunnel() {
         printf 'Ping failed. Check the other end and retry.\n' >&2
         return 1
     fi
+}
+
+jitter_test() {
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local output rc=0 loss='100' min_ms='' avg_ms='' max_ms='' mdev_ms='' rating='Unstable'
+    local loss_pattern='([0-9]+(\.[0-9]+)?)%[[:space:]]+packet[[:space:]]+loss'
+    local rtt_pattern='=[[:space:]]*([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+)[[:space:]]*ms'
+    require_running_tunnel
+    command -v ping >/dev/null || die 'Install iputils-ping to run the jitter & burst loss test.'
+    printf '\nJitter & burst test | %s -> %s (25 packets, 0.2s interval, ~5s)...\n' "$tunnel_ipv4" "$tunnel_peer_ipv4"
+    output=$(LC_ALL=C timeout -k 2s 12s ping -n -q -4 -I "$interface" -i 0.2 -c 25 -W 1 "$tunnel_peer_ipv4" 2>&1) || rc=$?
+    if [[ $output =~ $loss_pattern ]]; then
+        loss=${BASH_REMATCH[1]}
+    fi
+    if [[ $output =~ $rtt_pattern ]]; then
+        min_ms=${BASH_REMATCH[1]}
+        avg_ms=${BASH_REMATCH[2]}
+        max_ms=${BASH_REMATCH[3]}
+        mdev_ms=${BASH_REMATCH[4]}
+        if awk -v l="$loss" -v j="$mdev_ms" 'BEGIN { exit !(l + 0 == 0 && j + 0 < 15) }'; then
+            rating='Good'
+        elif awk -v l="$loss" -v j="$mdev_ms" 'BEGIN { exit !(l + 0 < 5 && j + 0 < 40) }'; then
+            rating='Fair'
+        else
+            rating='Unstable'
+        fi
+        printf '  Packet loss : %s%%\n' "$loss"
+        printf '  Latency     : min %s ms / avg %s ms / max %s ms\n' "$min_ms" "$avg_ms" "$max_ms"
+        printf '  Jitter      : %s ms (mdev)\n' "$mdev_ms"
+        printf '  Stability   : %s\n' "$rating"
+        return 0
+    fi
+    printf '%s\n' "$output" >&2
+    printf 'Burst test failed (no replies from %s).\n' "$tunnel_peer_ipv4" >&2
+    return "${rc:-1}"
 }
 
 require_running_tunnel() {
@@ -1396,7 +1432,17 @@ check_port_available() {
     fi
 }
 
+ensure_nftables_enabled() {
+    command -v systemctl >/dev/null || return 0
+    if systemctl list-unit-files nftables.service --no-legend 2>/dev/null | grep -q '^nftables\.service'; then
+        if ! systemctl is-enabled --quiet nftables.service 2>/dev/null; then
+            systemctl enable nftables.service >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
 load_port_service() {
+    ensure_nftables_enabled
     systemctl daemon-reload && systemctl enable "$port_service" || return 1
     if systemctl is-active --quiet "$service"; then systemctl reload-or-restart "$port_service"; fi
 }
@@ -2873,11 +2919,36 @@ server_system_stats() {
     fi
 }
 
+tunnel_uptime() {
+    local svc=$1 mono_us now_sec elapsed days hours mins
+    command -v systemctl >/dev/null || return 0
+    mono_us=$(systemctl show --property=ActiveEnterTimestampMonotonic --value "$svc" 2>/dev/null) || return 0
+    [[ $mono_us =~ ^[1-9][0-9]*$ ]] || return 0
+    read -r now_sec _ < /proc/uptime 2>/dev/null || return 0
+    now_sec=${now_sec%%.*}
+    [[ $now_sec =~ ^[0-9]+$ ]] || return 0
+    elapsed=$(( now_sec - (mono_us / 1000000) ))
+    if (( elapsed < 0 )); then elapsed=0; fi
+    if (( elapsed >= 86400 )); then
+        days=$((elapsed / 86400))
+        hours=$(((elapsed % 86400) / 3600))
+        printf '%sd %sh' "$days" "$hours"
+    elif (( elapsed >= 3600 )); then
+        hours=$((elapsed / 3600))
+        mins=$(((elapsed % 3600) / 60))
+        printf '%sh %sm' "$hours" "$mins"
+    elif (( elapsed >= 60 )); then
+        printf '%sm' "$((elapsed / 60))"
+    else
+        printf '%ss' "$elapsed"
+    fi
+}
+
 dashboard() {
     local network_info=$1 columns=$2
     shift 2
     local host_ipv4 host_ipv6 data number label state local_address remote_address inside_local inside_peer mode
-    local server_edge device result up=0 total up_segments up_bar down_bar
+    local server_edge device svc_name up_dur result up=0 total up_segments up_bar down_bar
     local left_card='' card name quota
     local -a rows=()
     local -A probes=()
@@ -2931,10 +3002,16 @@ dashboard() {
     for data in "${rows[@]}"; do
         read -r label state _ local_address remote_address inside_local inside_peer mode <<< "$data"
         device=gre-tunnel
-        if [[ $label != legacy ]]; then device=gre-iran$label; fi
+        svc_name=gre-tunnel.service
+        if [[ $label != legacy ]]; then
+            device=gre-iran$label
+            svc_name=gre-tunnel-iran$label.service
+        fi
+        up_dur=''
         case $state in
             Connected)
                 state='Link up'
+                up_dur=$(tunnel_uptime "$svc_name")
                 if [[ -n ${probes[$device]:-} ]]; then
                     if ! wait "${probes[$device]}" || ! read -r result < "$ping_dir/$device" || [[ -z $result ]]; then
                         result='Unavailable'
@@ -2951,8 +3028,8 @@ dashboard() {
         name=$(tunnel_name "$device")
         quota=$(traffic_limit_summary "$device")
         card=$(
-            printf '%s   %s   %s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
-                "$(ui_text status "$state")"
+            printf '%s   %s   %s%s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
+                "$(ui_text status "$state")" "${up_dur:+ $(ui_text muted "($up_dur)")}"
             printf '  %-9s %s\n  %-9s %s -> %s\n' \
                 'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
             dashboard_tunnel_activity "$device" "$result" "${ping_dir:+$ping_dir/$device.history}"
@@ -3540,6 +3617,9 @@ ensure_auto_defaults() (
         grep -Fxq "ExecStart=/bin/bash $current update-script" "$unit_dir/$auto_update_unit"; }; then
         enable_auto_update >/dev/null 2>&1 || true
     fi
+    if compgen -G "$ports_dir/*.rules" >/dev/null 2>&1; then
+        ensure_nftables_enabled
+    fi
     auto_fix_ip_if_needed || true
 )
 
@@ -3870,6 +3950,7 @@ Tunnel controls
   4   Logs         10   Edit tunnel
   5   Details      11   Traffic limit
   6   Ping peer    12   Switch GRE <-> VXLAN
+                   13   Jitter & burst test
   0   Back
 EOF
                 read -r -p 'Select: ' action || return 0
@@ -3886,6 +3967,7 @@ EOF
                     10) args=(edit) ;;
                     11) args=(traffic-limit) ;;
                     12) args=(switch-mode) ;;
+                    13) args=(jitter-test) ;;
                     *) continue ;;
                 esac
                 ;;
@@ -4007,6 +4089,7 @@ case ${1-} in
     install) shift; configure install_service "$@" ;;
     status) status "${2-}" ;;
     test) test_tunnel ;;
+    jitter-test) jitter_test ;;
     speed-listen) speed_test listen ;;
     speed-test) speed_test "${2-send}" ;;
     mtu-test) test_mtu ;;
