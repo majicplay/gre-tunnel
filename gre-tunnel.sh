@@ -50,6 +50,7 @@ Usage:
   sudo bash gre-tunnel.sh port-add {tcp|udp|both} LISTEN_IPV4 PORT[,PORT...] [PEER_PORT]
   sudo bash gre-tunnel.sh port-remove {tcp|udp|both} LISTEN_IPV4 PORT
   sudo bash gre-tunnel.sh forwarding [4|6]
+  sudo bash gre-tunnel.sh ipv6 [on|off]
   sudo bash gre-tunnel.sh bbr
   sudo bash gre-tunnel.sh file-limit
   sudo bash gre-tunnel.sh tcp-cleanup
@@ -457,6 +458,117 @@ enable_all_forwarding() {
     fi
     [[ $enabled == true ]] || die 'Neither IPv4 nor IPv6 forwarding is available on this kernel.'
     [[ $failed == false ]]
+}
+
+ipv6_state() {
+    local disabled
+    disabled=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null) || disabled=''
+    case $disabled in
+        0) printf 'On' ;;
+        1) printf 'Off' ;;
+        *) printf 'Unavailable' ;;
+    esac
+}
+
+set_ipv6() (
+    local action=$1 config=$sysctl_dir/99-z-gre-tunnel-ipv6.conf temp='' key val entry
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local -a keys=(
+        'net.ipv6.conf.all.disable_ipv6'
+        'net.ipv6.conf.default.disable_ipv6'
+        'net.ipv6.conf.lo.disable_ipv6'
+    )
+    case $action in
+        on) val=0 ;;
+        off) val=1 ;;
+        *) die 'Use on or off.' ;;
+    esac
+    lock_changes /run/gre-tunnel-ipv6.lock || die 'Could not lock IPv6 settings.'
+    command -v sysctl >/dev/null || die 'Install procps for sysctl.'
+    sysctl -n net.ipv6.conf.all.disable_ipv6 >/dev/null 2>&1 || die 'IPv6 sysctl controls are unavailable on this kernel.'
+    if [[ -e $config || -L $config ]]; then
+        managed_file "$config" || die "$config is managed outside this script."
+    fi
+    if [[ $action == off ]]; then
+        if [[ ${SSH_CONNECTION:-} == *:* ]]; then
+            die 'Refusing to disable IPv6 over an IPv6 SSH session. Connect over IPv4 first.'
+        fi
+        for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
+            read_saved_tunnel "$entry" || continue
+            if [[ $(endpoint_family "$saved_local" 2>/dev/null || true) == -6 ]]; then
+                die "Cannot disable IPv6 while ${entry##*/} uses IPv6 endpoints."
+            fi
+        done
+        for entry in "$net_dir"/gre-tunnel "$net_dir"/gre-iran*; do
+            [[ -d $entry ]] && read_tunnel "${entry##*/}" || continue
+            if [[ $(endpoint_family "$tunnel_local" 2>/dev/null || true) == -6 ]]; then
+                die "Cannot disable IPv6 while ${entry##*/} uses IPv6 endpoints."
+            fi
+        done
+    fi
+
+    for key in "${keys[@]}"; do
+        if sysctl -n "$key" >/dev/null 2>&1; then
+            sysctl -q -w "$key=$val" || die "Could not set $key=$val."
+        fi
+    done
+
+    if [[ $action == on ]]; then
+        if managed_file "$config"; then
+            rm -f -- "$config" || die "Could not remove $config."
+        fi
+        printf 'IPv6 enabled and saved for reboot.\n'
+    else
+        install -d -m 0755 -- "$sysctl_dir" || die "Could not create $sysctl_dir."
+        trap 'rm -f -- "$temp"' EXIT
+        temp=$(mktemp "${config}.XXXXXX") || die 'Could not create the IPv6 settings file.'
+        {
+            printf '%s\n' "$unit_marker"
+            for key in "${keys[@]}"; do
+                if sysctl -n "$key" >/dev/null 2>&1; then
+                    printf '%s = 1\n' "$key"
+                fi
+            done
+        } > "$temp" || die 'Could not write the IPv6 settings.'
+        chmod 0644 "$temp" || die 'Could not set IPv6 file permissions.'
+        if ! cmp -s "$temp" "$config"; then
+            mv -fT -- "$temp" "$config" || die 'Could not save IPv6 settings for reboot.'
+        fi
+        printf 'IPv6 disabled and saved for reboot.\n'
+    fi
+)
+
+ipv6_command() {
+    if (( $# == 0 )); then
+        printf 'IPv6: %s\n' "$(ipv6_state)"
+    else
+        set_ipv6 "$1"
+    fi
+}
+
+ipv6_menu() {
+    local choice answer state
+    state=$(ipv6_state)
+    printf '\nIPv6 settings  /  %s\n  Status: %s\n' "${HOSTNAME:-Unknown}" "$state"
+    cat <<'EOF'
+
+  1  Enable IPv6 (On)
+  2  Disable IPv6 (Off)
+  0  Back
+EOF
+    read -r -p 'Select: ' choice || return 0
+    case $choice in
+        1) set_ipv6 on ;;
+        2)
+            printf 'Disabling IPv6 turns off IPv6 on all interfaces on this server.\n'
+            read -r -p 'Disable IPv6 now? [y/N] ' answer || return 0
+            [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+            set_ipv6 off
+            ;;
+        0|'') return 0 ;;
+        *) die 'Choose an IPv6 option from the menu.' ;;
+    esac
 }
 
 bbr_state() {
@@ -2418,9 +2530,10 @@ ui_text() {
         case "$1:$label" in
             heading:*) color=$'\e[1;36m' ;;
             muted:*) color=$'\e[2m' ;;
-            good:*|'status:Link up'|status:Active|status:Enabled|status:On|status:*' ms') color=$'\e[1;32m' ;;
-            down:*|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Paused|status:Unverified|status:Off|status:Unavailable|'status:No reply'|status:*' Reached')
+            good:*|quality:Good|'status:Link up'|status:Active|status:Enabled|status:On|status:*' ms') color=$'\e[1;32m' ;;
+            down:*|quality:Fair|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Paused|status:Unverified|status:Off|status:Unavailable|'status:No reply'|status:*' Reached')
                 color=$'\e[1;33m' ;;
+            quality:Unstable) color=$'\e[1;31m' ;;
             mode:GRE) color=$'\e[1;34m' ;;
             mode:VXLAN) color=$'\e[1;35m' ;;
         esac
@@ -2498,11 +2611,45 @@ show_dashboard_ping_history() {
     tail -n 10 -- "$history"
 }
 
+dashboard_tunnel_quality() {
+    local result=$1 history=${2-} line replies=0 missed=0 loss=0 ms_int
+    if [[ $result == 'No reply' ]]; then
+        printf 'Unstable'
+        return 0
+    fi
+    [[ $result == *' ms' ]] || return 0
+    ms_int=${result%% ms}
+    ms_int=${ms_int%%.*}
+    [[ $ms_int =~ ^[0-9]+$ ]] || return 0
+    if [[ -n $history && -f $history ]]; then
+        while IFS= read -r line; do
+            case $line in
+                *' ms') ((replies += 1)) ;;
+                *' | No reply') ((missed += 1)) ;;
+            esac
+        done < "$history"
+        if (( replies + missed > 0 )); then
+            loss=$((100 * missed / (replies + missed)))
+        fi
+    fi
+    if (( loss >= 20 || ms_int >= 220 )); then
+        printf 'Unstable'
+    elif (( loss >= 5 || ms_int >= 120 )); then
+        printf 'Fair'
+    else
+        printf 'Good'
+    fi
+}
+
 dashboard_tunnel_activity() {
-    local device=$1 result=$2
+    local device=$1 result=$2 history=${3-} quality badge=''
     local proto address incoming destination extra ports='' rules=$ports_dir/$device.rules
     local -A seen_ports=()
-    printf '  %-9s %s\n' 'Ping' "$(ui_text status "$result")"
+    quality=$(dashboard_tunnel_quality "$result" "$history")
+    if [[ -n $quality ]]; then
+        badge="  [$(ui_text quality "$quality")]"
+    fi
+    printf '  %-9s %s%s\n' 'Ping' "$(ui_text status "$result")" "$badge"
     if [[ -s $rules ]]; then
         while read -r proto address incoming destination extra; do
             [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$incoming" &&
@@ -2680,7 +2827,7 @@ dashboard() {
                 "$(ui_text status "$state")"
             printf '  %-9s %s\n  %-9s %s -> %s\n' \
                 'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
-            dashboard_tunnel_activity "$device" "$result"
+            dashboard_tunnel_activity "$device" "$result" "${ping_dir:+$ping_dir/$device.history}"
             dashboard_traffic "$device"
             if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
         )
@@ -3064,6 +3211,7 @@ EOF
   7  Media IP Check
   8  Auto Swap
   9  Disk & log cleaner
+  10 IPv6 on/off
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -3077,6 +3225,7 @@ EOF
                     7) choice=media-ip-check ;;
                     8) choice=swap ;;
                     9) choice=clean-disk ;;
+                    10) choice=ipv6 ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -3132,6 +3281,7 @@ EOF
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             swap) args=(swap-menu) ;;
+            ipv6) args=(ipv6-menu) ;;
             clean-disk)
                 printf '\nClean old system logs (journalctl, rotated /var/log files) and APT cache on %s.\n' "${HOSTNAME:-this server}"
                 read -r -p 'Start disk & log cleanup? [y/N] ' action || return 0
@@ -3154,7 +3304,7 @@ EOF
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != swap && $choice != clean-disk ]]; then
+              $choice != media-ip-check && $choice != swap && $choice != clean-disk && $choice != ipv6 ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -3245,6 +3395,8 @@ case ${1-} in
     _sample-traffic) sample_tunnel_traffic ;;
     _check-traffic-limit) check_traffic_limit ;;
     forwarding) shift; forwarding "$@" ;;
+    ipv6) shift; ipv6_command "$@" ;;
+    ipv6-menu) ipv6_menu ;;
     bbr) enable_bbr ;;
     file-limit) enable_file_limit ;;
     tcp-cleanup) enable_tcp_cleanup ;;
