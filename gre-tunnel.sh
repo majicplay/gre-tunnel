@@ -22,6 +22,8 @@ traffic_unit=gre-tunnel-traffic.service
 traffic_timer=gre-tunnel-traffic.timer
 auto_update_unit=gre-tunnel-update.service
 auto_update_timer=gre-tunnel-update.timer
+shortcut_file=/usr/local/bin/gre
+shortcut_marker='# Installed by gre-tunnel.sh shortcut'
 unit_file=$unit_dir/$service
 speed_unit_file=$unit_dir/$speed_service
 installed_script=$script_dir/$owner
@@ -63,6 +65,9 @@ Usage:
   sudo bash gre-tunnel.sh upgrade
   sudo bash gre-tunnel.sh update-script
   sudo bash gre-tunnel.sh auto-update [on|off|status]
+  sudo bash gre-tunnel.sh shortcut [install|remove|status]
+  bash gre-tunnel.sh dns-test
+  sudo bash gre-tunnel.sh fix-ip [--yes]
   sudo bash gre-tunnel.sh reboot
   sudo bash gre-tunnel.sh start
   sudo bash gre-tunnel.sh restart
@@ -3096,30 +3101,90 @@ change_dns() (
     die 'The DNS check failed. Previous DNS settings restored.'
 )
 
+dns_speed_test() (
+    if ! command -v ping >/dev/null; then
+        printf '  DNS speed test unavailable (install iputils-ping).\n'
+        return 0
+    fi
+    local tmpdir='' name ip output avg best_name='' best_ip='' best_ms=''
+    local pattern='=[[:space:]]*[0-9.]+/([0-9.]+)/'
+    local -a names=(Quad9 Cloudflare Google)
+    local -a ips=(9.9.9.9 1.1.1.1 8.8.8.8)
+    local -a pids=()
+    local index
+    tmpdir=$(mktemp -d 2>/dev/null) || return 0
+    trap 'rm -rf -- "$tmpdir"' EXIT
+    printf '\nDNS speed test (3 pings each)...\n'
+    for index in "${!names[@]}"; do
+        ip=${ips[index]}
+        (
+            if output=$(LC_ALL=C timeout -k 1s 4s ping -4 -n -q -c 3 -W 1 "$ip" 2>/dev/null) &&
+                [[ $output =~ $pattern ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}" > "$tmpdir/$index"
+            else
+                printf 'timeout\n' > "$tmpdir/$index"
+            fi
+        ) &
+        pids[index]=$!
+    done
+    for index in "${!names[@]}"; do
+        wait "${pids[index]}" 2>/dev/null || true
+    done
+    printf '  %-12s %-15s %s\n' 'Provider' 'Primary IP' 'Avg latency'
+    for index in "${!names[@]}"; do
+        name=${names[index]}
+        ip=${ips[index]}
+        avg='timeout'
+        if [[ -f $tmpdir/$index ]]; then
+            read -r avg < "$tmpdir/$index" || avg='timeout'
+        fi
+        if [[ $avg =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+            printf '  %-12s %-15s %s ms\n' "$name" "$ip" "$avg"
+            if [[ -z $best_ms ]] || awk -v a="$avg" -v b="$best_ms" 'BEGIN { exit !(a + 0 < b + 0) }'; then
+                best_ms=$avg
+                best_name=$name
+                best_ip=$ip
+            fi
+        else
+            printf '  %-12s %-15s %s\n' "$name" "$ip" 'Unreachable'
+        fi
+    done
+    if [[ -n $best_name ]]; then
+        printf '  Recommended: %s (%s) — %s ms\n' "$best_name" "$best_ip" "$best_ms"
+    else
+        printf '  Could not measure DNS latency (ICMP may be blocked).\n'
+    fi
+)
+
 dns_menu() {
     local choice provider
     require_dns_resolver
-    printf '\nDNS settings  /  %s\n' "${HOSTNAME:-Unknown}"
-    resolvectl dns || return 1
-    cat <<'EOF'
+    while true; do
+        printf '\nDNS settings  /  %s\n' "${HOSTNAME:-Unknown}"
+        resolvectl dns || return 1
+        dns_speed_test || true
+        cat <<'EOF'
 
   1  Quad9       9.9.9.9 / 149.112.112.112  (malware blocking)
   2  Cloudflare  1.1.1.1 / 1.0.0.1
   3  Google      8.8.8.8 / 8.8.4.4
   4  Test current DNS
   5  Restore previous DNS setup
+  6  Re-run DNS speed test
   0  Back
 EOF
-    read -r -p 'Select: ' choice || return 0
-    case $choice in
-        1) provider=Quad9 ;;
-        2) provider=Cloudflare ;;
-        3) provider=Google ;;
-        4) timeout 12s resolvectl query example.com; return $? ;;
-        5) provider=restore ;;
-        0|'') return 0 ;;
-        *) die 'Choose a DNS option from the menu.' ;;
-    esac
+        read -r -p 'Select: ' choice || return 0
+        case $choice in
+            1) provider=Quad9; break ;;
+            2) provider=Cloudflare; break ;;
+            3) provider=Google; break ;;
+            4) timeout 12s resolvectl query example.com; return $? ;;
+            5) provider=restore; break ;;
+            6) continue ;;
+            0|'') return 0 ;;
+            *) die 'Choose a DNS option from the menu.' ;;
+        esac
+    done
     change_dns "$provider"
 }
 
@@ -3360,6 +3425,271 @@ safe_reboot() (
     fi
 )
 
+managed_shortcut() {
+    [[ -f $shortcut_file && ! -L $shortcut_file ]] && grep -Fxq "$shortcut_marker" "$shortcut_file"
+}
+
+shortcut_state() {
+    if managed_shortcut && [[ -x $shortcut_file ]]; then
+        printf 'On'
+    else
+        printf 'Off'
+    fi
+}
+
+install_shortcut() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to install the global gre shortcut.'
+    local current temp=''
+    current=$(realpath -e -- "${BASH_SOURCE[0]}") || die 'Save gre-tunnel.sh as a local file before installing the shortcut.'
+    [[ -f $current && -r $current ]] || die 'Run shortcut install from your saved script file.'
+    lock_changes /run/gre-tunnel-shortcut.lock || die 'Could not lock shortcut settings.'
+    if [[ -e $shortcut_file || -L $shortcut_file ]]; then
+        managed_shortcut || die "$shortcut_file already exists and is managed outside this script."
+    fi
+    install -d -m 0755 -- "${shortcut_file%/*}" || die "Could not create ${shortcut_file%/*}."
+    trap 'rm -f -- "$temp"' EXIT
+    temp=$(mktemp -- "${shortcut_file}.XXXXXX") || die 'Could not stage the gre shortcut.'
+    cat > "$temp" <<EOF || die 'Could not write the gre shortcut.'
+#!/usr/bin/env bash
+$shortcut_marker
+set -euo pipefail
+target=$(printf '%q' "$current")
+if [[ ! -r \$target ]]; then
+    printf 'Error: %s not found.\n' "\$target" >&2
+    exit 1
+fi
+if (( EUID != 0 )) && [[ \${1-} != -h && \${1-} != --help ]]; then
+    exec sudo bash "\$target" "\$@"
+fi
+exec bash "\$target" "\$@"
+EOF
+    chmod 0755 "$temp" && mv -fT -- "$temp" "$shortcut_file" || die "Could not install $shortcut_file."
+    printf 'Global shortcut installed at %s -> %s\nYou can now run "gre" from any directory.\n' "$shortcut_file" "$current"
+)
+
+remove_shortcut() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to remove the global gre shortcut.'
+    lock_changes /run/gre-tunnel-shortcut.lock || die 'Could not lock shortcut settings.'
+    if [[ ! -e $shortcut_file && ! -L $shortcut_file ]]; then
+        printf 'Global gre shortcut is not installed.\n'
+        return 0
+    fi
+    managed_shortcut || die "$shortcut_file is managed outside this script."
+    rm -f -- "$shortcut_file" || die "Could not remove $shortcut_file."
+    printf 'Global gre shortcut removed.\n'
+)
+
+shortcut_command() {
+    case ${1:-status} in
+        install|on) install_shortcut ;;
+        remove|off) remove_shortcut ;;
+        status)
+            printf 'Global gre shortcut (%s): %s\n' "$shortcut_file" "$(shortcut_state)"
+            ;;
+        *) die 'Usage: shortcut [install|remove|status]' ;;
+    esac
+}
+
+shortcut_menu() {
+    local choice state
+    state=$(shortcut_state)
+    printf '\nGlobal gre shortcut  /  %s\n  Status: %s (%s)\n' "${HOSTNAME:-Unknown}" "$state" "$shortcut_file"
+    cat <<'EOF'
+
+  1  Install global "gre" command
+  2  Remove global "gre" command
+  0  Back
+EOF
+    read -r -p 'Select: ' choice || return 0
+    case $choice in
+        1) install_shortcut ;;
+        2) remove_shortcut ;;
+        0|'') return 0 ;;
+        *) die 'Choose a shortcut option from the menu.' ;;
+    esac
+}
+
+fix_ip_one() (
+    local new_local=$1 old_local=$2
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local staged='' backup='' script_tmp='' script_backup='' rules_staged='' rules_backup=''
+    local was_active=false port_active=false speed_active=false rollback=false ports_updated=false
+    local rules=$ports_dir/$interface.rules
+    local -a args=()
+
+    lock_changes /run/gre-tunnel-service.lock
+    lock_changes /run/gre-tunnel-ports.lock
+    read_saved_tunnel "$unit_file" || die "Could not read saved tunnel $service."
+    [[ $saved_local == "$old_local" ]] || die "Saved local IP for $service changed; retry."
+    args=("$saved_role" "$new_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
+    if [[ $saved_type == vxlan ]]; then
+        args+=(vxlan "$saved_vni" "$saved_port")
+    fi
+    if systemctl is-active --quiet "$service"; then was_active=true; fi
+    if systemctl is-active --quiet "$port_service"; then port_active=true; fi
+    if systemctl is-active --quiet "$speed_service"; then speed_active=true; fi
+    (up --check "${args[@]}") || return 1
+
+    trap '
+        if [[ $rollback == true ]]; then
+            systemctl stop "$service" 2>/dev/null || true
+            (remove_interface) >/dev/null 2>&1 || true
+            if [[ -n $script_backup && -f $script_backup ]]; then
+                mv -fT -- "$script_backup" "$installed_script" 2>/dev/null || true
+            fi
+            if [[ $ports_updated == true && -n $rules_backup && -f $rules_backup ]]; then
+                mv -fT -- "$rules_backup" "$rules" 2>/dev/null || true
+            fi
+            if cp -p -- "$backup" "$staged" && mv -fT -- "$staged" "$unit_file" &&
+                systemctl daemon-reload &&
+                { [[ $was_active == false ]] || systemctl start "$service"; } &&
+                { [[ $port_active == false ]] || systemctl start "$port_service"; } &&
+                { [[ $speed_active == false ]] || systemctl start "$speed_service"; }; then
+                printf "Restored previous IP settings for %s.\n" "$service" >&2
+            fi
+        fi
+        rm -f -- "$staged" "$backup" "$script_tmp" "$script_backup" "$rules_staged" "$rules_backup"
+    ' EXIT
+
+    staged=$(mktemp -- "$unit_file.ipfix.XXXXXX") || return 1
+    backup=$(mktemp -- "$unit_file.rollback.XXXXXX") || return 1
+    cp -p -- "$unit_file" "$backup" || return 1
+    awk -v settings="${args[*]}" '
+        /^ExecStart=.* up / {
+            sub(/ up .*/, " up " settings)
+            replaced++
+        }
+        { print }
+        END { if (replaced != 1) exit 1 }
+    ' "$backup" > "$staged" && chmod --reference="$backup" "$staged" || die "Could not stage IP update for $service."
+
+    install -d -m 0755 -- "${installed_script%/*}" || die 'Could not create the service script directory.'
+    if [[ -f $installed_script ]]; then
+        script_backup=$(mktemp -- "${installed_script}.rollback.XXXXXX") || return 1
+        cp -p -- "$installed_script" "$script_backup" || return 1
+    fi
+    script_tmp=$(mktemp -- "${installed_script}.XXXXXX") || return 1
+    install -m 0644 -- "${BASH_SOURCE[0]}" "$script_tmp" || die 'Could not stage the updated tunnel helper script.'
+
+    if [[ -s $rules ]] && ipv4 "$old_local" && ipv4 "$new_local" &&
+        awk -v old="$old_local" '$2 == old { found = 1 } END { exit !found }' "$rules"; then
+        rules_backup=$(mktemp -- "$rules.rollback.XXXXXX") || return 1
+        rules_staged=$(mktemp -- "$rules.ipfix.XXXXXX") || return 1
+        cp -p -- "$rules" "$rules_backup" || return 1
+        awk -v old="$old_local" -v new="$new_local" '{ if ($2 == old) $2 = new; print }' "$rules_backup" > "$rules_staged" || return 1
+        chmod --reference="$rules_backup" "$rules_staged" || return 1
+        ports_updated=true
+    fi
+
+    rollback=true
+    if [[ $was_active == true ]]; then
+        systemctl stop "$service" || true
+    fi
+    (remove_interface) >/dev/null 2>&1 || true
+    mv -fT -- "$script_tmp" "$installed_script" || return 1
+    mv -fT -- "$staged" "$unit_file" || return 1
+    if [[ $ports_updated == true ]]; then
+        mv -fT -- "$rules_staged" "$rules" || return 1
+        rm -f -- "$ports_dir/$interface.undo" || true
+    fi
+    systemctl daemon-reload || die "Could not reload systemd for $service."
+    if [[ $was_active == true ]]; then
+        systemctl start "$service" &&
+            { [[ $port_active == false ]] || systemctl reload-or-restart "$port_service"; } &&
+            { [[ $speed_active == false ]] || systemctl start "$speed_service"; } ||
+            die "Could not restart $service with new IP $new_local."
+    fi
+    rollback=false
+    printf 'Tunnel #%s (%s): updated local IP %s -> %s%s.\n' "$peer_number" "$interface" "$old_local" "$new_local"         "$([[ $ports_updated == true ]] && printf ' (port forwarding rules updated)' || true)"
+)
+
+fix_ip_change() (
+    (( EUID == 0 )) || die 'Run this command with sudo to auto-fix tunnel IPs.'
+    require_systemd
+    local auto_yes=false file number family detected candidates new_local answer
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local total_saved=0 stale_count=0 fixed_count=0 failed=0
+    local -a plan_numbers=() plan_old=() plan_new=()
+
+    if [[ ${1-} == --yes ]]; then auto_yes=true; fi
+
+    for file in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
+        read_saved_tunnel "$file" || continue
+        ((total_saved += 1))
+        if [[ $file == "$unit_dir/gre-tunnel.service" ]]; then
+            number=legacy
+        else
+            number=${file##*iran}
+            number=${number%.service}
+            valid_peer_number "$number" || continue
+        fi
+        family=$(endpoint_family "$saved_local") || continue
+        if [[ -n $(ip -o "$family" address show to "$saved_local" 2>/dev/null) ]]; then
+            printf 'Tunnel #%s: local IP %s is still assigned (OK).\n' "$number" "$saved_local"
+            continue
+        fi
+        ((stale_count += 1))
+        detected=$(detect_endpoint "$family" "$saved_remote") || detected=''
+        if [[ -z $detected ]]; then
+            candidates=$(host_addresses "$family")
+            detected=${candidates%%,*}
+        fi
+        if [[ -z $detected ]]; then
+            printf 'Tunnel #%s: old IP %s is missing, and no replacement %s IP was found.\n'                 "$number" "$saved_local" "${family#-}" >&2
+            failed=1
+            continue
+        fi
+        plan_numbers+=("$number")
+        plan_old+=("$saved_local")
+        plan_new+=("$detected")
+    done
+
+    if (( total_saved == 0 )); then
+        printf 'No saved tunnels found.\n'
+        return 0
+    fi
+    if (( stale_count == 0 )); then
+        printf '\nAll saved tunnel local IPs match this server. Nothing to fix.\n'
+        return 0
+    fi
+    if (( ${#plan_numbers[@]} == 0 )); then
+        die 'Could not detect a replacement IP for any affected tunnel.'
+    fi
+
+    printf '\nDetected IP change on %s tunnel(s):\n' "${#plan_numbers[@]}"
+    local idx
+    for idx in "${!plan_numbers[@]}"; do
+        printf '  Tunnel #%-6s %s -> %s\n' "${plan_numbers[idx]}" "${plan_old[idx]}" "${plan_new[idx]}"
+    done
+    if [[ $auto_yes == false ]]; then
+        if [[ ! -t 0 ]]; then
+            die 'Pass --yes in a non-interactive shell to apply detected IP updates.'
+        fi
+        read -r -p 'Apply these IP updates and restart affected tunnels? [y/N] ' answer || return 0
+        [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+    fi
+
+    for idx in "${!plan_numbers[@]}"; do
+        number=${plan_numbers[idx]}
+        if (
+            if [[ $number != legacy ]]; then
+                select_peer "$number"
+            fi
+            fix_ip_one "${plan_new[idx]}" "${plan_old[idx]}"
+        ); then
+            ((fixed_count += 1))
+        else
+            failed=1
+        fi
+    done
+
+    printf '\nUpdated %s of %s tunnel(s).\n' "$fixed_count" "${#plan_numbers[@]}"
+    if (( fixed_count > 0 )); then
+        printf 'Remember to update the peer endpoint IP on the remote server(s) as well (Tunnel controls -> 10 Edit tunnel or 9 Peer setup preview).\n'
+    fi
+    (( failed == 0 ))
+)
+
 cleanup_dashboard() {
     if [[ -n $network_job ]]; then wait "$network_job" 2>/dev/null || true; fi
     if [[ -n $traffic_job ]]; then wait "$traffic_job" 2>/dev/null || true; fi
@@ -3464,6 +3794,8 @@ EOF
   9  IPv6 on/off
   10 Auto-update (1 day)
   11 Safe reboot
+  12 Global "gre" shortcut
+  13 Auto-fix after IP change
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -3479,6 +3811,8 @@ EOF
                     9) choice=ipv6 ;;
                     10) choice=auto-update ;;
                     11) choice=reboot ;;
+                    12) choice=shortcut ;;
+                    13) choice=fix-ip ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -3537,6 +3871,8 @@ EOF
             ipv6) args=(ipv6-menu) ;;
             auto-update) args=(auto-update-menu) ;;
             reboot) args=(reboot) ;;
+            shortcut) args=(shortcut-menu) ;;
+            fix-ip) args=(fix-ip) ;;
             clean-disk)
                 printf '\nClean old system logs (journalctl, rotated /var/log files) and APT cache on %s.\n' "${HOSTNAME:-this server}"
                 read -r -p 'Start disk & log cleanup? [y/N] ' action || return 0
@@ -3559,7 +3895,7 @@ EOF
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != auto-update && $choice != reboot ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != auto-update && $choice != reboot && $choice != shortcut && $choice != fix-ip ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -3660,6 +3996,7 @@ case ${1-} in
     clean-disk) clean_disk ;;
     auto-mtu) set_auto_mtu ;;
     dns-menu) dns_menu ;;
+    dns-test) dns_speed_test ;;
     lightknight-bbr) lightknight_bbr ;;
     benchmark|cf-warp|media-ip-check) run_server_tool "$1" ;;
     update-server) update_server ;;
@@ -3667,6 +4004,9 @@ case ${1-} in
     update-script) update_script ;;
     auto-update) shift; auto_update_command "$@" ;;
     auto-update-menu) auto_update_menu ;;
+    shortcut) shift; shortcut_command "$@" ;;
+    shortcut-menu) shortcut_menu ;;
+    fix-ip) shift; fix_ip_change "$@" ;;
     reboot) shift; safe_reboot "$@" ;;
     upgrade) upgrade_saved_tunnels ;;
     _speed-server) speed_server ;;
