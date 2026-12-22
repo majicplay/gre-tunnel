@@ -52,7 +52,7 @@ Usage:
   bash gre-tunnel.sh test
   bash gre-tunnel.sh jitter-test
   sudo bash gre-tunnel.sh speed-listen
-  sudo bash gre-tunnel.sh speed-test [send|receive|bidir]
+  sudo bash gre-tunnel.sh speed-test [send|receive|bidir] [STREAMS]
   sudo bash gre-tunnel.sh mtu-test
   bash gre-tunnel.sh bandwidth
   sudo bash gre-tunnel.sh ports
@@ -63,6 +63,7 @@ Usage:
   sudo bash gre-tunnel.sh bbr
   sudo bash gre-tunnel.sh file-limit
   sudo bash gre-tunnel.sh tcp-cleanup
+  sudo bash gre-tunnel.sh socket-buffers
   sudo bash gre-tunnel.sh swap [auto|SIZE_MB|remove]
   sudo bash gre-tunnel.sh clean-disk
   sudo bash gre-tunnel.sh auto-mtu
@@ -419,11 +420,18 @@ ensure_iperf3() {
 }
 
 speed_test_parse_mbps() {
-    awk '/\[SUM\]/ && /receiver/ { val = $(NF-2) } END { if (val != "") print val }' <<< "$1"
+    awk '
+        /\[SUM\]/ && /receiver/ { sum = $(NF-2) }
+        /receiver/ { last = $(NF-2) }
+        END {
+            if (sum != "") print sum
+            else if (last != "") print last
+        }
+    ' <<< "$1"
 }
 
 speed_test() {
-    local direction=$1 tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
+    local direction=$1 streams=${2-} tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local -a bind_device=() mode_flags=() omit_flags=()
     local result options peer_route out_dl out_ul dl_mbps ul_mbps
     case $direction in
@@ -463,11 +471,20 @@ speed_test() {
         fi
     fi
 
+    if [[ -z $streams ]]; then
+        if [[ -t 0 && $direction == bidir ]]; then
+            read -r -p 'Parallel streams (1-32) [8]: ' streams || return 0
+        fi
+        streams=${streams:-8}
+    fi
+    [[ $streams =~ ^[1-9][0-9]?$ ]] && (( streams >= 1 && streams <= 32 )) ||
+        die 'Enter a stream count from 1 to 32.'
+
     if [[ $direction == bidir ]]; then
-        printf '\nSpeed test | Download + Upload (4 parallel streams) | peer %s\n' "$tunnel_peer_ipv4"
+        printf '\nSpeed test | Download + Upload (%s parallel streams) | peer %s\n' "$streams" "$tunnel_peer_ipv4"
         printf '\n[1/2] Testing Download (peer -> this server)...\n'
         if ! out_dl=$(timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
-            -p "$speed_port" --connect-timeout 3000 -P 4 "${omit_flags[@]}" -t 8 -f m -R 2>&1); then
+            -p "$speed_port" --connect-timeout 3000 -P "$streams" "${omit_flags[@]}" -t 8 -f m -R 2>&1); then
             printf '%s\n' "$out_dl" >&2
             printf 'Download test failed. Update gre-tunnel.sh and open the dashboard on the peer (%s) so its speed listener starts on port %s.\n' "$tunnel_peer_ipv4" "$speed_port" >&2
             return 1
@@ -477,7 +494,7 @@ speed_test() {
 
         printf '\n[2/2] Testing Upload (this server -> peer)...\n'
         if ! out_ul=$(timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
-            -p "$speed_port" --connect-timeout 3000 -P 4 "${omit_flags[@]}" -t 8 -f m 2>&1); then
+            -p "$speed_port" --connect-timeout 3000 -P "$streams" "${omit_flags[@]}" -t 8 -f m 2>&1); then
             printf '%s\n' "$out_ul" >&2
             printf 'Upload test failed. Check tunnel ping and peer speed listener on %s:%s.\n' "$tunnel_peer_ipv4" "$speed_port" >&2
             return 1
@@ -485,15 +502,15 @@ speed_test() {
         ul_mbps=$(speed_test_parse_mbps "$out_ul")
         printf '  Upload  : %s Mbits/sec\n' "${ul_mbps:-see output}"
 
-        printf '\nSummary | %s <-> %s (4 streams)\n' "$tunnel_ipv4" "$tunnel_peer_ipv4"
+        printf '\nSummary | %s <-> %s (%s streams)\n' "$tunnel_ipv4" "$tunnel_peer_ipv4" "$streams"
         printf '  Download : %s Mbits/sec\n' "${dl_mbps:-Unavailable}"
         printf '  Upload   : %s Mbits/sec\n' "${ul_mbps:-Unavailable}"
         return 0
     fi
 
-    printf '\nSpeed test | %s (4 parallel streams) | 8 seconds | peer %s\n' "$direction" "$tunnel_peer_ipv4"
+    printf '\nSpeed test | %s (%s parallel streams) | 8 seconds | peer %s\n' "$direction" "$streams" "$tunnel_peer_ipv4"
     if ! timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
-        -p "$speed_port" --connect-timeout 3000 -P 4 "${omit_flags[@]}" -t 8 -f m "${mode_flags[@]}"; then
+        -p "$speed_port" --connect-timeout 3000 -P "$streams" "${omit_flags[@]}" -t 8 -f m "${mode_flags[@]}"; then
         printf 'Speed test failed. Update gre-tunnel.sh and open the dashboard on the peer (%s) so its speed listener starts on port %s.\n' "$tunnel_peer_ipv4" "$speed_port" >&2
         return 1
     fi
@@ -924,6 +941,51 @@ enable_tcp_cleanup() (
         mv -fT -- "$temp" "$config" || die 'Could not save TCP cleanup settings for reboot.'
     fi
     printf 'Faster connection cleanup enabled (%s settings) and saved for reboot.\n' "$applied"
+)
+
+enable_socket_buffers() (
+    local config=$sysctl_dir/99-z-gre-tunnel-buffers.conf temp='' entry key value applied=0
+    local -a settings=(
+        'net.core.rmem_max=16777216'
+        'net.core.wmem_max=16777216'
+        'net.core.rmem_default=262144'
+        'net.core.wmem_default=262144'
+        'net.ipv4.tcp_rmem=4096 87380 16777216'
+        'net.ipv4.tcp_wmem=4096 65536 16777216'
+        'net.core.netdev_max_backlog=16384'
+        'net.core.somaxconn=8192'
+        'net.ipv4.tcp_mtu_probing=1'
+    )
+    local -a saved_lines=()
+    lock_changes /run/gre-tunnel-buffers.lock || die 'Could not lock socket buffer settings.'
+    command -v sysctl >/dev/null || die 'Install procps for sysctl.'
+    if [[ -e $config || -L $config ]]; then
+        managed_file "$config" || die "$config is managed outside this script."
+    fi
+    for entry in "${settings[@]}"; do
+        key=${entry%%=*}
+        value=${entry#*=}
+        if ! sysctl -n "$key" >/dev/null 2>&1; then
+            continue
+        fi
+        sysctl -q -w "$key=$value" || die "Could not set $key=$value."
+        saved_lines+=("$key = $value")
+        ((applied += 1))
+    done
+    (( applied > 0 )) || die 'Socket buffer sysctl keys are unavailable on this kernel.'
+
+    install -d -m 0755 -- "$sysctl_dir" || die "Could not create $sysctl_dir."
+    trap 'rm -f -- "$temp"' EXIT
+    temp=$(mktemp "${config}.XXXXXX") || die 'Could not create the socket buffer settings file.'
+    {
+        printf '%s\n' "$unit_marker"
+        printf '%s\n' "${saved_lines[@]}"
+    } > "$temp" || die 'Could not write the socket buffer settings.'
+    chmod 0644 "$temp" || die 'Could not set socket buffer file permissions.'
+    if ! cmp -s "$temp" "$config"; then
+        mv -fT -- "$temp" "$config" || die 'Could not save socket buffer settings for reboot.'
+    fi
+    printf 'Socket & NIC buffers tuned (%s settings, 16 MiB TCP max) and saved for reboot.\n' "$applied"
 )
 
 setup_swap() (
@@ -3380,42 +3442,48 @@ update_server() {
 
 optimize_server() (
     (( EUID == 0 )) || die 'Run this command with sudo to optimize the server.'
-    local update_status='OK' bbr_status='OK' forward_status='OK' limit_status='OK' cleanup_status='OK' mtu_status='OK'
+    local update_status='OK' bbr_status='OK' forward_status='OK' limit_status='OK' cleanup_status='OK' buffer_status='OK' mtu_status='OK'
     local result=0
 
     printf '\n=== Server Optimization ===\n'
 
-    printf '\n[1/6] Updating server packages...\n'
+    printf '\n[1/7] Updating server packages...\n'
     if ! (update_server); then
         update_status='Failed'
         result=1
     fi
 
-    printf '\n[2/6] Enabling TCP BBR...\n'
+    printf '\n[2/7] Enabling TCP BBR...\n'
     if ! (enable_bbr); then
         bbr_status='Failed'
         result=1
     fi
 
-    printf '\n[3/6] Enabling IP forwarding...\n'
+    printf '\n[3/7] Enabling IP forwarding...\n'
     if ! (enable_all_forwarding); then
         forward_status='Failed'
         result=1
     fi
 
-    printf '\n[4/6] Setting open files limit (ulimit -n 100000)...\n'
+    printf '\n[4/7] Setting open files limit (ulimit -n 100000)...\n'
     if ! (enable_file_limit); then
         limit_status='Failed'
         result=1
     fi
 
-    printf '\n[5/6] Enabling faster connection cleanup...\n'
+    printf '\n[5/7] Enabling faster connection cleanup...\n'
     if ! (enable_tcp_cleanup); then
         cleanup_status='Failed'
         result=1
     fi
 
-    printf '\n[6/6] Setting automatic tunnel MTU...\n'
+    printf '\n[6/7] Tuning TCP socket & NIC buffers (16 MiB max)...\n'
+    if ! (enable_socket_buffers); then
+        buffer_status='Failed'
+        result=1
+    fi
+
+    printf '\n[7/7] Setting automatic tunnel MTU...\n'
     if ! (set_auto_mtu); then
         mtu_status='Failed'
         result=1
@@ -3427,6 +3495,7 @@ optimize_server() (
     printf '  %-18s %s\n' 'IP forwarding' "$forward_status"
     printf '  %-18s %s\n' 'Open files limit' "$limit_status"
     printf '  %-18s %s\n' 'TCP cleanup' "$cleanup_status"
+    printf '  %-18s %s\n' 'Socket buffers' "$buffer_status"
     printf '  %-18s %s\n' 'Auto MTU' "$mtu_status"
 
     if [[ -t 0 ]]; then
@@ -4441,7 +4510,8 @@ EOF
                 printf '  3. Enable IPv4 and IPv6 forwarding\n'
                 printf '  4. Set open files limit (ulimit -n 100000)\n'
                 printf '  5. Enable faster TCP/conntrack connection cleanup\n'
-                printf '  6. Set automatic MTU on managed tunnels\n'
+                printf '  6. Tune TCP socket & NIC buffers (16 MiB max)\n'
+                printf '  7. Set automatic MTU on managed tunnels\n'
                 read -r -p 'Start server optimization? [y/N] ' action || return 0
                 [[ ${action,,} == y || ${action,,} == yes ]] || continue
                 args=(optimize-server)
@@ -4529,7 +4599,7 @@ case ${1-} in
     test) test_tunnel ;;
     jitter-test) jitter_test ;;
     speed-listen) speed_test listen ;;
-    speed-test) speed_test "${2-send}" ;;
+    speed-test) speed_test "${2-send}" "${3-}" ;;
     mtu-test) test_mtu ;;
     bandwidth) bandwidth ;;
     ports) ports_list ;;
@@ -4546,6 +4616,7 @@ case ${1-} in
     bbr) enable_bbr ;;
     file-limit) enable_file_limit ;;
     tcp-cleanup) enable_tcp_cleanup ;;
+    socket-buffers) enable_socket_buffers ;;
     swap) shift; swap_command "$@" ;;
     swap-menu) swap_menu ;;
     clean-disk) clean_disk ;;
