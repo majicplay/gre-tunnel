@@ -3739,7 +3739,7 @@ ui_text() {
             good:*|quality:Good|'status:Link up'|status:Active|status:Enabled|status:On|status:*' ms') color=$'\e[1;32m' ;;
             down:*|quality:Fair|'status:Link down'|'status:Tunnel down'|'status:Not loaded'|status:Paused|status:Unverified|status:Off|status:Unavailable|'status:No reply'|status:*' Reached')
                 color=$'\e[1;33m' ;;
-            quality:Unstable) color=$'\e[1;31m' ;;
+            bad:*|quality:Unstable) color=$'\e[1;31m' ;;
             mode:GRE) color=$'\e[1;34m' ;;
             mode:VXLAN) color=$'\e[1;35m' ;;
             mode:IPIP|mode:IPIP+*) color=$'\e[1;36m' ;;
@@ -4027,16 +4027,8 @@ show_dashboard_ping_history() {
     tail -n 10 -- "$history"
 }
 
-dashboard_tunnel_quality() {
-    local result=$1 history=${2-} line replies=0 missed=0 loss=0 ms_int
-    if [[ $result == 'No reply' ]]; then
-        printf 'Unstable'
-        return 0
-    fi
-    [[ $result == *' ms' ]] || return 0
-    ms_int=${result%% ms}
-    ms_int=${ms_int%%.*}
-    [[ $ms_int =~ ^[0-9]+$ ]] || return 0
+dashboard_tunnel_loss() {
+    local result=$1 history=${2-} line replies=0 missed=0 loss=0
     if [[ -n $history && -f $history ]]; then
         while IFS= read -r line; do
             case $line in
@@ -4046,26 +4038,32 @@ dashboard_tunnel_quality() {
         done < "$history"
         if (( replies + missed > 0 )); then
             loss=$((100 * missed / (replies + missed)))
+            printf '%s\n' "$loss"
+            return 0
         fi
     fi
-    if (( loss >= 20 || ms_int >= 220 )); then
-        printf 'Unstable'
-    elif (( loss >= 5 || ms_int >= 120 )); then
-        printf 'Fair'
-    else
-        printf 'Good'
+    if [[ $result == *' ms' ]]; then
+        printf '0\n'
+    elif [[ $result == 'No reply' ]]; then
+        printf '100\n'
     fi
 }
 
 dashboard_tunnel_activity() {
-    local device=$1 result=$2 history=${3-} quality badge=''
+    local device=$1 result=$2 history=${3-} loss='' loss_badge=''
     local proto address incoming destination extra ports='' rules=$ports_dir/$device.rules
     local -A seen_ports=()
-    quality=$(dashboard_tunnel_quality "$result" "$history")
-    if [[ -n $quality ]]; then
-        badge="  [$(ui_text quality "$quality")]"
+    loss=$(dashboard_tunnel_loss "$result" "$history")
+    if [[ -n $loss ]]; then
+        if (( loss >= 20 )); then
+            loss_badge="  ($(ui_text bad "${loss}% loss"))"
+        elif (( loss > 0 )); then
+            loss_badge="  ($(ui_text down "${loss}% loss"))"
+        else
+            loss_badge="  ($(ui_text good "${loss}% loss"))"
+        fi
     fi
-    printf '  %-9s %s%s\n' 'Ping' "$(ui_text status "$result")" "$badge"
+    printf '  %-9s %s%s\n' 'Ping' "$(ui_text status "$result")" "$loss_badge"
     if [[ -s $rules ]]; then
         while read -r proto address incoming destination extra; do
             [[ $proto == tcp || $proto == udp ]] && ipv4 "$address" && port_number "$incoming" &&
@@ -4114,10 +4112,50 @@ print_dashboard_cards() {
     done
 }
 
+server_cpu_percent() {
+    local stat_file='' prev_total=0 prev_idle=0 cur_total=0 cur_idle=0
+    local _ u n s i io irq sirq st total idle dtotal didle
+    if [[ -n ${ping_dir:-} ]]; then
+        stat_file=$ping_dir/cpu.stat
+    fi
+    if ! read -r _ u n s i io irq sirq st _ < /proc/stat 2>/dev/null; then
+        return 1
+    fi
+    cur_idle=$(( ${i:-0} + ${io:-0} ))
+    cur_total=$(( ${u:-0} + ${n:-0} + ${s:-0} + cur_idle + ${irq:-0} + ${sirq:-0} + ${st:-0} ))
+    if [[ -n $stat_file && -f $stat_file ]] && read -r prev_total prev_idle < "$stat_file" 2>/dev/null &&
+       [[ $prev_total =~ ^[0-9]+$ && $prev_idle =~ ^[0-9]+$ ]]; then
+        printf '%s %s\n' "$cur_total" "$cur_idle" > "$stat_file" 2>/dev/null || true
+    else
+        prev_total=$cur_total
+        prev_idle=$cur_idle
+        sleep 0.15
+        if read -r _ u n s i io irq sirq st _ < /proc/stat 2>/dev/null; then
+            cur_idle=$(( ${i:-0} + ${io:-0} ))
+            cur_total=$(( ${u:-0} + ${n:-0} + ${s:-0} + cur_idle + ${irq:-0} + ${sirq:-0} + ${st:-0} ))
+        fi
+        if [[ -n $stat_file ]]; then
+            printf '%s %s\n' "$cur_total" "$cur_idle" > "$stat_file" 2>/dev/null || true
+        fi
+    fi
+    dtotal=$((cur_total - prev_total))
+    didle=$((cur_idle - prev_idle))
+    if (( dtotal <= 0 )); then
+        return 1
+    fi
+    LC_ALL=C awk -v dt="$dtotal" -v di="$didle" 'BEGIN {
+        pct = (dt - di) * 100.0 / dt
+        if (pct < 0) pct = 0
+        if (pct > 100) pct = 100
+        printf "%.1f%%", pct
+    }'
+}
+
 server_system_stats() {
-    local edge=$1 load1 cores uptime_sec days hours mins up_text='' ram_line
+    local edge=$1 load1 cores uptime_sec days hours mins up_text='' ram_line cpu_pct=''
     read -r load1 _ < /proc/loadavg 2>/dev/null || load1='?'
     cores=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || printf '?')
+    cpu_pct=$(server_cpu_percent 2>/dev/null || true)
     if read -r uptime_sec _ < /proc/uptime 2>/dev/null; then
         uptime_sec=${uptime_sec%%.*}
         if [[ $uptime_sec =~ ^[0-9]+$ ]]; then
@@ -4155,7 +4193,11 @@ server_system_stats() {
     if [[ -n $up_text ]]; then
         printf '  %s  Uptime         %s\n' "$edge" "$up_text"
     fi
-    printf '  %s  CPU            Load %s (%s cores)\n' "$edge" "$load1" "$cores"
+    if [[ -n $cpu_pct ]]; then
+        printf '  %s  CPU            %s  (Load %s, %s cores)\n' "$edge" "$cpu_pct" "$load1" "$cores"
+    else
+        printf '  %s  CPU            Load %s (%s cores)\n' "$edge" "$load1" "$cores"
+    fi
     if [[ -n $ram_line ]]; then
         printf '  %s  RAM            %s\n' "$edge" "$ram_line"
     fi
