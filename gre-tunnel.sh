@@ -169,7 +169,7 @@ ipv6_addr() {
 
 random_vxlan_vni() {
     local attempt candidate entry
-    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec='' extra_dev=''
     local -A used_vnis=()
     for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
         read_saved_tunnel "$entry" || continue
@@ -313,8 +313,10 @@ auto_mtu() {
     fi
     if [[ $mode == vxlan ]]; then
         overhead=$((ping_headers + 22)) # IP, UDP, VXLAN, and the inner Ethernet header.
-    elif [[ $mode == ipip || $mode == sit ]]; then
+    elif [[ $mode == ipip ]]; then
         overhead=20 # Outer IPv4 header only (4 bytes lighter than GRE).
+    elif [[ $mode == sit ]]; then
+        overhead=60 # Outer IPv4 SIT proto 41 (20) + inner IPv6 ipip6 (40).
     elif [[ $mode == ip6tnl ]]; then
         overhead=40 # Outer IPv6 header only.
     elif [[ $mode == erspan ]]; then
@@ -349,6 +351,14 @@ auto_mtu() {
     printf '%s\n' "$((path_mtu - overhead))"
 }
 
+sit_underlay_dev() {
+    if [[ $peer_number == legacy ]]; then
+        printf 'sit-0\n'
+    else
+        printf 'sit-%s\n' "$peer_number"
+    fi
+}
+
 sit_peer_ipv6() {
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec
     if read_saved_tunnel "$unit_file"; then
@@ -364,23 +374,19 @@ sit_peer_ipv6() {
 }
 
 test_tunnel() {
-    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4 peer6=''
+    local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4 peer6='' sit_dev=''
     require_running_tunnel
     command -v ping >/dev/null || die 'Install iputils-ping to test tunnel connectivity.'
-    if [[ $tunnel_mode == sit ]] && peer6=$(sit_peer_ipv6) && [[ -n $peer6 ]]; then
-        printf '\nPing (SIT IPv6) | %s -> %s\n' "$interface" "$peer6"
-        if ping -n -q -6 -I "$interface" -c 3 -W 2 "$peer6"; then
-            printf 'Peer replied.\n'
-            return 0
-        else
-            printf 'Ping failed. Check the other end and retry.\n' >&2
-            return 1
-        fi
-    fi
     printf '\nPing | %s -> %s\n' "$tunnel_ipv4" "$tunnel_peer_ipv4"
     if ping -n -q -4 -I "$interface" -c 3 -W 2 "$tunnel_peer_ipv4"; then
         printf 'Peer replied.\n'
     else
+        if [[ $tunnel_mode == sit ]]; then
+            sit_dev=$(sit_underlay_dev)
+            if peer6=$(sit_peer_ipv6) && [[ -n $peer6 ]]; then
+                printf 'SIT hint: check the outer proto-41 IPv6 link with: ping -6 -I %s -c 2 %s\n' "$sit_dev" "$peer6" >&2
+            fi
+        fi
         printf 'Ping failed. Check the other end and retry.\n' >&2
         return 1
     fi
@@ -758,14 +764,14 @@ set_ipv6() (
         fi
         for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
             read_saved_tunnel "$entry" || continue
-            if [[ $(endpoint_family "$saved_local" 2>/dev/null || true) == -6 ]]; then
-                die "Cannot disable IPv6 while ${entry##*/} uses IPv6 endpoints."
+            if [[ $(endpoint_family "$saved_local" 2>/dev/null || true) == -6 || $saved_type == sit ]]; then
+                die "Cannot disable IPv6 while ${entry##*/} uses IPv6 or SIT (6to4)."
             fi
         done
         for entry in "$net_dir"/gre-tunnel "$net_dir"/gre-iran*; do
             [[ -d $entry ]] && read_tunnel "${entry##*/}" || continue
-            if [[ $(endpoint_family "$tunnel_local" 2>/dev/null || true) == -6 ]]; then
-                die "Cannot disable IPv6 while ${entry##*/} uses IPv6 endpoints."
+            if [[ $(endpoint_family "$tunnel_local" 2>/dev/null || true) == -6 || $tunnel_mode == sit ]]; then
+                die "Cannot disable IPv6 while ${entry##*/} uses IPv6 or SIT (6to4)."
             fi
         done
     fi
@@ -1190,7 +1196,7 @@ clean_disk() (
 )
 
 set_auto_mtu_one() (
-    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec=''
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local staged='' family peer_route underlay new_mtu old_mtu saved_updated=false
     local device_pattern='[[:space:]]dev[[:space:]]+([^[:space:]]+)'
@@ -1240,7 +1246,15 @@ set_auto_mtu_one() (
         case $underlay in
             lo|gre-tunnel|gre-iran[0-9]*) die "Invalid underlay interface '$underlay' for $interface." ;;
         esac
-        new_mtu=$(auto_mtu "$family" "$tunnel_local" "$tunnel_remote" "$underlay" "$peer_route" "$tunnel_mode") || return 1
+        local ipsec_flag=false sit_dev=''
+        if [[ -n ${saved_ipsec:-} ]]; then ipsec_flag=true; fi
+        new_mtu=$(auto_mtu "$family" "$tunnel_local" "$tunnel_remote" "$underlay" "$peer_route" "$tunnel_mode" "$ipsec_flag") || return 1
+        if [[ $tunnel_mode == sit ]]; then
+            sit_dev=$(sit_underlay_dev)
+            if ip link show dev "$sit_dev" >/dev/null 2>&1; then
+                ip link set dev "$sit_dev" mtu "$((new_mtu + 40))" || true
+            fi
+        fi
         old_mtu=$(link_mtu "$interface") || die "Could not read current MTU for $interface."
         if [[ $old_mtu != "$new_mtu" ]]; then
             ip link set dev "$interface" mtu "$new_mtu" || die "Could not set MTU $new_mtu on $interface."
@@ -1302,6 +1316,9 @@ status() {
         if [[ $mode == VXLAN* && $saved_type == vxlan ]]; then
             printf ' %-13s %s\n %-13s %s\n' 'VXLAN VNI' "$saved_vni" 'VXLAN UDP port' "$saved_port"
         fi
+        if [[ $mode == SIT* && $saved_type == sit ]]; then
+            printf ' %-13s %s (proto 41, IPv4-over-IPv6)\n' 'SIT underlay' "$(sit_underlay_dev)"
+        fi
         if [[ -n ${saved_ipsec:-} ]]; then
             printf ' %-13s %s\n' 'IPsec' 'Enabled (strongSwan IKEv2 PSK)'
         fi
@@ -1330,10 +1347,17 @@ lock_changes() {
 }
 
 remove_interface() {
+    local sit_dev
+    sit_dev=$(sit_underlay_dev)
     lock_changes /run/gre-tunnel.lock
     if ip link show dev "$interface" >/dev/null 2>&1; then
         [[ $(cat "$net_dir/$interface/ifalias") == "$owner "* ]] || die "$interface is managed outside this script."
         ip link delete dev "$interface"
+    fi
+    if ip link show dev "$sit_dev" >/dev/null 2>&1; then
+        if [[ $(cat "$net_dir/$sit_dev/ifalias" 2>/dev/null || true) == "$owner sit-underlay $interface "* ]]; then
+            ip link delete dev "$sit_dev"
+        fi
     fi
     printf 'Tunnel %s is down.\n' "$interface"
 }
@@ -1580,6 +1604,15 @@ up() {
     assert_unique "$a_ipv4" "$b_ipv4" "$local_endpoint" "$peer_endpoint" "$mode" "$vni" "$vxlan_port" "$family" "$a_ipv6" "$b_ipv6"
     check_subnet_clash "$a_ipv4" "$b_ipv4"
     if [[ $check_only == true ]]; then return 0; fi
+    local sit_dev='' sit_sig='' sit_outer_mtu=0 rebuild_sit=false
+    if [[ $mode == sit ]]; then
+        if command -v sysctl >/dev/null && [[ $(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || true) == 1 ]]; then
+            die 'IPv6 is disabled server-wide (disable_ipv6=1). Enable IPv6 (More actions -> 4 IPv6 on/off) to use SIT (6to4).'
+        fi
+        sit_dev=$(sit_underlay_dev)
+        sit_sig="$owner sit-underlay $interface $local_endpoint $peer_endpoint"
+        sit_outer_mtu=$((mtu + 40))
+    fi
     signature="$owner $mode $local_endpoint $peer_endpoint $inner_local $inner_peer"
     if ip link show dev "$interface" >/dev/null 2>&1; then
         [[ $(cat "$net_dir/$interface/ifalias") == "$signature" ]] || die "$interface already exists with a different configuration. Check its details and stop it before reconfiguring."
@@ -1587,11 +1620,29 @@ up() {
             details=$(ip -d -o link show dev "$interface")
             [[ " $details " == *" vxlan id $vni "* && " $details " == *" dstport $vxlan_port "* ]] ||
                 die 'Stop the existing VXLAN tunnel before changing its VNI or UDP port.'
+        elif [[ $mode == sit ]]; then
+            if ! ip link show dev "$sit_dev" >/dev/null 2>&1 ||
+               [[ $(cat "$net_dir/$sit_dev/ifalias" 2>/dev/null || true) != "$sit_sig" ]]; then
+                # Automatically migrate legacy plain-SIT interface to nested sit-N + ipip6.
+                ip link delete dev "$interface" || die "Could not replace legacy SIT interface $interface."
+                rebuild_sit=true
+            else
+                ip link set dev "$sit_dev" mtu "$sit_outer_mtu"
+                ip link set dev "$sit_dev" up
+                ip -6 address replace "$inner_local6/64" dev "$sit_dev" 2>/dev/null ||
+                    ip -6 address replace "$inner_local6/128" dev "$sit_dev" ||
+                    die "Could not refresh SIT IPv6 ($inner_local6) on $sit_dev."
+                ip -6 route replace "$inner_peer6/128" dev "$sit_dev" ||
+                    die "Could not refresh SIT IPv6 route ($inner_peer6) on $sit_dev."
+            fi
         fi
-        ip link set dev "$interface" mtu "$mtu"
-        ip -4 address replace "$inner_local" peer "$inner_peer/32" dev "$interface"
-        ip link set dev "$interface" up
-    else
+        if [[ $rebuild_sit == false ]]; then
+            ip link set dev "$interface" mtu "$mtu"
+            ip -4 address replace "$inner_local" peer "$inner_peer/32" dev "$interface"
+            ip link set dev "$interface" up
+        fi
+    fi
+    if ! ip link show dev "$interface" >/dev/null 2>&1 || [[ $rebuild_sit == true ]]; then
         case $mode in
             vxlan)
                 if command -v modprobe >/dev/null; then modprobe vxlan 2>/dev/null || true; fi
@@ -1612,9 +1663,29 @@ up() {
                     die 'Could not create IPIP (IPv6). Check kernel ip6_tunnel support and for an existing tunnel using these endpoints.'
                 ;;
             sit)
-                if command -v modprobe >/dev/null; then modprobe sit 2>/dev/null || true; fi
-                ip -4 tunnel add "$interface" mode sit remote "$peer_endpoint" local "$local_endpoint" ttl 255 ||
-                    die 'Could not create SIT (6to4). Check kernel sit support and for an existing tunnel using these endpoints.'
+                if command -v modprobe >/dev/null; then
+                    modprobe sit 2>/dev/null || true
+                    modprobe ip6_tunnel 2>/dev/null || true
+                fi
+                if ip link show dev "$sit_dev" >/dev/null 2>&1; then
+                    [[ $(cat "$net_dir/$sit_dev/ifalias" 2>/dev/null || true) == "$owner sit-underlay "* ]] ||
+                        die "$sit_dev already exists and is managed outside this script."
+                    ip link delete dev "$sit_dev" || die "Could not replace stale SIT underlay $sit_dev."
+                fi
+                ip -4 tunnel add "$sit_dev" mode sit remote "$peer_endpoint" local "$local_endpoint" ttl 255 ||
+                    die 'Could not create SIT (6to4) underlay. Check kernel sit support and for an existing tunnel using these endpoints.'
+                if ! ip link set dev "$sit_dev" mtu "$sit_outer_mtu" ||
+                   ! ip link set dev "$sit_dev" up ||
+                   ! ip -6 address replace "$inner_local6/64" dev "$sit_dev" ||
+                   ! ip -6 route replace "$inner_peer6/128" dev "$sit_dev" ||
+                   ! ip link set dev "$sit_dev" alias "$sit_sig"; then
+                    ip link delete dev "$sit_dev" 2>/dev/null || true
+                    die "Could not configure SIT underlay $sit_dev."
+                fi
+                if ! ip -6 tunnel add "$interface" mode ipip6 remote "$inner_peer6" local "$inner_local6" dev "$sit_dev" hoplimit 255 encaplimit none; then
+                    ip link delete dev "$sit_dev" 2>/dev/null || true
+                    die 'Could not create IPv4-over-IPv6 (ipip6) layer on SIT. Check kernel ip6_tunnel support.'
+                fi
                 ;;
             erspan)
                 if command -v modprobe >/dev/null; then modprobe ip_gre 2>/dev/null || true; fi
@@ -1636,12 +1707,13 @@ up() {
            ! ip -4 address add "$inner_local" peer "$inner_peer/32" dev "$interface" ||
            ! ip link set dev "$interface" up ||
            ! ip link set dev "$interface" alias "$signature"; then
-            ip link delete dev "$interface"
+            ip link delete dev "$interface" 2>/dev/null || true
+            if [[ -n $sit_dev ]]; then ip link delete dev "$sit_dev" 2>/dev/null || true; fi
             die "Could not configure the new ${mode^^} interface."
         fi
     fi
 
-    if [[ -n $inner_local6 ]]; then
+    if [[ -n $inner_local6 && $mode != sit ]]; then
         ip -6 address replace "$inner_local6" peer "$inner_peer6/128" dev "$interface" 2>/dev/null || {
             ip -6 address replace "$inner_local6/128" dev "$interface" &&
                 ip -6 route replace "$inner_peer6/128" dev "$interface"
@@ -1662,10 +1734,13 @@ up() {
     else
         remove_ipsec_tunnel >/dev/null 2>&1 || true
     fi
-    auto_allow_ufw_tunnel "$interface" "$mode" "$peer_endpoint" "$vxlan_port" "$([[ -n $ipsec_psk ]] && printf true || printf false)" || true
+    auto_allow_ufw_tunnel "$interface" "$mode" "$peer_endpoint" "$vxlan_port" "$([[ -n $ipsec_psk ]] && printf true || printf false)" "$sit_dev" || true
     printf 'Tunnel %s ready (%s%s). Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' \
         "$interface" "${mode^^}" "${ipsec_psk:+ + IPsec}" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
-    if [[ -n $inner_local6 ]]; then
+    if [[ $mode == sit ]]; then
+        printf 'SIT underlay %s (proto 41, MTU %s): %s -> %s (carries IPv4 over IPv6).\n' \
+            "$sit_dev" "$sit_outer_mtu" "$inner_local6" "$inner_peer6"
+    elif [[ -n $inner_local6 ]]; then
         printf 'Private IPv6: %s -> %s.\n' "$inner_local6" "$inner_peer6"
     fi
     if [[ $mode == vxlan ]]; then
@@ -2018,7 +2093,7 @@ ufw_is_active() {
 }
 
 auto_allow_ufw_tunnel() {
-    local dev=$1 mode=$2 peer_ip=$3 vxlan_port=${4-} ipsec_on=${5-false}
+    local dev=$1 mode=$2 peer_ip=$3 vxlan_port=${4-} ipsec_on=${5-false} extra_dev=${6-}
     (( EUID == 0 )) || return 0
     ufw_is_active || return 0
     if [[ $mode == vxlan && -n $vxlan_port ]]; then
@@ -2030,6 +2105,11 @@ auto_allow_ufw_tunnel() {
         ufw allow in proto udp from "$peer_ip" to any port 500 comment 'gre-tunnel-ipsec' >/dev/null 2>&1 || true
         ufw allow in proto udp from "$peer_ip" to any port 4500 comment 'gre-tunnel-ipsec' >/dev/null 2>&1 || true
         ufw allow in from "$peer_ip" comment 'gre-tunnel-ipsec' >/dev/null 2>&1 || true
+    fi
+    if [[ -n $extra_dev ]]; then
+        ufw allow in on "$extra_dev" comment 'gre-tunnel' >/dev/null 2>&1 || true
+        ufw route allow in on "$extra_dev" comment 'gre-tunnel' >/dev/null 2>&1 || true
+        ufw route allow out on "$extra_dev" comment 'gre-tunnel' >/dev/null 2>&1 || true
     fi
     if [[ -n $dev ]]; then
         ufw allow in on "$dev" comment 'gre-tunnel' >/dev/null 2>&1 || true
@@ -2067,9 +2147,13 @@ ensure_ufw_rules() (
                 select_peer "$number"
             fi
             if read_saved_tunnel "$unit_file"; then
-                auto_allow_ufw_tunnel "$interface" "$saved_type" "$saved_remote" "$saved_port" "$([[ -n ${saved_ipsec:-} ]] && printf true || printf false)"
+                extra_dev=''
+                if [[ $saved_type == sit ]]; then extra_dev=$(sit_underlay_dev); fi
+                auto_allow_ufw_tunnel "$interface" "$saved_type" "$saved_remote" "$saved_port" "$([[ -n ${saved_ipsec:-} ]] && printf true || printf false)" "$extra_dev"
             elif read_tunnel; then
-                auto_allow_ufw_tunnel "$interface" "$tunnel_mode" "$tunnel_remote" ""
+                extra_dev=''
+                if [[ $tunnel_mode == sit ]]; then extra_dev=$(sit_underlay_dev); fi
+                auto_allow_ufw_tunnel "$interface" "$tunnel_mode" "$tunnel_remote" "" false "$extra_dev"
             fi
             if [[ -s $ports_dir/$interface.rules ]]; then
                 auto_allow_ufw_ports
@@ -2532,7 +2616,7 @@ peer_setup_preview() {
 edit_tunnel() (
     (( EUID == 0 )) || die 'Run the dashboard with sudo to edit tunnels.'
     require_systemd
-    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec=''
     local staged='' backup='' rollback=false port_active=false speed_active=false index value answer fragment
     local -a labels=('Local endpoint' 'Peer endpoint' 'Kharej tunnel IPv4' 'Iran tunnel IPv4' 'MTU' 'Tunnel type (gre/vxlan/ipip/sit/erspan)')
     local -a settings args old_args
@@ -2691,7 +2775,7 @@ switch_tunnel_mode() (
                 gre)    alt_labels+=('GRE     (Standard IPv4/IPv6, 24B overhead)') ;;
                 vxlan)  alt_labels+=("VXLAN   (UDP port $default_vxlan_port, bypasses GRE blocks)") ;;
                 ipip)   alt_labels+=('IPIP    (Azumi core, 20B overhead, ttl 255)') ;;
-                sit)    alt_labels+=('SIT     (6to4 IPv6-over-IPv4, ttl 255)') ;;
+                sit)    alt_labels+=('SIT     (6to4 proto 41 + IPv4-over-IPv6, 60B)') ;;
                 erspan) alt_labels+=('ERSPAN  (ERSPAN / IP6ERSPAN L2-over-GRE)') ;;
             esac
         done
@@ -2715,7 +2799,7 @@ switch_tunnel_mode() (
             args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" ipip)
             ;;
         sit)
-            target_desc='SIT (6to4 IPv6-over-IPv4, ttl 255)'
+            target_desc='SIT (6to4 proto 41 + IPv4-over-IPv6)'
             args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" sit)
             ;;
         erspan)
@@ -2921,7 +3005,7 @@ configure() {
             'GRE     - Standard IPv4/IPv6 tunnel (24B overhead)'
             'VXLAN   - UDP tunnel, bypasses GRE blocks (custom UDP port)'
             'IPIP    - Lightweight Azumi core (20B overhead, ttl 255)'
-            'SIT     - 6to4 IPv6-over-IPv4 tunnel (20B overhead, ttl 255)'
+            'SIT     - 6to4 proto 41 + IPv4-over-IPv6 (60B overhead)'
             'ERSPAN  - ERSPAN / IP6ERSPAN L2-over-GRE tunnel'
         )
         if ! read_saved_tunnel "$unit_file"; then
@@ -3663,21 +3747,9 @@ server_network_info() {
 }
 
 sample_dashboard_ping() {
-    local device=$1 address=$2 mode=${3-} fam=-4 result='Unavailable' output code
+    local device=$1 address=$2 result='Unavailable' output code
     local pattern='=[[:space:]]*[0-9.]+/([0-9.]+)/'
-    if [[ $mode == SIT* ]]; then
-        local peer6=''
-        if peer6=$(
-            if [[ $device != gre-tunnel && $device == gre-iran* ]]; then
-                select_peer "${device#gre-iran}"
-            fi
-            sit_peer_ipv6
-        ) && [[ -n $peer6 ]]; then
-            address=$peer6
-            fam=-6
-        fi
-    fi
-    if output=$(LC_ALL=C timeout -k 1s 2s ping "$fam" -n -q -c 1 -W 1 -I "$device" "$address" 2>/dev/null); then
+    if output=$(LC_ALL=C timeout -k 1s 2s ping -4 -n -q -c 1 -W 1 -I "$device" "$address" 2>/dev/null); then
         if [[ $output =~ $pattern ]]; then result="${BASH_REMATCH[1]} ms"; fi
     else
         code=$?
