@@ -15,6 +15,8 @@ systemd_conf_dir=/etc/systemd/system.conf.d
 swap_file=/swapfile-gre-tunnel
 fstab_file=/etc/fstab
 dns_config=/etc/systemd/resolved.conf.d/90-gre-tunnel-dns.conf
+resolv_file=/etc/resolv.conf
+resolv_backup=/etc/gre-tunnel/resolv.conf.backup
 ports_dir=/etc/gre-tunnel/ports
 names_dir=/etc/gre-tunnel/names
 traffic_dir=/var/lib/gre-tunnel/traffic
@@ -3389,17 +3391,64 @@ optimize_server() (
     return "$result"
 )
 
+dns_backend() {
+    local target=''
+    if command -v systemctl >/dev/null && command -v resolvectl >/dev/null &&
+        systemctl is-active --quiet systemd-resolved.service 2>/dev/null; then
+        target=$(realpath -e "$resolv_file" 2>/dev/null || true)
+        if [[ $target == /run/systemd/resolve/stub-resolv.conf || $target == /run/systemd/resolve/resolv.conf ]]; then
+            printf 'resolved\n'
+            return 0
+        fi
+    fi
+    if [[ -f $resolv_file || ! -e $resolv_file ]]; then
+        printf 'resolvconf\n'
+        return 0
+    fi
+    return 1
+}
+
 require_dns_resolver() {
-    require_systemd
-    command -v resolvectl >/dev/null && systemctl is-active --quiet systemd-resolved.service ||
-        die 'DNS settings require an active systemd-resolved service.'
-    [[ $(realpath -e /etc/resolv.conf 2>/dev/null) == /run/systemd/resolve/stub-resolv.conf ]] ||
-        die 'This server uses a different DNS setup. Use its network manager to change DNS.'
+    dns_backend >/dev/null || die 'Could not determine how DNS is configured on this server.'
+}
+
+show_current_dns() {
+    local backend
+    backend=$(dns_backend) || return 1
+    if [[ $backend == resolved ]]; then
+        resolvectl dns
+    else
+        printf 'Mode: direct %s (systemd-resolved is inactive)\n' "$resolv_file"
+        if [[ -r $resolv_file ]]; then
+            local servers
+            servers=$(awk '/^[[:space:]]*nameserver[[:space:]]+/ { printf "%s%s", sep, $2; sep = ", " }' "$resolv_file")
+            printf 'Nameservers: %s\n' "${servers:-None}"
+        else
+            printf 'Nameservers: None\n'
+        fi
+    fi
+}
+
+test_current_dns() {
+    local backend
+    backend=$(dns_backend) || die 'Could not determine how DNS is configured on this server.'
+    if [[ $backend == resolved ]]; then
+        timeout 12s resolvectl query example.com
+    elif command -v getent >/dev/null; then
+        timeout 12s getent ahosts example.com | head -n 4
+    elif command -v dig >/dev/null; then
+        timeout 12s dig +short example.com | grep -q .
+    elif command -v nslookup >/dev/null; then
+        timeout 12s nslookup example.com
+    else
+        die 'Install libc-bin (getent) or dnsutils to test DNS.'
+    fi
 }
 
 change_dns() (
-    local provider=$1 addresses='' staged='' backup='' configured
-    require_dns_resolver
+    local provider=$1 addresses='' staged='' backup='' configured backend addr
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to change DNS settings.'
+    backend=$(dns_backend) || die 'Could not determine how DNS is configured on this server.'
     lock_changes /run/gre-tunnel-dns.lock || die 'Could not lock DNS settings.'
     case $provider in
         Quad9) addresses='9.9.9.9 149.112.112.112' ;;
@@ -3408,42 +3457,86 @@ change_dns() (
         restore) ;;
         *) die 'Unknown DNS preset.' ;;
     esac
-    if [[ -e $dns_config || -L $dns_config ]]; then
-        managed_file "$dns_config" || die "The DNS drop-in is managed outside this script: $dns_config"
-    elif [[ $provider == restore ]]; then
-        printf 'No DNS override to remove.\n'
+
+    if [[ $backend == resolved ]]; then
+        if [[ -e $dns_config || -L $dns_config ]]; then
+            managed_file "$dns_config" || die "The DNS drop-in is managed outside this script: $dns_config"
+        elif [[ $provider == restore ]]; then
+            printf 'No DNS override to remove.\n'
+            return 0
+        fi
+        trap 'if [[ -n $staged ]]; then rm -f -- "$staged"; fi; if [[ -n $backup ]]; then rm -f -- "$backup"; fi' EXIT
+        if [[ -f $dns_config ]]; then
+            backup=$(mktemp -- "$dns_config.backup.XXXXXX") || die 'Could not prepare a DNS backup.'
+            cp -p -- "$dns_config" "$backup" || die 'Could not back up DNS settings.'
+        fi
+        if [[ $provider == restore ]]; then
+            rm -- "$dns_config" || die 'Could not remove the DNS override.'
+        else
+            mkdir -p -- "${dns_config%/*}" || die 'Could not create the resolver drop-in directory.'
+            staged=$(mktemp -- "$dns_config.new.XXXXXX") || die 'Could not stage DNS settings.'
+            printf '%s\n# Provider: %s\n[Resolve]\nDNS=\nDNS=%s\nDomains=~.\n' "$unit_marker" "$provider" "$addresses" > "$staged" &&
+                chmod 0644 -- "$staged" && mv -fT -- "$staged" "$dns_config" || die 'Could not save DNS settings.'
+        fi
+        if systemctl restart systemd-resolved.service &&
+           { [[ $provider == restore ]] ||
+             { configured=$(resolvectl dns) && [[ $configured == "Global: $addresses" || $configured == "Global: $addresses"$'\n'* ]]; }; } &&
+           timeout 12s resolvectl query example.com; then
+            printf 'DNS setting applied and lookup passed.\n'
+            return 0
+        fi
+        if [[ -n $backup ]]; then
+            if ! mv -fT -- "$backup" "$dns_config"; then
+                printf 'DNS backup retained at %s\n' "$backup" >&2
+                backup=''
+                die 'Could not restore the previous DNS file.'
+            fi
+        else
+            rm -f -- "$dns_config" || die 'Could not remove the failed DNS override.'
+        fi
+        systemctl restart systemd-resolved.service || die 'Previous DNS files restored. The resolver could not restart.'
+        die 'The DNS check failed. Previous DNS settings restored.'
+    fi
+
+    # Direct /etc/resolv.conf mode (servers without active systemd-resolved)
+    trap 'if [[ -n $staged ]]; then rm -f -- "$staged"; fi; if [[ -n $backup ]]; then rm -f -- "$backup"; fi' EXIT
+    if [[ $provider == restore ]]; then
+        if [[ ! -f $resolv_backup ]]; then
+            printf 'No saved DNS backup to restore (%s).\n' "$resolv_backup"
+            return 0
+        fi
+        cp -p -- "$resolv_backup" "$resolv_file" || die "Could not restore $resolv_file (check if it is immutable with lsattr)."
+        rm -f -- "$resolv_backup" || true
+        printf 'Previous %s restored.\n' "$resolv_file"
         return 0
     fi
-    trap 'if [[ -n $staged ]]; then rm -f -- "$staged"; fi; if [[ -n $backup ]]; then rm -f -- "$backup"; fi' EXIT
-    if [[ -f $dns_config ]]; then
-        backup=$(mktemp -- "$dns_config.backup.XXXXXX") || die 'Could not prepare a DNS backup.'
-        cp -p -- "$dns_config" "$backup" || die 'Could not back up DNS settings.'
+
+    if [[ -f $resolv_file ]]; then
+        backup=$(mktemp -- "${resolv_file}.backup.XXXXXX") || die 'Could not prepare a DNS backup.'
+        cp -p -- "$resolv_file" "$backup" || die 'Could not back up current DNS settings.'
+        if [[ ! -f $resolv_backup ]] && ! managed_file "$resolv_file"; then
+            install -d -m 0755 -- "${resolv_backup%/*}" || die "Could not create ${resolv_backup%/*}."
+            cp -p -- "$resolv_file" "$resolv_backup" || die "Could not save original DNS backup to $resolv_backup."
+        fi
     fi
-    if [[ $provider == restore ]]; then
-        rm -- "$dns_config" || die 'Could not remove the DNS override.'
-    else
-        mkdir -p -- "${dns_config%/*}" || die 'Could not create the resolver drop-in directory.'
-        staged=$(mktemp -- "$dns_config.new.XXXXXX") || die 'Could not stage DNS settings.'
-        printf '%s\n# Provider: %s\n[Resolve]\nDNS=\nDNS=%s\nDomains=~.\n' "$unit_marker" "$provider" "$addresses" > "$staged" &&
-            chmod 0644 -- "$staged" && mv -fT -- "$staged" "$dns_config" || die 'Could not save DNS settings.'
+
+    staged=$(mktemp -- "${resolv_file}.new.XXXXXX") || die 'Could not stage DNS settings.'
+    {
+        printf '%s\n# Provider: %s\n' "$unit_marker" "$provider"
+        for addr in $addresses; do
+            printf 'nameserver %s\n' "$addr"
+        done
+    } > "$staged" && chmod 0644 -- "$staged" || die 'Could not write DNS settings.'
+    if ! cp -- "$staged" "$resolv_file" 2>/dev/null; then
+        die "Could not write $resolv_file (it may be immutable; check with: lsattr $resolv_file)."
     fi
-    if systemctl restart systemd-resolved.service &&
-       { [[ $provider == restore ]] ||
-         { configured=$(resolvectl dns) && [[ $configured == "Global: $addresses" || $configured == "Global: $addresses"$'\n'* ]]; }; } &&
-       timeout 12s resolvectl query example.com; then
-        printf 'DNS setting applied and lookup passed.\n'
+    if test_current_dns; then
+        printf 'DNS setting applied to %s and lookup passed.\n' "$resolv_file"
         return 0
     fi
     if [[ -n $backup ]]; then
-        if ! mv -fT -- "$backup" "$dns_config"; then
-            printf 'DNS backup retained at %s\n' "$backup" >&2
-            backup=''
-            die 'Could not restore the previous DNS file.'
-        fi
-    else
-        rm -f -- "$dns_config" || die 'Could not remove the failed DNS override.'
+        cp -p -- "$backup" "$resolv_file" 2>/dev/null || die "Could not restore $resolv_file. Backup is at $backup."
     fi
-    systemctl restart systemd-resolved.service || die 'Previous DNS files restored. The resolver could not restart.'
     die 'The DNS check failed. Previous DNS settings restored.'
 )
 
@@ -3507,7 +3600,7 @@ dns_menu() {
     require_dns_resolver
     while true; do
         printf '\nDNS settings  /  %s\n' "${HOSTNAME:-Unknown}"
-        resolvectl dns || return 1
+        show_current_dns || return 1
         dns_speed_test || true
         cat <<'EOF'
 
@@ -3524,7 +3617,7 @@ EOF
             1) provider=Quad9; break ;;
             2) provider=Cloudflare; break ;;
             3) provider=Google; break ;;
-            4) timeout 12s resolvectl query example.com; return $? ;;
+            4) test_current_dns; return $? ;;
             5) provider=restore; break ;;
             6) continue ;;
             0|'') return 0 ;;
@@ -4175,29 +4268,34 @@ EOF
             7) choice=optimize-server ;;
             m)
                 printf '\n%s\n' "$(ui_text heading 'More actions')"
+                printf ' %s\n' "$(ui_text muted 'Server settings')"
                 cat <<'EOF'
   1  Bandwidth
   2  IP forwarding
-  3  Benchmark (Bench.sh)
-  4  Cloudflare WARP (warp-yg)
-  5  DNS settings
-  6  LightKnightBBR
-  7  Media IP Check
-  8  Disk & log cleaner
-  9  IPv6 on/off
+  3  DNS settings
+  4  IPv6 on/off
+  5  Disk & log cleaner
+EOF
+                printf ' %s\n' "$(ui_text muted 'External scripts')"
+                cat <<'EOF'
+  6  Benchmark (Bench.sh)
+  7  Cloudflare WARP (warp-yg)
+  8  LightKnightBBR
+  9  Media IP Check
+
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
                 case ${choice,,} in
                     1) choice=bandwidth ;;
                     2) choice=forwarding ;;
-                    3) choice=benchmark ;;
-                    4) choice=cf-warp ;;
-                    5) choice=dns ;;
-                    6) choice=lightknight-bbr ;;
-                    7) choice=media-ip-check ;;
-                    8) choice=clean-disk ;;
-                    9) choice=ipv6 ;;
+                    3) choice=dns ;;
+                    4) choice=ipv6 ;;
+                    5) choice=clean-disk ;;
+                    6) choice=benchmark ;;
+                    7) choice=cf-warp ;;
+                    8) choice=lightknight-bbr ;;
+                    9) choice=media-ip-check ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
