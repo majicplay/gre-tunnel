@@ -1885,7 +1885,7 @@ IPAddressAllow=$tunnel_peer_ipv4/32
 WantedBy=$service
 EOF
     chmod 0644 "$temp" && mv -fT -- "$temp" "$speed_unit_file" || die 'Could not save the speed listener service.'
-    systemctl daemon-reload && systemctl enable --now "$speed_service" || die 'Could not start the speed listener service.'
+    systemctl daemon-reload && systemctl enable --now "$speed_service" >/dev/null 2>&1 || die 'Could not start the speed listener service.'
     printf 'Automatic speed listener enabled on %s:%s.\n' "$tunnel_ipv4" "$speed_port"
 )
 
@@ -2474,7 +2474,14 @@ install_service() (
     fi
     lock_changes /run/gre-tunnel-service.lock
     require_systemd
-    local fragment script_tmp='' unit_tmp='' peer_option='' speed_ready=true
+    local fragment script_tmp='' unit_tmp='' peer_option='' speed_ready=true up_out=''
+    local ui_color='' edge mode_label extra_info='' mtu_live='' speed_status='Not installed (install iperf3)'
+    local ping_ok=false ping_out='' ping_ms='' ping_status='Waiting for peer' erspan_k=100
+    local tunnel_mode='' tunnel_local='' tunnel_remote='' tunnel_ipv4='' tunnel_peer_ipv4=''
+    local saved_role='' saved_local='' saved_remote='' saved_a='' saved_b='' saved_mtu='' saved_type='' saved_vni='' saved_port='' saved_a6='' saved_b6='' saved_ipsec=''
+    local rtt_pattern='=[[:space:]]*[0-9.]+/([0-9.]+)/'
+
+    ui_terminal_style
     fragment=$(systemctl show --property=FragmentPath --value "$service" 2>/dev/null) || fragment=''
     if [[ -e $unit_file || -L $unit_file || -n $fragment ]]; then
         [[ -z $fragment || $fragment == "$unit_file" ]] && managed_file || die "$service is managed outside this script."
@@ -2485,9 +2492,13 @@ install_service() (
     fi
     if [[ $peer_number != legacy ]]; then
         peer_option=" --peer $peer_number"
+        erspan_k=$((100 + peer_number))
     fi
-    # Reuse the normal setup path to validate the arguments and check the live tunnel.
-    (up "$@")
+    # Reuse the normal setup path to validate the arguments and create the live tunnel.
+    if ! up_out=$(up "$@" 2>&1); then
+        printf '%s\n' "$up_out" >&2
+        return 1
+    fi
 
     trap 'rm -f -- "$script_tmp" "$unit_tmp"' EXIT
     install -d -m 0755 -- "${installed_script%/*}"
@@ -2518,28 +2529,88 @@ EOF
     mv -fT -- "$script_tmp" "$installed_script"
     mv -fT -- "$unit_tmp" "$unit_file"
     systemctl daemon-reload
-    systemctl enable --now "$service"
-    printf '%s is enabled at boot.\n' "$service"
+    systemctl enable --now "$service" >/dev/null 2>&1 || die "Could not enable or start $service."
+
+    read_tunnel || true
+    read_saved_tunnel "$unit_file" || true
+    mtu_live=$(link_mtu "$interface" 2>/dev/null || printf '%s' "${saved_mtu:-auto}")
+
     if command -v iperf3 >/dev/null; then
-        if ! install_speed_service "$peer_option"; then
-            printf 'Tunnel saved. The automatic speed listener needs attention before speed tests.\n' >&2
+        if install_speed_service "$peer_option" >/dev/null 2>&1; then
+            speed_status="Ready (${tunnel_ipv4:-$saved_a}:$speed_port)"
+        else
+            speed_status='Needs attention'
             speed_ready=false
         fi
     else
-        remove_speed_service
+        remove_speed_service >/dev/null 2>&1 || true
     fi
     ensure_auto_defaults >/dev/null 2>&1 || true
-    if [[ $peer_number != legacy ]]; then
-        printf 'Use tunnel number %s on the other server.\n' "$peer_number"
-    fi
-    if (test_tunnel); then
-        if [[ $ask_ports == true && -t 0 ]]; then
-            offer_port_forwarding
+
+    # Quick connectivity probe (clean single-line status instead of verbose ping dump)
+    if [[ -n ${tunnel_peer_ipv4:-} ]] && command -v ping >/dev/null; then
+        if ping_out=$(LC_ALL=C ping -n -q -4 -I "$interface" -c 2 -W 1 "$tunnel_peer_ipv4" 2>/dev/null); then
+            ping_ok=true
+            if [[ $ping_out =~ $rtt_pattern ]]; then
+                ping_ms="${BASH_REMATCH[1]} ms"
+                ping_status="Connected ($ping_ms)"
+            else
+                ping_status='Connected'
+            fi
         fi
-    else
-        printf 'Setup is saved. You can retry the ping test from the dashboard.\n'
     fi
+
+    case ${tunnel_mode:-${saved_type:-gre}} in
+        vxlan)
+            mode_label='VXLAN'
+            extra_info="VNI ${saved_vni:-$default_vni}, UDP ${saved_port:-$default_vxlan_port}"
+            ;;
+        ipip|ip6tnl) mode_label='IPIP' ;;
+        sit)
+            mode_label='SIT'
+            extra_info="underlay $(sit_underlay_dev), proto 41"
+            ;;
+        erspan|ip6erspan)
+            mode_label='ERSPAN'
+            extra_info="key $erspan_k, v1"
+            ;;
+        *) mode_label='GRE' ;;
+    esac
+    if [[ -n ${saved_ipsec:-} ]]; then
+        mode_label+='+IPsec'
+    fi
+
+    edge=$(ui_text heading '|')
+    printf '\n  %s\n' "$(ui_text heading "+-- Tunnel #$peer_number Setup Complete --------------------")"
+    printf '  %s  %-13s %s%s\n' "$edge" 'Mode' "$(ui_text mode "$mode_label")" "${extra_info:+ $(ui_text muted "($extra_info)")}"
+    printf '  %s  %-13s %s -> %s\n' "$edge" 'Endpoints' "${tunnel_local:-$saved_local}" "${tunnel_remote:-$saved_remote}"
+    printf '  %s  %-13s %s -> %s\n' "$edge" 'Tunnel IPv4' "${tunnel_ipv4:-$saved_a}" "${tunnel_peer_ipv4:-$saved_b}"
+    if [[ -n ${saved_a6:-} && -n ${saved_b6:-} ]]; then
+        case ${saved_role,,} in
+            a|kharej) printf '  %s  %-13s %s -> %s\n' "$edge" 'Tunnel IPv6' "$saved_a6" "$saved_b6" ;;
+            *) printf '  %s  %-13s %s -> %s\n' "$edge" 'Tunnel IPv6' "$saved_b6" "$saved_a6" ;;
+        esac
+    fi
+    printf '  %s  %-13s %s bytes %s\n' "$edge" 'MTU' "$mtu_live" "$(ui_text muted "(${saved_mtu:-auto})")"
+    printf '  %s  %-13s %s %s\n' "$edge" 'Boot service' "$(ui_text good 'Enabled')" "$(ui_text muted "($service)")"
+    if [[ $speed_ready == true && $speed_status == Ready* ]]; then
+        printf '  %s  %-13s %s\n' "$edge" 'Speed test' "$(ui_text good "$speed_status")"
+    else
+        printf '  %s  %-13s %s\n' "$edge" 'Speed test' "$(ui_text down "$speed_status")"
+    fi
+    if [[ $ping_ok == true ]]; then
+        printf '  %s  %-13s %s\n' "$edge" 'Ping' "$(ui_text good "$ping_status")"
+    else
+        printf '  %s  %-13s %s\n' "$edge" 'Ping' "$(ui_text down "$ping_status")"
+    fi
+    printf '  %s\n' "$(ui_text heading '+---------------------------------------------------')"
+
     peer_setup_preview || true
+
+    if [[ $ping_ok == true && $ask_ports == true && -t 0 ]]; then
+        printf '\n'
+        offer_port_forwarding
+    fi
     [[ $speed_ready == true ]]
 )
 
@@ -2597,7 +2668,9 @@ rename_tunnel() (
 
 peer_setup_preview() {
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec='' peer_role
+    local ui_color='' cmd_str=''
     local -a command=(sudo bash gre-tunnel.sh)
+    ui_terminal_style
     read_saved_tunnel "$unit_file" || die 'Install the tunnel as a boot service to preview the other end.'
     case ${saved_role,,} in
         a|kharej) peer_role=b ;;
@@ -2609,9 +2682,10 @@ peer_setup_preview() {
     if [[ $saved_type == vxlan ]]; then command+=(vxlan "$saved_vni" "$saved_port"); elif [[ $saved_type == ipip || $saved_type == sit || $saved_type == erspan ]]; then command+=("$saved_type"); fi
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then command+=(ipv6 "$saved_a6" "$saved_b6"); fi
     if [[ -n ${saved_ipsec:-} ]]; then command+=(ipsec "$saved_ipsec"); fi
-    printf '\nPeer setup preview\nRun on the other server from the directory containing gre-tunnel.sh.\n\n'
-    printf '%q ' "${command[@]}"
-    printf '\n'
+    printf -v cmd_str '%q ' "${command[@]}"
+    cmd_str=${cmd_str% }
+    printf '\n  %s %s\n' "$(ui_text heading 'Peer setup command')" "$(ui_text muted '(run on the other server):')"
+    printf '  %s\n\n' "$(ui_text good "$cmd_str")"
 }
 
 edit_tunnel() (
