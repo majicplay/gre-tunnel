@@ -10,6 +10,8 @@ unit_dir=/etc/systemd/system
 script_dir=/usr/local/lib/gre-tunnel
 net_dir=/sys/class/net
 sysctl_dir=/etc/sysctl.d
+limits_dir=/etc/security/limits.d
+systemd_conf_dir=/etc/systemd/system.conf.d
 dns_config=/etc/systemd/resolved.conf.d/90-gre-tunnel-dns.conf
 ports_dir=/etc/gre-tunnel/ports
 names_dir=/etc/gre-tunnel/names
@@ -47,6 +49,7 @@ Usage:
   sudo bash gre-tunnel.sh port-remove {tcp|udp|both} LISTEN_IPV4 PORT
   sudo bash gre-tunnel.sh forwarding [4|6]
   sudo bash gre-tunnel.sh bbr
+  sudo bash gre-tunnel.sh file-limit
   sudo bash gre-tunnel.sh auto-mtu
   sudo bash gre-tunnel.sh optimize-server
   sudo bash gre-tunnel.sh upgrade
@@ -507,6 +510,49 @@ enable_bbr() (
         mv -fT -- "$temp" "$config" || die 'Could not save BBR settings for reboot.'
     fi
     printf 'TCP BBR enabled (qdisc: %s) and saved for reboot.\n' "${current_qdisc:-unchanged}"
+)
+
+enable_file_limit() (
+    local target=100000 limits_file=$limits_dir/99-gre-tunnel-nofile.conf
+    local systemd_file=$systemd_conf_dir/99-gre-tunnel-nofile.conf
+    local temp_limits='' temp_systemd=''
+    lock_changes /run/gre-tunnel-limits.lock || die 'Could not lock open files limit settings.'
+    ulimit -n "$target" || die "Could not set ulimit -n $target."
+    if [[ -e $limits_file || -L $limits_file ]]; then
+        managed_file "$limits_file" || die "$limits_file is managed outside this script."
+    fi
+    trap 'rm -f -- "$temp_limits" "$temp_systemd"' EXIT
+    install -d -m 0755 -- "$limits_dir" || die "Could not create $limits_dir."
+    temp_limits=$(mktemp "${limits_file}.XXXXXX") || die 'Could not create the open files limit file.'
+    cat > "$temp_limits" <<EOF || die 'Could not write the open files limit file.'
+$unit_marker
+* soft nofile $target
+* hard nofile $target
+root soft nofile $target
+root hard nofile $target
+EOF
+    chmod 0644 "$temp_limits" || die 'Could not set open files limit file permissions.'
+    if ! cmp -s "$temp_limits" "$limits_file"; then
+        mv -fT -- "$temp_limits" "$limits_file" || die 'Could not save open files limit for reboot.'
+    fi
+    if command -v systemctl >/dev/null && systemctl show --property=Version --value >/dev/null 2>&1; then
+        if [[ -e $systemd_file || -L $systemd_file ]]; then
+            managed_file "$systemd_file" || die "$systemd_file is managed outside this script."
+        fi
+        install -d -m 0755 -- "$systemd_conf_dir" || die "Could not create $systemd_conf_dir."
+        temp_systemd=$(mktemp "${systemd_file}.XXXXXX") || die 'Could not create the systemd limit drop-in.'
+        cat > "$temp_systemd" <<EOF || die 'Could not write the systemd limit drop-in.'
+$unit_marker
+[Manager]
+DefaultLimitNOFILE=$target
+EOF
+        chmod 0644 "$temp_systemd" || die 'Could not set systemd limit drop-in permissions.'
+        if ! cmp -s "$temp_systemd" "$systemd_file"; then
+            mv -fT -- "$temp_systemd" "$systemd_file" || die 'Could not save systemd open files limit.'
+            systemctl daemon-reload || true
+        fi
+    fi
+    printf 'Open files limit (ulimit -n %s) set and saved for reboot.\n' "$target"
 )
 
 set_auto_mtu_one() (
@@ -2175,7 +2221,7 @@ server_network_info() {
     local response org city region country location='' pattern='^AS[0-9]+ [^[:cntrl:]]+$'
     local -a fields
     command -v curl >/dev/null || return 0
-    response=$(curl --fail --silent --connect-timeout 1 --max-time 2 --max-filesize 2048 https://ipinfo.io/json 2>/dev/null) || return 0
+    response=$(curl --fail --silent --connect-timeout 4 --max-time 4 --max-filesize 2048 https://ipinfo.io/json 2>/dev/null) || return 0
     mapfile -t fields < <(awk -F '"' '
         /^[[:blank:]]*"(org|city|region|country)"[[:blank:]]*:[[:blank:]]*"[^"\\]*"[[:blank:]]*,?[[:space:]]*$/ {
             if (length($4) <= 200 && $4 !~ /[[:cntrl:]]/) values[$2] = $4
@@ -2415,30 +2461,36 @@ update_server() {
 
 optimize_server() (
     (( EUID == 0 )) || die 'Run this command with sudo to optimize the server.'
-    local update_status='OK' bbr_status='OK' forward_status='OK' mtu_status='OK'
+    local update_status='OK' bbr_status='OK' forward_status='OK' limit_status='OK' mtu_status='OK'
     local result=0
 
     printf '\n=== Server Optimization ===\n'
 
-    printf '\n[1/4] Updating server packages...\n'
+    printf '\n[1/5] Updating server packages...\n'
     if ! (update_server); then
         update_status='Failed'
         result=1
     fi
 
-    printf '\n[2/4] Enabling TCP BBR...\n'
+    printf '\n[2/5] Enabling TCP BBR...\n'
     if ! (enable_bbr); then
         bbr_status='Failed'
         result=1
     fi
 
-    printf '\n[3/4] Enabling IP forwarding...\n'
+    printf '\n[3/5] Enabling IP forwarding...\n'
     if ! (enable_all_forwarding); then
         forward_status='Failed'
         result=1
     fi
 
-    printf '\n[4/4] Setting automatic tunnel MTU...\n'
+    printf '\n[4/5] Setting open files limit (ulimit -n 100000)...\n'
+    if ! (enable_file_limit); then
+        limit_status='Failed'
+        result=1
+    fi
+
+    printf '\n[5/5] Setting automatic tunnel MTU...\n'
     if ! (set_auto_mtu); then
         mtu_status='Failed'
         result=1
@@ -2448,6 +2500,7 @@ optimize_server() (
     printf '  %-18s %s\n' 'Server update' "$update_status"
     printf '  %-18s %s\n' 'TCP BBR' "$bbr_status"
     printf '  %-18s %s\n' 'IP forwarding' "$forward_status"
+    printf '  %-18s %s\n' 'Open files limit' "$limit_status"
     printf '  %-18s %s\n' 'Auto MTU' "$mtu_status"
 
     return "$result"
@@ -2816,7 +2869,8 @@ EOF
                 printf '  1. Update server packages (APT)\n'
                 printf '  2. Enable TCP BBR (fq + bbr)\n'
                 printf '  3. Enable IPv4 and IPv6 forwarding\n'
-                printf '  4. Set automatic MTU on managed tunnels\n'
+                printf '  4. Set open files limit (ulimit -n 100000)\n'
+                printf '  5. Set automatic MTU on managed tunnels\n'
                 read -r -p 'Start server optimization? [y/N] ' action || return 0
                 [[ ${action,,} == y || ${action,,} == yes ]] || continue
                 args=(optimize-server)
@@ -2916,6 +2970,7 @@ case ${1-} in
     _check-traffic-limit) check_traffic_limit ;;
     forwarding) shift; forwarding "$@" ;;
     bbr) enable_bbr ;;
+    file-limit) enable_file_limit ;;
     auto-mtu) set_auto_mtu ;;
     dns-menu) dns_menu ;;
     lightknight-bbr) lightknight_bbr ;;
