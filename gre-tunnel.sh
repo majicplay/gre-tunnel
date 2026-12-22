@@ -2539,6 +2539,7 @@ EOF
     else
         printf 'Setup is saved. You can retry the ping test from the dashboard.\n'
     fi
+    peer_setup_preview || true
     [[ $speed_ready == true ]]
 )
 
@@ -2595,7 +2596,7 @@ rename_tunnel() (
 )
 
 peer_setup_preview() {
-    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port peer_role
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec='' peer_role
     local -a command=(sudo bash gre-tunnel.sh)
     read_saved_tunnel "$unit_file" || die 'Install the tunnel as a boot service to preview the other end.'
     case ${saved_role,,} in
