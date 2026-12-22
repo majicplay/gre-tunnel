@@ -406,9 +406,9 @@ ensure_iperf3() {
     if command -v iperf3 >/dev/null 2>&1; then
         return 0
     fi
-    (( EUID == 0 )) || die 'The optional speed test requires iperf3. Run with sudo to install it.'
+    (( EUID == 0 )) || die 'The speed test requires iperf3. Run with sudo to install it.'
     if ! command -v apt-get >/dev/null 2>&1; then
-        die 'The optional speed test requires iperf3 on both servers.'
+        die 'The speed test requires iperf3 on both servers.'
     fi
     printf 'iperf3 not found; installing automatically via APT...\n'
     repair_apt
@@ -418,28 +418,33 @@ ensure_iperf3() {
     command -v iperf3 >/dev/null 2>&1 || die 'iperf3 installation finished, but binary was not found.'
 }
 
+speed_test_parse_mbps() {
+    awk '/\[SUM\]/ && /receiver/ { val = $(NF-2) } END { if (val != "") print val }' <<< "$1"
+}
+
 speed_test() {
     local direction=$1 tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
-    local -a bind_device=() mode_flags=()
-    local result options peer_route fallback_pid=''
+    local -a bind_device=() mode_flags=() omit_flags=()
+    local result options peer_route out_dl out_ul dl_mbps ul_mbps
     case $direction in
         listen|send) ;;
         receive) mode_flags=(-R) ;;
-        bidir|both) direction=bidir; mode_flags=(--bidir) ;;
+        bidir|both) direction=bidir ;;
         *) die 'Choose send, receive, or bidir.' ;;
     esac
     require_running_tunnel
     (( EUID == 0 )) || die 'Use sudo to bind the speed test to the tunnel.'
     ensure_iperf3
+    ensure_speed_listeners >/dev/null 2>&1 || true
     options=$(iperf3 --help 2>&1) || options=''
-    if [[ $direction == bidir && $options != *--bidir* ]]; then
-        die 'Installed iperf3 does not support --bidir (requires iperf3 3.7+).'
-    fi
     if [[ $options == *--bind-dev* ]]; then
         bind_device=(--bind-dev "$interface")
     elif [[ $direction != listen ]]; then
         peer_route=$(ip -o -4 route get "$tunnel_peer_ipv4" from "$tunnel_ipv4") || die 'The speed-test peer has no route.'
         [[ " $peer_route " == *" dev $interface "* ]] || die 'The speed-test route does not use the selected tunnel.'
+    fi
+    if [[ $options == *--omit* || $options == *"-O,"* ]]; then
+        omit_flags=(-O 2)
     fi
     if [[ $direction == listen ]]; then
         if managed_file "$speed_unit_file" && systemctl is-active --quiet "$speed_service"; then
@@ -458,23 +463,38 @@ speed_test() {
         fi
     fi
 
-    printf '\nSpeed test | %s | 10 seconds | peer %s\n' "$direction" "$tunnel_peer_ipv4"
-    if ! timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
-        -p "$speed_port" --connect-timeout 2500 -t 10 -f m "${mode_flags[@]}"; then
-        if [[ -t 0 ]] && ! { managed_file "$speed_unit_file" && systemctl is-active --quiet "$speed_service"; }; then
-            local listen_ans
-            printf 'Peer listener on %s:%s refused or timed out.\n' "$tunnel_peer_ipv4" "$speed_port"
-            read -r -p 'Start a temporary listener here and run the test from the peer, or retry once? [y/N] ' listen_ans || return 1
-            if [[ ${listen_ans,,} == y || ${listen_ans,,} == yes ]]; then
-                timeout -k 2 60 iperf3 -s -1 -B "$tunnel_ipv4" "${bind_device[@]}" -p "$speed_port" >/dev/null 2>&1 &
-                fallback_pid=$!
-                sleep 1
-                printf 'Temporary listener active on %s:%s for 60s. Run speed-test from the peer now.\n' "$tunnel_ipv4" "$speed_port"
-                wait "$fallback_pid" 2>/dev/null || true
-                return 0
-            fi
+    if [[ $direction == bidir ]]; then
+        printf '\nSpeed test | Download + Upload (4 parallel streams) | peer %s\n' "$tunnel_peer_ipv4"
+        printf '\n[1/2] Testing Download (peer -> this server)...\n'
+        if ! out_dl=$(timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
+            -p "$speed_port" --connect-timeout 3000 -P 4 "${omit_flags[@]}" -t 8 -f m -R 2>&1); then
+            printf '%s\n' "$out_dl" >&2
+            printf 'Download test failed. Update gre-tunnel.sh and open the dashboard on the peer (%s) so its speed listener starts on port %s.\n' "$tunnel_peer_ipv4" "$speed_port" >&2
+            return 1
         fi
-        printf 'Speed test failed. Check tunnel ping, firewall port %s, and that the peer has iperf3 running.\n' "$speed_port" >&2
+        dl_mbps=$(speed_test_parse_mbps "$out_dl")
+        printf '  Download: %s Mbits/sec\n' "${dl_mbps:-see output}"
+
+        printf '\n[2/2] Testing Upload (this server -> peer)...\n'
+        if ! out_ul=$(timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
+            -p "$speed_port" --connect-timeout 3000 -P 4 "${omit_flags[@]}" -t 8 -f m 2>&1); then
+            printf '%s\n' "$out_ul" >&2
+            printf 'Upload test failed. Check tunnel ping and peer speed listener on %s:%s.\n' "$tunnel_peer_ipv4" "$speed_port" >&2
+            return 1
+        fi
+        ul_mbps=$(speed_test_parse_mbps "$out_ul")
+        printf '  Upload  : %s Mbits/sec\n' "${ul_mbps:-see output}"
+
+        printf '\nSummary | %s <-> %s (4 streams)\n' "$tunnel_ipv4" "$tunnel_peer_ipv4"
+        printf '  Download : %s Mbits/sec\n' "${dl_mbps:-Unavailable}"
+        printf '  Upload   : %s Mbits/sec\n' "${ul_mbps:-Unavailable}"
+        return 0
+    fi
+
+    printf '\nSpeed test | %s (4 parallel streams) | 8 seconds | peer %s\n' "$direction" "$tunnel_peer_ipv4"
+    if ! timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
+        -p "$speed_port" --connect-timeout 3000 -P 4 "${omit_flags[@]}" -t 8 -f m "${mode_flags[@]}"; then
+        printf 'Speed test failed. Update gre-tunnel.sh and open the dashboard on the peer (%s) so its speed listener starts on port %s.\n' "$tunnel_peer_ipv4" "$speed_port" >&2
         return 1
     fi
 }
@@ -1444,7 +1464,7 @@ PartOf=$service
 
 [Service]
 Type=exec
-ExecCondition=/bin/bash -c 'command -v iperf3 >/dev/null || apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y iperf3'
+ExecCondition=/bin/bash -c 'command -v iperf3 >/dev/null'
 ExecStart=/bin/bash $installed_script$peer_option _speed-server
 Restart=on-failure
 RestartSec=2s
@@ -2016,17 +2036,14 @@ EOF
     systemctl daemon-reload
     systemctl enable --now "$service"
     printf '%s is enabled at boot.\n' "$service"
-    case ${1,,} in
-        b|iran)
-            if ! command -v iperf3 >/dev/null; then
-                remove_speed_service
-            elif ! install_speed_service "$peer_option"; then
-                printf 'Tunnel saved. The automatic speed listener needs attention before speed tests.\n' >&2
-                speed_ready=false
-            fi
-            ;;
-        a|kharej) remove_speed_service ;;
-    esac
+    if command -v iperf3 >/dev/null; then
+        if ! install_speed_service "$peer_option"; then
+            printf 'Tunnel saved. The automatic speed listener needs attention before speed tests.\n' >&2
+            speed_ready=false
+        fi
+    else
+        remove_speed_service
+    fi
     ensure_auto_defaults >/dev/null 2>&1 || true
     if [[ $peer_number != legacy ]]; then
         printf 'Use tunnel number %s on the other server.\n' "$peer_number"
@@ -4013,7 +4030,29 @@ ensure_auto_defaults() (
     if compgen -G "$ports_dir/*.rules" >/dev/null 2>&1; then
         ensure_nftables_enabled
     fi
+    ensure_speed_listeners || true
     auto_fix_ip_if_needed || true
+)
+
+ensure_speed_listeners() (
+    (( EUID == 0 )) || return 0
+    command -v iperf3 >/dev/null 2>&1 || return 0
+    command -v systemctl >/dev/null 2>&1 && systemctl show --property=Version --value >/dev/null 2>&1 || return 0
+    local number peer_option
+    for number in $(list_tunnels); do
+        (
+            peer_option=''
+            if [[ $number != legacy ]]; then
+                select_peer "$number"
+                peer_option=" --peer $number"
+            fi
+            managed_file "$unit_file" || exit 0
+            [[ -f $installed_script ]] || exit 0
+            if ! { managed_file "$speed_unit_file" && systemctl is-enabled --quiet "$speed_service" 2>/dev/null && systemctl is-active --quiet "$speed_service" 2>/dev/null; }; then
+                install_speed_service "$peer_option" >/dev/null 2>&1 || true
+            fi
+        ) || true
+    done
 )
 
 fix_ip_one() (
