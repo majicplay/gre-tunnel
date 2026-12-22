@@ -816,16 +816,14 @@ ipv6_command() {
 }
 
 ipv6_menu() {
-    local choice answer state
+    local choice answer state ui_selected_key=''
     state=$(ipv6_state)
     printf '\nIPv6 settings  /  %s\n  Status: %s\n' "${HOSTNAME:-Unknown}" "$state"
-    cat <<'EOF'
-
-  1  Enable IPv6 (On)
-  2  Disable IPv6 (Off)
-  0  Back
-EOF
-    read -r -p 'Select: ' choice || return 0
+    ui_menu_select 'IPv6 options' \
+        '1:Enable IPv6 (On)' \
+        '2:Disable IPv6 (Off)' \
+        '0:Back' || return 0
+    choice=$ui_selected_key
     case $choice in
         1) set_ipv6 on ;;
         2)
@@ -1144,21 +1142,19 @@ swap_command() {
 }
 
 swap_menu() {
-    local choice size
+    local choice size ui_selected_key=''
     printf '\nAuto Swap  /  %s\n' "${HOSTNAME:-Unknown}"
     if command -v swapon >/dev/null && [[ -n $(swapon --show --noheadings 2>/dev/null || true) ]]; then
         swapon --show
     else
         printf '  Swap: None active\n'
     fi
-    cat <<'EOF'
-
-  1  Auto create swap (recommended: 1-2 GB)
-  2  Create custom size swap (MB)
-  3  Remove managed swap
-  0  Back
-EOF
-    read -r -p 'Select: ' choice || return 0
+    ui_menu_select 'Swap options' \
+        '1:Auto create swap (recommended: 1-2 GB)' \
+        '2:Create custom size swap (MB)' \
+        '3:Remove managed swap' \
+        '0:Back' || return 0
+    choice=$ui_selected_key
     case $choice in
         1) setup_swap auto ;;
         2)
@@ -2415,7 +2411,7 @@ ports_menu() {
         ports_list
         return
     fi
-    local choice number rule answer verb proto address public_port peer_port rule_state
+    local choice number rule answer verb proto address public_port peer_port rule_state ui_selected_key=''
     local -a rules
     while true; do
         rules=()
@@ -2423,8 +2419,15 @@ ports_menu() {
             mapfile -t rules < "$ports_dir/$interface.rules"
         fi
         ports_list --snapshot "${rules[@]}"
-        printf '\n  1  Add ports          4  Refresh\n  2  Edit by number     5  Pause / resume by number\n  3  Remove by number   6  Undo last rule change\n  0  Back\n'
-        read -r -p 'Select: ' choice || return 0
+        ui_menu_select 'Port forwarding options' \
+            '1:Add ports' \
+            '2:Edit by number' \
+            '3:Remove by number' \
+            '4:Refresh' \
+            '5:Pause / resume by number' \
+            '6:Undo last rule change' \
+            '0:Back' || return 0
+        choice=$ui_selected_key
         case $choice in
             0) return 0 ;;
             1) prompt_port_rule add || true ;;
@@ -3624,12 +3627,18 @@ reset_traffic_display() (
 )
 
 traffic_limit_menu() {
-    local choice summary
+    local choice summary ui_selected_key=''
     while true; do
         summary=$(traffic_limit_summary "$interface")
         printf '\nTraffic limit / Tunnel #%s\n  %s\n' "$peer_number" "${summary:-No limit set}"
-        printf '\n  1  Set / edit limit     4  Start tunnel\n  2  Reset limit usage    5  Reset displayed totals\n  3  Remove limit         0  Back\n'
-        read -r -p 'Select: ' choice || return 0
+        ui_menu_select 'Traffic limit options' \
+            '1:Set / edit limit' \
+            '2:Reset limit usage' \
+            '3:Remove limit' \
+            '4:Start tunnel' \
+            '5:Reset displayed totals' \
+            '0:Back' || return 0
+        choice=$ui_selected_key
         case $choice in
             1) change_traffic_limit set || true ;;
             2) change_traffic_limit reset || true ;;
@@ -3642,26 +3651,67 @@ traffic_limit_menu() {
     done
 }
 
+dashboard_live_throughput() {
+    local device=$1 state=$2 rate_file='' rx tx now prev_rx prev_tx prev_time formatted
+    if [[ -n ${ping_dir:-} ]]; then
+        rate_file=$ping_dir/$device.rate
+    fi
+    if [[ $state != 'Link up' ]]; then
+        if [[ -n $rate_file ]]; then rm -f -- "$rate_file" 2>/dev/null || true; fi
+        printf '  %-9s %s\n' 'Live' "$(ui_text muted '-')"
+        return 0
+    fi
+    if ! IFS= read -r rx 2>/dev/null < "$net_dir/$device/statistics/rx_bytes" ||
+       ! IFS= read -r tx 2>/dev/null < "$net_dir/$device/statistics/tx_bytes" ||
+       ! read -r now _ 2>/dev/null < /proc/uptime ||
+       [[ ! $rx =~ ^[0-9]+$ || ! $tx =~ ^[0-9]+$ ]]; then
+        printf '  %-9s %s\n' 'Live' "$(ui_text muted 'Unavailable')"
+        return 0
+    fi
+    if [[ -n $rate_file && -f $rate_file ]] &&
+       read -r prev_rx prev_tx prev_time 2>/dev/null < "$rate_file" &&
+       [[ $prev_rx =~ ^[0-9]+$ && $prev_tx =~ ^[0-9]+$ && -n $prev_time ]]; then
+        printf '%s %s %s\n' "$rx" "$tx" "$now" > "$rate_file" 2>/dev/null || true
+        if (( rx >= prev_rx && tx >= prev_tx )); then
+            formatted=$(LC_ALL=C awk -v drx="$((rx - prev_rx))" -v dtx="$((tx - prev_tx))" -v t0="$prev_time" -v t1="$now" '
+                function fmt_rate(bps) {
+                    if (bps >= 1000000000) return sprintf("%.2f Gbps", bps / 1000000000)
+                    if (bps >= 1000000)    return sprintf("%.2f Mbps", bps / 1000000)
+                    if (bps >= 1000)       return sprintf("%.1f kbps", bps / 1000)
+                    return sprintf("%.0f bps", bps)
+                }
+                BEGIN {
+                    dt = t1 - t0
+                    if (dt <= 0.05) exit 1
+                    printf "RX %s / TX %s", fmt_rate(drx * 8 / dt), fmt_rate(dtx * 8 / dt)
+                }
+            ' 2>/dev/null || true)
+            if [[ -n $formatted ]]; then
+                printf '  %-9s %s\n' 'Live' "$(ui_text good "$formatted")"
+                return 0
+            fi
+        fi
+    elif [[ -n $rate_file ]]; then
+        printf '%s %s %s\n' "$rx" "$tx" "$now" > "$rate_file" 2>/dev/null || true
+    fi
+    printf '  %-9s %s\n' 'Live' "$(ui_text muted 'Sampling...')"
+}
+
 dashboard_traffic() {
-    local file=$traffic_dir/$1 day day_rx=0 day_tx=0 month_rx=0 month_tx=0
+    local file=$traffic_dir/$1 day month_rx=0 month_tx=0
     local epoch offset_rx offset_tx
     local -a traffic_state=()
     if [[ ! -f $file ]] || ! read_traffic_state "$file" 2>/dev/null; then
-        printf '  %-9s %s\n  %-9s %s\n' 'Today' 'No samples' 'Month' 'No samples'
+        printf '  %-9s %s\n' 'Month' 'No samples'
         return
     fi
     printf -v day '%(%F)T' -1
-    if [[ $day == "${traffic_state[2]}" ]]; then day_rx=${traffic_state[5]} day_tx=${traffic_state[6]}; fi
     if [[ ${day%-*} == "${traffic_state[2]%-*}" ]]; then month_rx=${traffic_state[7]} month_tx=${traffic_state[8]}; fi
-    if [[ -f $file.daily-display ]] && read -r epoch offset_rx offset_tx 2>/dev/null < "$file.daily-display" &&
-        [[ $epoch == "$day" && $offset_rx =~ ^(0|[1-9][0-9]{0,17})$ && $offset_tx =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
-        day_rx=$((day_rx > offset_rx ? day_rx - offset_rx : 0)) day_tx=$((day_tx > offset_tx ? day_tx - offset_tx : 0))
-    fi
     if [[ -f $file.monthly-display ]] && read -r epoch offset_rx offset_tx 2>/dev/null < "$file.monthly-display" &&
         [[ $epoch == "${day%-*}" && $offset_rx =~ ^(0|[1-9][0-9]{0,17})$ && $offset_tx =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
         month_rx=$((month_rx > offset_rx ? month_rx - offset_rx : 0)) month_tx=$((month_tx > offset_tx ? month_tx - offset_tx : 0))
     fi
-    LC_ALL=C awk -v dr="$day_rx" -v dt="$day_tx" -v mr="$month_rx" -v mt="$month_tx" '
+    LC_ALL=C awk -v mr="$month_rx" -v mt="$month_tx" '
         function size(bytes, unit) {
             unit = 1
             while (bytes >= 1024 && unit < 5) { bytes /= 1024; unit++ }
@@ -3669,7 +3719,6 @@ dashboard_traffic() {
         }
         BEGIN {
             split("B KiB MiB GiB TiB", units, " ")
-            printf "  %-9s RX %s / TX %s\n", "Today", size(dr), size(dt)
             printf "  %-9s RX %s / TX %s\n", "Month", size(mr), size(mt)
         }
     '
@@ -4226,6 +4275,7 @@ dashboard() {
             printf '  %-9s %s\n  %-9s %s -> %s\n' \
                 'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
             dashboard_tunnel_activity "$device" "$result" "${ping_dir:+$ping_dir/$device.history}"
+            dashboard_live_throughput "$device" "$state"
             dashboard_traffic "$device"
             if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
         )
@@ -4546,23 +4596,21 @@ dns_speed_test() (
 )
 
 dns_menu() {
-    local choice provider
+    local choice provider ui_selected_key=''
     require_dns_resolver
     while true; do
         printf '\nDNS settings  /  %s\n' "${HOSTNAME:-Unknown}"
         show_current_dns || return 1
         dns_speed_test || true
-        cat <<'EOF'
-
-  1  Quad9       9.9.9.9 / 149.112.112.112  (malware blocking)
-  2  Cloudflare  1.1.1.1 / 1.0.0.1
-  3  Google      8.8.8.8 / 8.8.4.4
-  4  Test current DNS
-  5  Restore previous DNS setup
-  6  Re-run DNS speed test
-  0  Back
-EOF
-        read -r -p 'Select: ' choice || return 0
+        ui_menu_select 'DNS options' \
+            '1:Quad9 (9.9.9.9 / 149.112.112.112 - malware blocking)' \
+            '2:Cloudflare (1.1.1.1 / 1.0.0.1)' \
+            '3:Google (8.8.8.8 / 8.8.4.4)' \
+            '4:Test current DNS' \
+            '5:Restore previous DNS setup' \
+            '6:Re-run DNS speed test' \
+            '0:Back' || return 0
+        choice=$ui_selected_key
         case $choice in
             1) provider=Quad9; break ;;
             2) provider=Cloudflare; break ;;
@@ -4773,17 +4821,15 @@ auto_update_command() {
 }
 
 auto_update_menu() {
-    local choice state
+    local choice state ui_selected_key=''
     state=$(auto_update_state)
     printf '\nAuto-update timer  /  %s\n  Status: %s (period: 1 day)\n' "${HOSTNAME:-Unknown}" "$state"
-    cat <<'EOF'
-
-  1  Enable daily auto-update (every 1 day)
-  2  Disable auto-update
-  3  Check and update now
-  0  Back
-EOF
-    read -r -p 'Select: ' choice || return 0
+    ui_menu_select 'Auto-update options' \
+        '1:Enable daily auto-update (every 1 day)' \
+        '2:Disable auto-update' \
+        '3:Check and update now' \
+        '0:Back' || return 0
+    choice=$ui_selected_key
     case $choice in
         1) enable_auto_update ;;
         2) disable_auto_update ;;
@@ -4880,16 +4926,14 @@ shortcut_command() {
 }
 
 shortcut_menu() {
-    local choice state
+    local choice state ui_selected_key=''
     state=$(shortcut_state)
     printf '\nGlobal gre shortcut  /  %s\n  Status: %s (%s)\n' "${HOSTNAME:-Unknown}" "$state" "$shortcut_file"
-    cat <<'EOF'
-
-  1  Install global "gre" command
-  2  Remove global "gre" command
-  0  Back
-EOF
-    read -r -p 'Select: ' choice || return 0
+    ui_menu_select 'Shortcut options' \
+        '1:Install global "gre" command' \
+        '2:Remove global "gre" command' \
+        '0:Back' || return 0
+    choice=$ui_selected_key
     case $choice in
         1) install_shortcut ;;
         2) remove_shortcut ;;
@@ -5220,7 +5264,7 @@ dashboard_menu() (
         frame=$(dashboard "$network_info" "$columns" "${tunnels[@]}")
         if [[ $redraw == true ]]; then printf '\e[H\e[2J'; fi
         printf '%s\n' "$frame"
-        printf '\n%s %s\n' "$(ui_text heading Actions)" "$(ui_text muted '(Up/Down + Enter, or type 1-7 / M / 0)')"
+        printf '\n%s %s\n' "$(ui_text heading Actions)" "$(ui_text muted '(Up/Down + Enter | type 1-7 / M / 0 | R: Refresh | Q: Exit)')"
         if [[ $redraw == true ]]; then
             for ((idx=0; idx<act_count; idx++)); do
                 if (( idx == action_idx )); then
@@ -5280,6 +5324,17 @@ dashboard_menu() (
                         ;;
                     $'\x7f'|$'\b')
                         if [[ -n $pending ]]; then pending=${pending%?}; fi
+                        ;;
+                    r|R)
+                        if [[ -z $pending ]]; then
+                            break
+                        fi
+                        ;;
+                    q|Q)
+                        if [[ -z $pending ]]; then
+                            printf '\n'
+                            return 0
+                        fi
                         ;;
                     k|K)
                         if [[ -z $pending ]]; then
@@ -5365,7 +5420,8 @@ dashboard_menu() (
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
                 ;;
-            0) return ;;
+            r) continue ;;
+            0|q) return ;;
             *) notice='Choose an option from the menu.'; continue ;;
         esac
         case $choice in
@@ -5398,9 +5454,15 @@ dashboard_menu() (
             bandwidth) args=(bandwidth) ;;
             remove) args=(uninstall) ;;
             forwarding)
-                printf '\nServer-wide IP forwarding\n  IPv4 %s  |  IPv6 %s\n\n  1  Enable IPv4   2  Enable IPv6   0  Back\n' \
+                printf '\nServer-wide IP forwarding\n  IPv4 %s  |  IPv6 %s\n' \
                     "$(forwarding_state net.ipv4.ip_forward)" "$(forwarding_state net.ipv6.conf.all.forwarding)"
-                read -r -p 'Select: ' action || return 0
+                if ! ui_menu_select 'IP forwarding options' \
+                    '1:Enable IPv4 forwarding' \
+                    '2:Enable IPv6 forwarding' \
+                    '0:Back'; then
+                    continue
+                fi
+                action=$ui_selected_key
                 case $action in
                     1) args=(forwarding 4) ;;
                     2) args=(forwarding 6) ;;
