@@ -402,10 +402,26 @@ speed_server() {
     exec iperf3 -s -B "$tunnel_ipv4" "${bind_device[@]}" -p "$speed_port" "${limits[@]}"
 }
 
+ensure_iperf3() {
+    if command -v iperf3 >/dev/null 2>&1; then
+        return 0
+    fi
+    (( EUID == 0 )) || die 'The optional speed test requires iperf3. Run with sudo to install it.'
+    if ! command -v apt-get >/dev/null 2>&1; then
+        die 'The optional speed test requires iperf3 on both servers.'
+    fi
+    printf 'iperf3 not found; installing automatically via APT...\n'
+    repair_apt
+    DEBIAN_FRONTEND=noninteractive apt-get update &&
+        DEBIAN_FRONTEND=noninteractive apt-get install -y iperf3 ||
+        die 'Could not install iperf3 automatically.'
+    command -v iperf3 >/dev/null 2>&1 || die 'iperf3 installation finished, but binary was not found.'
+}
+
 speed_test() {
     local direction=$1 tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local -a bind_device=() mode_flags=()
-    local result options peer_route
+    local result options peer_route fallback_pid=''
     case $direction in
         listen|send) ;;
         receive) mode_flags=(-R) ;;
@@ -414,7 +430,7 @@ speed_test() {
     esac
     require_running_tunnel
     (( EUID == 0 )) || die 'Use sudo to bind the speed test to the tunnel.'
-    command -v iperf3 >/dev/null || die 'The optional speed test requires iperf3 on both servers.'
+    ensure_iperf3
     options=$(iperf3 --help 2>&1) || options=''
     if [[ $direction == bidir && $options != *--bidir* ]]; then
         die 'Installed iperf3 does not support --bidir (requires iperf3 3.7+).'
@@ -445,7 +461,20 @@ speed_test() {
     printf '\nSpeed test | %s | 10 seconds | peer %s\n' "$direction" "$tunnel_peer_ipv4"
     if ! timeout -k 2 25 iperf3 -c "$tunnel_peer_ipv4" -B "$tunnel_ipv4" "${bind_device[@]}" \
         -p "$speed_port" --connect-timeout 2500 -t 10 -f m "${mode_flags[@]}"; then
-        printf 'Speed test failed. Check tunnel ping and that Iran is running the updated setup (with iperf3).\n' >&2
+        if [[ -t 0 ]] && ! { managed_file "$speed_unit_file" && systemctl is-active --quiet "$speed_service"; }; then
+            local listen_ans
+            printf 'Peer listener on %s:%s refused or timed out.\n' "$tunnel_peer_ipv4" "$speed_port"
+            read -r -p 'Start a temporary listener here and run the test from the peer, or retry once? [y/N] ' listen_ans || return 1
+            if [[ ${listen_ans,,} == y || ${listen_ans,,} == yes ]]; then
+                timeout -k 2 60 iperf3 -s -1 -B "$tunnel_ipv4" "${bind_device[@]}" -p "$speed_port" >/dev/null 2>&1 &
+                fallback_pid=$!
+                sleep 1
+                printf 'Temporary listener active on %s:%s for 60s. Run speed-test from the peer now.\n' "$tunnel_ipv4" "$speed_port"
+                wait "$fallback_pid" 2>/dev/null || true
+                return 0
+            fi
+        fi
+        printf 'Speed test failed. Check tunnel ping, firewall port %s, and that the peer has iperf3 running.\n' "$speed_port" >&2
         return 1
     fi
 }
@@ -1415,7 +1444,7 @@ PartOf=$service
 
 [Service]
 Type=exec
-ExecCondition=/bin/bash -c 'command -v iperf3 >/dev/null'
+ExecCondition=/bin/bash -c 'command -v iperf3 >/dev/null || apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y iperf3'
 ExecStart=/bin/bash $installed_script$peer_option _speed-server
 Restart=on-failure
 RestartSec=2s
