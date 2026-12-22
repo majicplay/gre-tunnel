@@ -2601,15 +2601,13 @@ server_system_stats() {
 dashboard() {
     local network_info=$1 columns=$2
     shift 2
-    local host_ipv4 host_ipv6 data number label state boot local_address remote_address inside_local inside_peer mode
-    local ipv4_forward ipv6_forward server_edge device result up=0 total up_segments up_bar down_bar
+    local host_ipv4 host_ipv6 data number label state local_address remote_address inside_local inside_peer mode
+    local server_edge device result up=0 total up_segments up_bar down_bar
     local left_card='' card name quota
     local -a rows=()
     local -A probes=()
     host_ipv4=$(host_addresses -4)
     host_ipv6=$(host_addresses -6)
-    ipv4_forward=$(forwarding_state net.ipv4.ip_forward)
-    ipv6_forward=$(forwarding_state net.ipv6.conf.all.forwarding)
     server_edge=$(ui_text heading '|')
     printf '\n%s  /  %s  |  Updated %(%H:%M:%S)T\n' "$(ui_text heading 'Tunnel dashboard')" "${HOSTNAME:-Unknown}" -1
     printf '  %s\n' "$(ui_text heading '+-- Server status ----------------')"
@@ -2621,8 +2619,6 @@ dashboard() {
         done <<< "$network_info"
     fi
     server_system_stats "$server_edge"
-    printf '  %s  IP forwarding  IPv4 %s  |  IPv6 %s\n' "$server_edge" \
-        "$(ui_text status "$ipv4_forward")" "$(ui_text status "$ipv6_forward")"
     printf '  %s\n' "$(ui_text heading '+---------------------------------')"
     for number in "$@"; do
         data=$(
@@ -2658,7 +2654,7 @@ dashboard() {
         "$(ui_text good "${up_bar// /#}")" "$(ui_text down "${down_bar// /-}")" \
         "$(ui_text good "$up up")" "$(ui_text down "$((total - up)) down")"
     for data in "${rows[@]}"; do
-        read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
+        read -r label state _ local_address remote_address inside_local inside_peer mode <<< "$data"
         device=gre-tunnel
         if [[ $label != legacy ]]; then device=gre-iran$label; fi
         case $state in
@@ -2682,8 +2678,8 @@ dashboard() {
         card=$(
             printf '%s   %s   %s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
                 "$(ui_text status "$state")"
-            printf '  %-9s %s\n  %-9s %s -> %s\n  %-9s %s\n' \
-                'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer" 'Boot' "$boot"
+            printf '  %-9s %s\n  %-9s %s -> %s\n' \
+                'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
             dashboard_tunnel_activity "$device" "$result"
             dashboard_traffic "$device"
             if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
