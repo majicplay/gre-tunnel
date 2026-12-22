@@ -20,6 +20,8 @@ names_dir=/etc/gre-tunnel/names
 traffic_dir=/var/lib/gre-tunnel/traffic
 traffic_unit=gre-tunnel-traffic.service
 traffic_timer=gre-tunnel-traffic.timer
+auto_update_unit=gre-tunnel-update.service
+auto_update_timer=gre-tunnel-update.timer
 unit_file=$unit_dir/$service
 speed_unit_file=$unit_dir/$speed_service
 installed_script=$script_dir/$owner
@@ -60,12 +62,15 @@ Usage:
   sudo bash gre-tunnel.sh optimize-server
   sudo bash gre-tunnel.sh upgrade
   sudo bash gre-tunnel.sh update-script
+  sudo bash gre-tunnel.sh auto-update [on|off|status]
+  sudo bash gre-tunnel.sh reboot
   sudo bash gre-tunnel.sh start
   sudo bash gre-tunnel.sh restart
   sudo bash gre-tunnel.sh logs
   sudo bash gre-tunnel.sh rename
   bash gre-tunnel.sh peer-preview
   sudo bash gre-tunnel.sh edit
+  sudo bash gre-tunnel.sh switch-mode
   sudo bash gre-tunnel.sh down
   sudo bash gre-tunnel.sh uninstall
 
@@ -1921,6 +1926,96 @@ edit_tunnel() (
     printf 'Tunnel settings saved.\n'
 )
 
+switch_tunnel_mode() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to switch tunnel mode.'
+    require_systemd
+    local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local target_type target_desc staged='' backup='' rollback=false was_active=false port_active=false speed_active=false
+    local answer fragment original
+    local -a args=()
+
+    original=$(cat -- "$unit_file" 2>/dev/null) || die 'Install the tunnel as a boot service before switching mode.'
+    read_saved_tunnel "$unit_file" || die 'Could not read the saved tunnel settings.'
+    if [[ $saved_type == vxlan ]]; then
+        target_type=gre
+        target_desc='GRE'
+        args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
+    else
+        target_type=vxlan
+        target_desc="VXLAN (default VNI $default_vni, UDP port $default_vxlan_port)"
+        args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" vxlan "$default_vni" "$default_vxlan_port")
+    fi
+
+    printf '\nSwitch tunnel #%s: %s -> %s\n' "$peer_number" "${saved_type^^}" "$target_desc"
+    if [[ $target_type == vxlan ]]; then
+        printf 'Allow UDP port %s from %s in your firewall on both servers.\n' "$default_vxlan_port" "$saved_remote"
+    fi
+    printf 'Remember to switch the other server to %s as well.\n' "${target_type^^}"
+    if [[ -t 0 && ${1-} != --yes ]]; then
+        read -r -p 'Switch tunnel mode now? [y/N] ' answer || return 0
+        [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+    fi
+
+    lock_changes /run/gre-tunnel-service.lock
+    lock_changes /run/gre-tunnel-ports.lock
+    managed_file && [[ $(<"$unit_file") == "$original" ]] || die 'Saved settings changed while switching mode. Try again.'
+    fragment=$(systemctl show --property=FragmentPath --value "$service") || return 1
+    [[ $fragment == "$unit_file" ]] || die 'The service is loaded from a different path.'
+    if systemctl is-active --quiet "$service"; then was_active=true; fi
+    if systemctl is-active --quiet "$port_service"; then port_active=true; fi
+    if systemctl is-active --quiet "$speed_service"; then speed_active=true; fi
+    if [[ $was_active == true ]]; then
+        check_traffic_limit || return 1
+    fi
+    (up --check "${args[@]}") || return 1
+
+    trap '
+        if [[ $rollback == true ]]; then
+            systemctl stop "$service" || true
+            if cp -p -- "$backup" "$staged" && mv -fT -- "$staged" "$unit_file" &&
+                systemctl daemon-reload &&
+                { [[ $was_active == false ]] || systemctl restart "$service"; } &&
+                { [[ $port_active == false ]] || systemctl start "$port_service"; } &&
+                { [[ $speed_active == false ]] || systemctl start "$speed_service"; }; then
+                printf "Previous tunnel mode restored.\n" >&2
+            else
+                printf "Could not complete rollback. Previous settings are in %s\n" "$backup" >&2
+                backup=""
+            fi
+        fi
+        rm -f -- "$staged" "$backup"
+    ' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    staged=$(mktemp -- "$unit_file.switch.XXXXXX") || return 1
+    backup=$(mktemp -- "$unit_file.rollback.XXXXXX") || return 1
+    cp -p -- "$unit_file" "$backup" || return 1
+    awk -v settings="${args[*]}" '
+        /^ExecStart=.* up / {
+            sub(/ up .*/, " up " settings)
+            replaced++
+        }
+        { print }
+        END { if (replaced != 1) exit 1 }
+    ' "$backup" > "$staged" && chmod --reference="$backup" "$staged" || die 'Could not stage the tunnel mode change.'
+
+    rollback=true
+    mv -fT -- "$staged" "$unit_file" || return 1
+    if [[ $was_active == true ]]; then
+        systemctl daemon-reload && systemctl restart "$service" &&
+            { [[ $port_active == false ]] || systemctl start "$port_service"; } &&
+            { [[ $speed_active == false ]] || systemctl start "$speed_service"; } ||
+            die "Could not start tunnel #$peer_number in ${target_type^^} mode."
+    else
+        systemctl daemon-reload || die 'Could not reload systemd.'
+    fi
+    rollback=false
+    printf 'Tunnel #%s switched to %s.\n' "$peer_number" "$target_desc"
+    printf 'Run the same switch on the other server (or use Tunnel controls -> 9 Peer setup preview).\n'
+)
+
 down() {
     lock_changes /run/gre-tunnel-service.lock
     if managed_file; then
@@ -3109,6 +3204,136 @@ update_script() (
     printf 'Updated %s\nBackup saved to %s.previous\n' "$current" "$current"
 )
 
+auto_update_state() {
+    if managed_file "$unit_dir/$auto_update_timer" &&
+        systemctl is-enabled --quiet "$auto_update_timer" 2>/dev/null &&
+        systemctl is-active --quiet "$auto_update_timer" 2>/dev/null; then
+        printf 'On'
+    else
+        printf 'Off'
+    fi
+}
+
+enable_auto_update() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to configure auto-update.'
+    require_systemd
+    command -v curl >/dev/null || die 'Install curl to enable automatic script updates.'
+    local current stage='' file
+    current=$(realpath -e -- "${BASH_SOURCE[0]}") || die 'Save gre-tunnel.sh as a local file before enabling auto-update.'
+    [[ -f $current && -r $current ]] || die 'Run auto-update setup from your saved script file.'
+    lock_changes /run/gre-tunnel-update.lock || die 'Could not lock script update settings.'
+    for file in "$unit_dir/$auto_update_unit" "$unit_dir/$auto_update_timer"; do
+        [[ ! -e $file && ! -L $file ]] || managed_file "$file" || die "Auto-update cannot replace $file."
+    done
+    trap 'if [[ -n $stage ]]; then rm -f -- "$stage/$auto_update_unit" "$stage/$auto_update_timer"; rmdir -- "$stage"; fi' EXIT
+    stage=$(mktemp -d -- "$unit_dir/.update-timer.XXXXXX") || die 'Could not stage auto-update units.'
+    cat > "$stage/$auto_update_unit" <<EOF || die 'Could not write the auto-update service.'
+$unit_marker
+[Unit]
+Description=Daily auto-update for gre-tunnel.sh
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $current update-script
+EOF
+    cat > "$stage/$auto_update_timer" <<EOF || die 'Could not write the auto-update timer.'
+$unit_marker
+[Unit]
+Description=Check for gre-tunnel.sh updates every 1 day
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+    chmod 0644 "$stage/$auto_update_unit" "$stage/$auto_update_timer" &&
+        mv -fT -- "$stage/$auto_update_unit" "$unit_dir/$auto_update_unit" &&
+        mv -fT -- "$stage/$auto_update_timer" "$unit_dir/$auto_update_timer" &&
+        systemctl daemon-reload &&
+        systemctl enable --now "$auto_update_timer" || die 'Could not enable the daily auto-update timer.'
+    printf 'Daily auto-update enabled (runs every 1 day for %s).\n' "$current"
+)
+
+disable_auto_update() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to configure auto-update.'
+    require_systemd
+    lock_changes /run/gre-tunnel-update.lock || die 'Could not lock script update settings.'
+    local file
+    if [[ ! -e $unit_dir/$auto_update_timer && ! -L $unit_dir/$auto_update_timer &&
+          ! -e $unit_dir/$auto_update_unit && ! -L $unit_dir/$auto_update_unit ]]; then
+        printf 'Auto-update timer is not installed.\n'
+        return 0
+    fi
+    for file in "$unit_dir/$auto_update_unit" "$unit_dir/$auto_update_timer"; do
+        [[ ! -e $file && ! -L $file ]] || managed_file "$file" || die "Auto-update cannot remove $file."
+    done
+    systemctl disable --now "$auto_update_timer" 2>/dev/null || true
+    rm -f -- "$unit_dir/$auto_update_timer" "$unit_dir/$auto_update_unit" || die 'Could not remove auto-update files.'
+    systemctl daemon-reload
+    printf 'Daily auto-update disabled.\n'
+)
+
+auto_update_command() {
+    case ${1:-status} in
+        on) enable_auto_update ;;
+        off) disable_auto_update ;;
+        status)
+            printf 'Daily auto-update (1 day): %s\n' "$(auto_update_state)"
+            if [[ $(auto_update_state) == On ]]; then
+                systemctl list-timers --no-pager --all "$auto_update_timer" 2>/dev/null || true
+            fi
+            ;;
+        *) die 'Usage: auto-update [on|off|status]' ;;
+    esac
+}
+
+auto_update_menu() {
+    local choice state
+    state=$(auto_update_state)
+    printf '\nAuto-update timer  /  %s\n  Status: %s (period: 1 day)\n' "${HOSTNAME:-Unknown}" "$state"
+    cat <<'EOF'
+
+  1  Enable daily auto-update (every 1 day)
+  2  Disable auto-update
+  3  Check and update now
+  0  Back
+EOF
+    read -r -p 'Select: ' choice || return 0
+    case $choice in
+        1) enable_auto_update ;;
+        2) disable_auto_update ;;
+        3) update_script ;;
+        0|'') return 0 ;;
+        *) die 'Choose an auto-update option from the menu.' ;;
+    esac
+}
+
+safe_reboot() (
+    (( EUID == 0 )) || die 'Run the dashboard with sudo to reboot the server.'
+    local answer
+    if [[ -t 0 && ${1-} != --yes ]]; then
+        printf '\nSafe reboot on %s:\n  - Saves latest tunnel traffic counters\n  - Syncs disk buffers\n  - Disconnects SSH and restarts the server\n' "${HOSTNAME:-this server}"
+        read -r -p 'Reboot this server now? [y/N] ' answer || return 0
+        [[ ${answer,,} == y || ${answer,,} == yes ]] || return 0
+    fi
+    printf 'Saving tunnel traffic counters and syncing disks...\n'
+    collect_tunnel_counters 2>/dev/null || true
+    sync || true
+    printf 'Rebooting %s...\n' "${HOSTNAME:-this server}"
+    if command -v systemctl >/dev/null && systemctl show --property=Version --value >/dev/null 2>&1; then
+        systemctl reboot
+    elif command -v reboot >/dev/null; then
+        reboot
+    else
+        die 'Neither systemctl nor reboot is available on this server.'
+    fi
+)
+
 cleanup_dashboard() {
     if [[ -n $network_job ]]; then wait "$network_job" 2>/dev/null || true; fi
     if [[ -n $traffic_job ]]; then wait "$traffic_job" 2>/dev/null || true; fi
@@ -3211,6 +3436,8 @@ EOF
   7  Media IP Check
   8  Disk & log cleaner
   9  IPv6 on/off
+  10 Auto-update (1 day)
+  11 Safe reboot
   0  Back
 EOF
                 read -r -p 'Select: ' choice || return 0
@@ -3224,6 +3451,8 @@ EOF
                     7) choice=media-ip-check ;;
                     8) choice=clean-disk ;;
                     9) choice=ipv6 ;;
+                    10) choice=auto-update ;;
+                    11) choice=reboot ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -3238,12 +3467,12 @@ EOF
                 cat <<'EOF'
 
 Tunnel controls
-  1   Start         6   Ping peer
-  2   Stop          7   Rename tunnel
-  3   Restart       8   Ping history
-  4   Logs          9   Peer setup preview
-  5   Details      10   Edit tunnel
-                   11   Traffic limit
+  1   Start         7   Rename tunnel
+  2   Stop          8   Ping history
+  3   Restart       9   Peer setup preview
+  4   Logs         10   Edit tunnel
+  5   Details      11   Traffic limit
+  6   Ping peer    12   Switch GRE <-> VXLAN
   0   Back
 EOF
                 read -r -p 'Select: ' action || return 0
@@ -3259,6 +3488,7 @@ EOF
                     9) args=(peer-preview) ;;
                     10) args=(edit) ;;
                     11) args=(traffic-limit) ;;
+                    12) args=(switch-mode) ;;
                     *) continue ;;
                 esac
                 ;;
@@ -3279,6 +3509,8 @@ EOF
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             ipv6) args=(ipv6-menu) ;;
+            auto-update) args=(auto-update-menu) ;;
+            reboot) args=(reboot) ;;
             clean-disk)
                 printf '\nClean old system logs (journalctl, rotated /var/log files) and APT cache on %s.\n' "${HOSTNAME:-this server}"
                 read -r -p 'Start disk & log cleanup? [y/N] ' action || return 0
@@ -3301,7 +3533,7 @@ EOF
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != auto-update && $choice != reboot ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -3407,6 +3639,9 @@ case ${1-} in
     update-server) update_server ;;
     optimize-server) optimize_server ;;
     update-script) update_script ;;
+    auto-update) shift; auto_update_command "$@" ;;
+    auto-update-menu) auto_update_menu ;;
+    reboot) shift; safe_reboot "$@" ;;
     upgrade) upgrade_saved_tunnels ;;
     _speed-server) speed_server ;;
     start|restart) manage_service "$@" ;;
@@ -3414,6 +3649,7 @@ case ${1-} in
     rename) rename_tunnel ;;
     peer-preview) peer_setup_preview ;;
     edit) edit_tunnel ;;
+    switch-mode) shift; switch_tunnel_mode "$@" ;;
     traffic-limit) traffic_limit_menu ;;
     down) down ;;
     uninstall) uninstall_service ;;
