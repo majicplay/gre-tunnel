@@ -2419,7 +2419,7 @@ switch_tunnel_mode() (
     fi
     rollback=false
     printf 'Tunnel #%s switched to %s.\n' "$peer_number" "$target_desc"
-    printf 'Run the same switch on the other server (or use Tunnel controls -> 9 Peer setup preview).\n'
+    printf 'Run the same switch on the other server (or use Tunnel controls -> 14 Peer setup preview).\n'
 )
 
 down() {
@@ -4307,7 +4307,7 @@ fix_ip_change() (
 
     printf '\nUpdated %s of %s tunnel(s).\n' "$fixed_count" "${#plan_numbers[@]}"
     if (( fixed_count > 0 )); then
-        printf 'Remember to update the peer endpoint IP on the remote server(s) as well (Tunnel controls -> 10 Edit tunnel or 9 Peer setup preview).\n'
+        printf 'Remember to update the peer endpoint IP on the remote server(s) as well (Tunnel controls -> 10 Edit tunnel or 14 Peer setup preview).\n'
     fi
     (( failed == 0 ))
 )
@@ -4448,16 +4448,30 @@ EOF
             add-kharej) args=(install a) ;;
             add-iran) args=(install b) ;;
             controls)
+                printf '\n%s\n' "$(ui_text heading 'Tunnel controls')"
+                printf ' %s\n' "$(ui_text muted 'Service & info')"
                 cat <<'EOF'
+  1   Start
+  2   Stop
+  3   Restart
+  4   Details
+  5   Logs
+EOF
+                printf ' %s\n' "$(ui_text muted 'Diagnostics & speed')"
+                cat <<'EOF'
+  6   Ping peer
+  7   Ping history
+  8   Jitter & burst test
+  9   Bidirectional speed test
+EOF
+                printf ' %s\n' "$(ui_text muted 'Configuration')"
+                cat <<'EOF'
+  10  Edit tunnel
+  11  Switch GRE <-> VXLAN
+  12  Rename tunnel
+  13  Traffic limit
+  14  Peer setup preview
 
-Tunnel controls
-  1   Start         8   Ping history
-  2   Stop          9   Peer setup preview
-  3   Restart      10   Edit tunnel
-  4   Logs         11   Traffic limit
-  5   Details      12   Switch GRE <-> VXLAN
-  6   Ping peer    13   Jitter & burst test
-  7   Rename       14   Bidirectional speed test
   0   Back
 EOF
                 read -r -p 'Select: ' action || return 0
@@ -4465,17 +4479,17 @@ EOF
                     1) args=(start --offer-ports) ;;
                     2) args=(down) ;;
                     3) args=(restart) ;;
-                    4) args=(logs) ;;
-                    5) args=(status brief) ;;
+                    4) args=(status brief) ;;
+                    5) args=(logs) ;;
                     6) args=(test) ;;
-                    7) args=(rename) ;;
-                    8) choice=ping-history; args=() ;;
-                    9) args=(peer-preview) ;;
+                    7) choice=ping-history; args=() ;;
+                    8) args=(jitter-test) ;;
+                    9) args=(speed-test bidir) ;;
                     10) args=(edit) ;;
-                    11) args=(traffic-limit) ;;
-                    12) args=(switch-mode) ;;
-                    13) args=(jitter-test) ;;
-                    14) args=(speed-test bidir) ;;
+                    11) args=(switch-mode) ;;
+                    12) args=(rename) ;;
+                    13) args=(traffic-limit) ;;
+                    14) args=(peer-preview) ;;
                     *) continue ;;
                 esac
                 ;;
