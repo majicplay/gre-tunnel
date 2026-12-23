@@ -567,9 +567,13 @@ bench_proto_cleanup() {
     for pid in "${bench_pids[@]:-}"; do
         [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
     done
+    for pid in "${bench_pids[@]:-}"; do
+        [[ -n $pid ]] && wait "$pid" 2>/dev/null || true
+    done
     for dev in "${bench_created_devs[@]:-}"; do
         [[ -n $dev ]] && ip link delete dev "$dev" 2>/dev/null || true
     done
+    ui_tty_restore
 }
 
 bench_proto_setup_one() {
@@ -882,6 +886,7 @@ bench_protocols() (
     local -a protos=(gre vxlan ipip sit erspan)
     local proto bench_dev='' bench_local_ip='' bench_peer_ip='' bench_port='' bench_err=''
 
+    ui_tty_save
     ui_terminal_style
     if [[ ${1-} == --peer-side ]]; then
         peer_side=true
@@ -930,7 +935,7 @@ bench_protocols() (
             if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
                 local -a resp_bind=()
                 if iperf3 --help 2>&1 | grep -q -- '--bind-dev'; then resp_bind=(--bind-dev "$bench_dev"); fi
-                iperf3 -s -B "$bench_local_ip" "${resp_bind[@]}" -p "$bench_port" >/dev/null 2>&1 &
+                iperf3 -s -B "$bench_local_ip" "${resp_bind[@]}" -p "$bench_port" </dev/null >/dev/null 2>&1 &
                 bench_pids+=($!)
                 printf '  %-7s %s  (%s:%s)\n' "${proto^^}" "$(ui_text good 'Ready')" "$bench_local_ip" "$bench_port"
                 ((ready_count += 1))
@@ -4177,6 +4182,25 @@ dashboard_traffic() {
     '
 }
 
+ui_tty_save() {
+    if [[ -t 0 && -z ${orig_stty:-} ]]; then
+        orig_stty=$(stty -g <&0 2>/dev/null || true)
+    fi
+}
+
+ui_tty_restore() {
+    if [[ -t 0 ]]; then
+        if [[ -n ${orig_stty:-} ]]; then
+            stty "$orig_stty" <&0 2>/dev/null || stty sane <&0 2>/dev/null || true
+        else
+            stty sane <&0 2>/dev/null || true
+        fi
+    fi
+    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+        printf '\e[?25h' 2>/dev/null || true
+    fi
+}
+
 ui_terminal_style() {
     if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
         ui_color=true
@@ -5693,6 +5717,7 @@ cleanup_dashboard() {
     if [[ -n $traffic_job ]]; then wait "$traffic_job" 2>/dev/null || true; fi
     if [[ -n ${defaults_job:-} ]]; then wait "$defaults_job" 2>/dev/null || true; fi
     if [[ -n $ping_dir ]]; then rm -rf -- "$ping_dir"; fi
+    ui_tty_restore
 }
 
 # Previously installed updaters recognize this entry point literally.
@@ -5720,6 +5745,7 @@ dashboard_menu() (
     )
     local -a args tunnels
     act_count=${#action_keys[@]}
+    ui_tty_save
     ui_terminal_style
     if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
         redraw=true
@@ -6055,6 +6081,10 @@ dashboard_menu() (
         fi
     done
 )
+
+orig_stty=''
+ui_tty_save
+trap ui_tty_restore EXIT
 
 if [[ ${1-} == --peer ]]; then
     select_peer "${2-}"
