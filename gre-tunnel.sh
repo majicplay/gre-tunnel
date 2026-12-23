@@ -45,22 +45,21 @@ default_vni=88
 default_vxlan_port=4789
 default_fou_port=5555
 default_gue_port=5556
-reverse_dir=/etc/gre-tunnel/reverse
-reverse_engine_bin=/usr/local/bin/backpack
-reverse_engine_install_url=https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh
+default_geneve_port=6081
+default_l2tp_port=5000
+default_geneve_vni=1000
 
 usage() {
     cat <<'EOF'
 Usage:
   sudo bash gre-tunnel.sh
-  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [xgre|ipip|sit|erspan|fou-gre UDP_PORT|gue-ipip UDP_PORT|vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6] [ipsec PSK]]]
-  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [xgre|ipip|sit|erspan|fou-gre UDP_PORT|gue-ipip UDP_PORT|vxlan VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6] [ipsec PSK]]]]
+  sudo bash gre-tunnel.sh up ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [xgre|gretap|ipip|sit|isatap|erspan|fou-gre UDP_PORT|gue-ipip UDP_PORT|l2tp UDP_PORT|vxlan VNI UDP_PORT|geneve VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6] [ipsec PSK]]]
+  sudo bash gre-tunnel.sh install [ROLE LOCAL_ENDPOINT PEER_ENDPOINT [A_IPV4 B_IPV4 [MTU [xgre|gretap|ipip|sit|isatap|erspan|fou-gre UDP_PORT|gue-ipip UDP_PORT|l2tp UDP_PORT|vxlan VNI UDP_PORT|geneve VNI UDP_PORT] [ipv6 A_IPV6 B_IPV6] [ipsec PSK]]]]
   sudo bash gre-tunnel.sh install ROLE
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
   bash gre-tunnel.sh jitter-test
-  sudo bash gre-tunnel.sh bench-protocols [--peer-side] [--suite kernel|reverse|both] [ROLE LOCAL_EP PEER_EP]
-  sudo bash gre-tunnel.sh reverse-install ROLE TRANSPORT ENDPOINT TUNNEL_PORT TOKEN [PRESET [UDP_FWD [PORTS [EXTRA]]]]
+  sudo bash gre-tunnel.sh bench-protocols [--peer-side] [ROLE LOCAL_EP PEER_EP]
   sudo bash gre-tunnel.sh speed-listen
   sudo bash gre-tunnel.sh speed-test [send|receive|bidir] [STREAMS]
   sudo bash gre-tunnel.sh mtu-test
@@ -104,8 +103,8 @@ other server. Endpoints must both be IPv4 or both be routed IPv6.
 Each number has a different default IPv4 pair. If overriding the pair, pass
 A_IPV4 and B_IPV4 in the same order on both ends and use unused addresses.
 MTU defaults to auto. A numeric MTU is an override in bytes.
-Guided setup offers GRE, XGRE (keyed + ignore-df), FOU-GRE (GRE-over-UDP), GUE-IPIP (IPIP-over-UDP), VXLAN, IPIP, SIT (6to4),
-ERSPAN/IP6ERSPAN, and optional IPsec (strongSwan). For VXLAN/FOU-GRE/GUE-IPIP, use the same UDP port on both ends.
+Guided setup offers GRE, XGRE, FOU-GRE, GUE-IPIP, VXLAN, GENEVE, GRETAP/IP6GRETAP, L2TPv3, IPIP/IP6IP6, SIT (6to4),
+ISATAP, ERSPAN/IP6ERSPAN, and optional IPsec (strongSwan). For UDP-based tunnels, use the same UDP port on both ends.
 Run without arguments to open the dashboard. Guided setup detects the local
 endpoint from the route to the peer. Installation starts the tunnel, enables
 it at boot on a systemd server, and tests ping to the peer's tunnel IPv4.
@@ -137,6 +136,7 @@ select_peer() {
     default_a6="fd00:200:${hex_peer}::1"
     default_b6="fd00:200:${hex_peer}::2"
     default_vni=$((87 + peer_number))
+    default_geneve_vni=$((1000 + peer_number))
 }
 
 die() {
@@ -180,7 +180,7 @@ random_vxlan_vni() {
     local -A used_vnis=()
     for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
         read_saved_tunnel "$entry" || continue
-        if [[ $saved_type == vxlan && -n $saved_vni ]]; then
+        if [[ ( $saved_type == vxlan || $saved_type == geneve ) && -n $saved_vni ]]; then
             used_vnis[$saved_vni]=1
         fi
     done
@@ -200,7 +200,7 @@ random_vxlan_port() {
     local -A used_ports=()
     for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
         read_saved_tunnel "$entry" || continue
-        if [[ ( $saved_type == vxlan || $saved_type == fou-gre || $saved_type == gue-ipip ) && -n $saved_port ]]; then
+        if [[ ( $saved_type == vxlan || $saved_type == geneve || $saved_type == l2tp || $saved_type == fou-gre || $saved_type == gue-ipip ) && -n $saved_port ]]; then
             used_ports[$saved_port]=1
         fi
     done
@@ -318,8 +318,12 @@ auto_mtu() {
         overhead=52
         ping_headers=48
     fi
-    if [[ $mode == vxlan ]]; then
-        overhead=$((ping_headers + 22)) # IP, UDP, VXLAN, and the inner Ethernet header.
+    if [[ $mode == vxlan || $mode == geneve || $mode == l2tp ]]; then
+        overhead=$((ping_headers + 22)) # IP, UDP, VXLAN/GENEVE/L2TPv3, and the inner Ethernet header.
+    elif [[ $mode == gretap ]]; then
+        overhead=42 # IPv4 (20) + keyed GRE (8) + inner Ethernet (14).
+    elif [[ $mode == ip6gretap ]]; then
+        overhead=62 # IPv6 (40) + keyed GRE (8) + inner Ethernet (14).
     elif [[ $mode == xgre ]]; then
         overhead=28 # IPv4 (20) + keyed GRE (8).
     elif [[ $mode == ip6xgre ]]; then
@@ -330,8 +334,8 @@ auto_mtu() {
         overhead=32 # IPv4 (20) + UDP (8) + GUE (4).
     elif [[ $mode == ipip ]]; then
         overhead=20 # Outer IPv4 header only (4 bytes lighter than GRE).
-    elif [[ $mode == sit ]]; then
-        overhead=60 # Outer IPv4 SIT proto 41 (20) + inner IPv6 ipip6 (40).
+    elif [[ $mode == sit || $mode == isatap ]]; then
+        overhead=60 # Outer IPv4 SIT/ISATAP proto 41 (20) + inner IPv6 ipip6 (40).
     elif [[ $mode == ip6tnl ]]; then
         overhead=40 # Outer IPv6 header only.
     elif [[ $mode == erspan ]]; then
@@ -374,6 +378,14 @@ sit_underlay_dev() {
     fi
 }
 
+isatap_underlay_dev() {
+    if [[ $peer_number == legacy ]]; then
+        printf 'isatap-0\n'
+    else
+        printf 'isatap-%s\n' "$peer_number"
+    fi
+}
+
 sit_peer_ipv6() {
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec
     if read_saved_tunnel "$unit_file"; then
@@ -396,10 +408,10 @@ test_tunnel() {
     if ping -n -q -4 -I "$interface" -c 3 -W 2 "$tunnel_peer_ipv4"; then
         printf 'Peer replied.\n'
     else
-        if [[ $tunnel_mode == sit ]]; then
-            sit_dev=$(sit_underlay_dev)
+        if [[ $tunnel_mode == sit || $tunnel_mode == isatap ]]; then
+            if [[ $tunnel_mode == isatap ]]; then sit_dev=$(isatap_underlay_dev); else sit_dev=$(sit_underlay_dev); fi
             if peer6=$(sit_peer_ipv6) && [[ -n $peer6 ]]; then
-                printf 'SIT hint: check the outer proto-41 IPv6 link with: ping -6 -I %s -c 2 %s\n' "$sit_dev" "$peer6" >&2
+                printf '%s hint: check the outer proto-41 IPv6 link with: ping -6 -I %s -c 2 %s\n' "${tunnel_mode^^}" "$sit_dev" "$peer6" >&2
             fi
         fi
         printf 'Ping failed. Check the other end and retry.\n' >&2
@@ -653,22 +665,20 @@ relax_rp_filter_for() {
 
 bench_proto_cleanup() {
     local dev pid fentry fport flocal
-    if [[ -n ${bench_rev_pid:-} ]]; then
-        kill "$bench_rev_pid" 2>/dev/null || true
-        wait "$bench_rev_pid" 2>/dev/null || true
-    fi
     for pid in "${bench_pids[@]:-}"; do
         [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
     done
     for pid in "${bench_pids[@]:-}"; do
         [[ -n $pid ]] && wait "$pid" 2>/dev/null || true
     done
-    for dev in "${bench_created_devs[@]:-}" gre-b-gue-ipip gre-b-ipip; do
+    for dev in "${bench_created_devs[@]:-}" gre-b-gue-ipip gre-b-ipip gre-b-isatap gre-b-isatap0 gre-b-sit gre-b-sit0 gre-b-l2tp; do
         if [[ -n $dev ]]; then
             mss_clamp_remove "$dev"
             ip link delete dev "$dev" 2>/dev/null || true
         fi
     done
+    ip l2tp del session tunnel_id 254 session_id 254 2>/dev/null || true
+    ip l2tp del tunnel tunnel_id 254 2>/dev/null || true
     for fentry in "${bench_fou_ports[@]:-}"; do
         if [[ -n $fentry ]]; then
             fport=${fentry%%:*}
@@ -679,299 +689,37 @@ bench_proto_cleanup() {
     if [[ -n ${local_ep:-} ]]; then
         ip fou del port 5592 local "$local_ep" 2>/dev/null || true
     fi
-    if [[ -n ${bench_tmp:-} && -d $bench_tmp ]]; then
-        rm -rf -- "$bench_tmp" 2>/dev/null || true
-    fi
     ui_tty_restore
-}
-
-bench_rev_ports_for() {
-    # Sets bench_rev_ctrl bench_rev_fwd bench_rev_echo for a reverse transport
-    case ${1,,} in
-        tcp)     bench_rev_ctrl=5311; bench_rev_fwd=5411; bench_rev_echo=5461 ;;
-        tcpmux)  bench_rev_ctrl=5312; bench_rev_fwd=5412; bench_rev_echo=5462 ;;
-        stealth) bench_rev_ctrl=5313; bench_rev_fwd=5413; bench_rev_echo=5463 ;;
-        pck)     bench_rev_ctrl=5314; bench_rev_fwd=5414; bench_rev_echo=5464 ;;
-        udp)     bench_rev_ctrl=5315; bench_rev_fwd=5415; bench_rev_echo=5465 ;;
-        kcp)     bench_rev_ctrl=5316; bench_rev_fwd=5416; bench_rev_echo=5466 ;;
-        quic)    bench_rev_ctrl=5317; bench_rev_fwd=5417; bench_rev_echo=5467 ;;
-        ws)      bench_rev_ctrl=5318; bench_rev_fwd=5418; bench_rev_echo=5468 ;;
-        wsmux)   bench_rev_ctrl=5319; bench_rev_fwd=5419; bench_rev_echo=5469 ;;
-        wss)     bench_rev_ctrl=5320; bench_rev_fwd=5420; bench_rev_echo=5470 ;;
-        wssmux)  bench_rev_ctrl=5321; bench_rev_fwd=5421; bench_rev_echo=5471 ;;
-        *) return 1 ;;
-    esac
-}
-
-bench_rev_start_bench_servers() {
-    # Starts concurrent TCP bulk+echo server on 127.0.0.1:5299 and UDP echo server on 127.0.0.1:5298.
-    # Avoids iperf3 single-session "server busy" deadlocks across multiple reverse transports.
-    command -v python3 >/dev/null 2>&1 || return 1
-    python3 -c '
-import socket, threading
-
-CHUNK = b"\x00" * 65536
-
-def handle_tcp(conn):
-    try:
-        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        conn.settimeout(12.0)
-        mode = conn.recv(1)
-        if not mode:
-            return
-        if mode == b"E":
-            while True:
-                d = conn.recv(64)
-                if not d:
-                    break
-                conn.sendall(d)
-        elif mode == b"D":
-            while True:
-                conn.sendall(CHUNK)
-        elif mode == b"U":
-            while True:
-                d = conn.recv(65536)
-                if not d:
-                    break
-    except Exception:
-        pass
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
-
-def udp_loop():
-    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    u.bind(("127.0.0.1", 5298))
-    while True:
-        try:
-            data, addr = u.recvfrom(2048)
-            if data:
-                u.sendto(data, addr)
-        except Exception:
-            pass
-
-threading.Thread(target=udp_loop, daemon=True).start()
-
-srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-srv.bind(("127.0.0.1", 5299))
-srv.listen(256)
-while True:
-    c, _ = srv.accept()
-    threading.Thread(target=handle_tcp, args=(c,), daemon=True).start()
-' </dev/null >/dev/null 2>&1 &
-    bench_pids+=($!)
-    return 0
-}
-
-bench_rev_run_test() {
-    # Fast, deadlock-free end-to-end RTT + jitter + loss + DL/UL throughput test for one reverse transport.
-    # Args: proto fwd_port
-    # Prints: "<avg_ms> <jit_ms> <loss_pct> <dl_mbps> <ul_mbps>" or returns 1 if unreachable.
-    local proto=$1 port=$2
-    command -v python3 >/dev/null 2>&1 || return 1
-    timeout -k 2 18 python3 - "$proto" "$port" <<'PY'
-import sys, socket, time, math, threading
-
-proto = sys.argv[1].lower()
-port = int(sys.argv[2])
-
-if proto == "udp":
-    # UDP reverse transport carries UDP datagrams
-    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    u.settimeout(0.8)
-    rtts = []
-    up = False
-    deadline = time.monotonic() + 4.5
-    while time.monotonic() < deadline:
-        try:
-            u.sendto(b"HI", ("127.0.0.1", port))
-            data, _ = u.recvfrom(64)
-            if data:
-                up = True
-                break
-        except Exception:
-            time.sleep(0.25)
-    if not up:
-        u.close()
-        sys.exit(1)
-    total = 6
-    for i in range(total):
-        try:
-            t0 = time.monotonic()
-            u.sendto(f"P{i}".encode(), ("127.0.0.1", port))
-            data, _ = u.recvfrom(64)
-            if data:
-                rtts.append((time.monotonic() - t0) * 1000.0)
-        except Exception:
-            pass
-        time.sleep(0.08)
-    payload = b"X" * 1100
-    rx_bytes = 0
-    u.settimeout(0.05)
-    t_start = time.monotonic()
-    t_end = t_start + 2.5
-    while time.monotonic() < t_end:
-        for _ in range(8):
-            try:
-                u.sendto(payload, ("127.0.0.1", port))
-            except Exception:
-                break
-        while True:
-            try:
-                d, _ = u.recvfrom(2048)
-                rx_bytes += len(d)
-            except Exception:
-                break
-    elapsed = max(0.1, time.monotonic() - t_start)
-    u.close()
-    if not rtts:
-        sys.exit(1)
-    avg = sum(rtts) / len(rtts)
-    mdev = math.sqrt(sum((x - avg) ** 2 for x in rtts) / len(rtts))
-    loss = (total - len(rtts)) * 100.0 / total
-    mbps = (rx_bytes * 8.0) / elapsed / 1_000_000.0
-    print(f"{avg:.2f} {mdev:.2f} {loss:.1f} {mbps:.2f} {mbps:.2f}")
-    sys.exit(0)
-
-# TCP-carrying reverse transports: connect + 6 RTT probes + 3s DL (4 streams) + 3s UL (4 streams)
-s = None
-deadline = time.monotonic() + 5.0
-while time.monotonic() < deadline:
-    try:
-        c = socket.create_connection(("127.0.0.1", port), timeout=1.2)
-        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        c.settimeout(1.5)
-        c.sendall(b"EP\n")
-        resp = c.recv(8)
-        if resp:
-            s = c
-            break
-        c.close()
-    except Exception:
-        time.sleep(0.25)
-
-if s is None:
-    sys.exit(1)
-
-rtts = []
-total = 6
-s.settimeout(1.5)
-for _ in range(total):
-    try:
-        t0 = time.monotonic()
-        s.sendall(b"PING\n")
-        data = s.recv(16)
-        if data:
-            rtts.append((time.monotonic() - t0) * 1000.0)
-    except Exception:
-        pass
-    time.sleep(0.06)
-try:
-    s.close()
-except Exception:
-    pass
-
-if not rtts:
-    sys.exit(1)
-
-avg = sum(rtts) / len(rtts)
-mdev = math.sqrt(sum((x - avg) ** 2 for x in rtts) / len(rtts))
-loss = (total - len(rtts)) * 100.0 / total
-
-def run_bulk(direction, streams=4, duration=3.0):
-    totals = [0] * streams
-    stop_at = time.monotonic() + duration
-    ready = threading.Barrier(streams + 1)
-    chunk = b"\x00" * 65536
-
-    def worker(idx):
-        sock = None
-        try:
-            sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
-            sock.settimeout(1.5)
-            sock.sendall(b"D" if direction == "dl" else b"U")
-        except Exception:
-            try:
-                ready.wait(timeout=2.5)
-            except Exception:
-                pass
-            if sock:
-                try: sock.close()
-                except Exception: pass
-            return
-        try:
-            ready.wait(timeout=2.5)
-        except Exception:
-            pass
-        count = 0
-        try:
-            if direction == "dl":
-                while time.monotonic() < stop_at:
-                    d = sock.recv(65536)
-                    if not d:
-                        break
-                    count += len(d)
-            else:
-                while time.monotonic() < stop_at:
-                    n = sock.send(chunk)
-                    if n <= 0:
-                        break
-                    count += n
-        except Exception:
-            pass
-        finally:
-            totals[idx] = count
-            try:
-                sock.close()
-            except Exception:
-                pass
-
-    threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(streams)]
-    for t in threads:
-        t.start()
-    try:
-        ready.wait(timeout=2.5)
-    except Exception:
-        pass
-    t0 = time.monotonic()
-    stop_at = t0 + duration
-    for t in threads:
-        t.join(timeout=duration + 2.0)
-    elapsed = max(0.2, min(duration + 0.5, time.monotonic() - t0))
-    return (sum(totals) * 8.0) / elapsed / 1_000_000.0
-
-dl_mbps = run_bulk("dl", streams=4, duration=3.0)
-ul_mbps = run_bulk("ul", streams=4, duration=3.0)
-print(f"{avg:.2f} {mdev:.2f} {loss:.1f} {dl_mbps:.2f} {ul_mbps:.2f}")
-PY
 }
 
 bench_start_swap_listener() {
     # Tiny TCP control listener on port 5310 (accepts only remote_ep) so the responder can
-    # swap gre-b-ipip -> gre-b-gue-ipip on demand (Linux ipip allows only one tunnel per IP pair).
+    # swap conflicting same-driver pairs on demand:
+    #   SWAP_GUE_IPIP : gre-b-ipip -> gre-b-gue-ipip (ipip driver: 1 tunnel per IP pair)
+    #   SWAP_ISATAP   : gre-b-sit  -> gre-b-isatap   (sit driver: 1 proto-41 tunnel per IP pair)
     local role=$1 local_ep=$2 remote_ep=$3 family=$4 underlay=$5
     command -v python3 >/dev/null 2>&1 || return 0
     if ufw_is_active; then
         ufw allow in proto tcp from "$remote_ep" to any port 5310 comment 'gre-tunnel-bench' >/dev/null 2>&1 || true
     fi
-    local ip_local=198.18.250.29 ip_peer=198.18.250.30
+    local gue_local=198.18.250.29 gue_peer=198.18.250.30
+    local isa_local=198.18.250.45 isa_peer=198.18.250.46
+    local a6='fd00:250:fb::1' b6='fd00:250:fb::2'
     if [[ ${role,,} == b || ${role,,} == iran ]]; then
-        ip_local=198.18.250.30 ip_peer=198.18.250.29
+        gue_local=198.18.250.30 gue_peer=198.18.250.29
+        isa_local=198.18.250.46 isa_peer=198.18.250.45
+        a6='fd00:250:fb::2' b6='fd00:250:fb::1'
     fi
     python3 -c '
 import sys, socket, subprocess
 
-local_ep, remote_ep, ip_local, ip_peer, underlay = sys.argv[1:6]
+local_ep, remote_ep, gue_local, gue_peer, isa_local, isa_peer, a6, b6 = sys.argv[1:9]
 fam = socket.AF_INET6 if ":" in local_ep else socket.AF_INET
 s = socket.socket(fam, socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind((local_ep, 5310))
 s.listen(8)
-iperf_proc = None
+procs = []
 
 while True:
     try:
@@ -991,23 +739,48 @@ while True:
             r2 = subprocess.run(["ip", "link", "add", "gre-b-gue-ipip", "type", "ipip", "local", local_ep, "remote", remote_ep, "ttl", "255", "encap", "gue", "encap-sport", "auto", "encap-dport", "5592"], stderr=subprocess.DEVNULL)
             if r1.returncode == 0 and r2.returncode == 0:
                 subprocess.run(["ip", "link", "set", "dev", "gre-b-gue-ipip", "mtu", "1360"], stderr=subprocess.DEVNULL)
-                subprocess.run(["ip", "-4", "address", "replace", f"{ip_local}/30", "dev", "gre-b-gue-ipip"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "-4", "address", "replace", f"{gue_local}/30", "dev", "gre-b-gue-ipip"], stderr=subprocess.DEVNULL)
                 subprocess.run(["ip", "link", "set", "dev", "gre-b-gue-ipip", "up"], stderr=subprocess.DEVNULL)
-                subprocess.run(["ip", "-4", "route", "replace", f"{ip_peer}/32", "dev", "gre-b-gue-ipip"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "-4", "route", "replace", f"{gue_peer}/32", "dev", "gre-b-gue-ipip"], stderr=subprocess.DEVNULL)
                 subprocess.run(["sysctl", "-q", "-w", "net/ipv4/conf/gre-b-gue-ipip/rp_filter=0"], stderr=subprocess.DEVNULL)
                 subprocess.run(["ufw", "allow", "in", "proto", "udp", "from", remote_ep, "to", "any", "port", "5592", "comment", "gre-tunnel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 subprocess.run(["ufw", "allow", "in", "on", "gre-b-gue-ipip", "comment", "gre-tunnel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                if iperf_proc is not None:
-                    try: iperf_proc.terminate()
-                    except Exception: pass
-                iperf_proc = subprocess.Popen(["iperf3", "-s", "-B", ip_local, "-p", "5218"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                procs.append(subprocess.Popen(["iperf3", "-s", "-B", gue_local, "-p", "5218"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
                 c.sendall(b"OK\n")
+            else:
+                c.sendall(b"ERR\n")
+        elif cmd == "SWAP_ISATAP":
+            subprocess.run(["ip", "link", "delete", "dev", "gre-b-sit"], stderr=subprocess.DEVNULL)
+            subprocess.run(["ip", "link", "delete", "dev", "gre-b-sit0"], stderr=subprocess.DEVNULL)
+            subprocess.run(["ip", "link", "delete", "dev", "gre-b-isatap"], stderr=subprocess.DEVNULL)
+            subprocess.run(["ip", "link", "delete", "dev", "gre-b-isatap0"], stderr=subprocess.DEVNULL)
+            subprocess.run(["modprobe", "sit"], stderr=subprocess.DEVNULL)
+            subprocess.run(["modprobe", "ip6_tunnel"], stderr=subprocess.DEVNULL)
+            r1 = subprocess.run(["ip", "-4", "tunnel", "add", "gre-b-isatap0", "mode", "isatap", "local", local_ep, "remote", remote_ep, "ttl", "64"], stderr=subprocess.DEVNULL)
+            if r1.returncode == 0:
+                subprocess.run(["ip", "link", "set", "dev", "gre-b-isatap0", "mtu", "1360"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "link", "set", "dev", "gre-b-isatap0", "up"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "-6", "address", "replace", f"{a6}/64", "dev", "gre-b-isatap0"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "-6", "route", "replace", f"{b6}/128", "dev", "gre-b-isatap0"], stderr=subprocess.DEVNULL)
+                r2 = subprocess.run(["ip", "-6", "tunnel", "add", "gre-b-isatap", "mode", "ipip6", "remote", b6, "local", a6, "dev", "gre-b-isatap0", "hoplimit", "255", "encaplimit", "none"], stderr=subprocess.DEVNULL)
+                if r2.returncode == 0:
+                    subprocess.run(["ip", "link", "set", "dev", "gre-b-isatap", "mtu", "1320"], stderr=subprocess.DEVNULL)
+                    subprocess.run(["ip", "-4", "address", "replace", f"{isa_local}/30", "dev", "gre-b-isatap"], stderr=subprocess.DEVNULL)
+                    subprocess.run(["ip", "link", "set", "dev", "gre-b-isatap", "up"], stderr=subprocess.DEVNULL)
+                    subprocess.run(["ip", "-4", "route", "replace", f"{isa_peer}/32", "dev", "gre-b-isatap"], stderr=subprocess.DEVNULL)
+                    subprocess.run(["sysctl", "-q", "-w", "net/ipv4/conf/gre-b-isatap/rp_filter=0"], stderr=subprocess.DEVNULL)
+                    subprocess.run(["ufw", "allow", "in", "on", "gre-b-isatap0", "comment", "gre-tunnel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["ufw", "allow", "in", "on", "gre-b-isatap", "comment", "gre-tunnel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    procs.append(subprocess.Popen(["iperf3", "-s", "-B", isa_local, "-p", "5222"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                    c.sendall(b"OK\n")
+                else:
+                    c.sendall(b"ERR\n")
             else:
                 c.sendall(b"ERR\n")
         c.close()
     except Exception:
         pass
-' "$local_ep" "$remote_ep" "$ip_local" "$ip_peer" "$underlay" </dev/null >/dev/null 2>&1 &
+' "$local_ep" "$remote_ep" "$gue_local" "$gue_peer" "$isa_local" "$isa_peer" "$a6" "$b6" </dev/null >/dev/null 2>&1 &
     bench_pids+=($!)
 }
 
@@ -1036,7 +809,7 @@ bench_proto_setup_one() {
     # Args: proto role local_ep remote_ep family underlay
     # Sets: bench_dev bench_local_ip bench_peer_ip bench_port bench_err
     local proto=$1 role=$2 local_ep=$3 remote_ep=$4 family=$5 underlay=$6
-    local a4 b4 a6='fd00:250:fa::1' b6='fd00:250:fa::2' sit_dev='gre-b-sit0'
+    local a4 b4 a6='fd00:250:fa::1' b6='fd00:250:fa::2' sit_dev='gre-b-sit0' isatap_dev='gre-b-isatap0'
     local mtu=1380 sit_mtu=1360
     bench_dev="gre-b-$proto"
     bench_err=''
@@ -1046,8 +819,12 @@ bench_proto_setup_one() {
         fou-gre)  a4=198.18.250.25; b4=198.18.250.26; bench_port=5217; mtu=1360 ;;
         gue-ipip) a4=198.18.250.29; b4=198.18.250.30; bench_port=5218; mtu=1360 ;;
         vxlan)    a4=198.18.250.5;  b4=198.18.250.6;  bench_port=5212; mtu=1350 ;;
+        geneve)   a4=198.18.250.33; b4=198.18.250.34; bench_port=5219; mtu=1350 ;;
+        gretap)   a4=198.18.250.37; b4=198.18.250.38; bench_port=5220; mtu=1350 ;;
+        l2tp)     a4=198.18.250.41; b4=198.18.250.42; bench_port=5221; mtu=1350 ;;
         ipip)     a4=198.18.250.9;  b4=198.18.250.10; bench_port=5213; mtu=1380 ;;
         sit)      a4=198.18.250.13; b4=198.18.250.14; bench_port=5214; mtu=1320 ;;
+        isatap)   a4=198.18.250.45; b4=198.18.250.46; bench_port=5222; mtu=1320; a6='fd00:250:fb::1'; b6='fd00:250:fb::2' ;;
         erspan)   a4=198.18.250.17; b4=198.18.250.18; bench_port=5215; mtu=1350 ;;
         *) bench_err='Unknown protocol'; return 1 ;;
     esac
@@ -1061,6 +838,11 @@ bench_proto_setup_one() {
     ip link delete dev "$bench_dev" 2>/dev/null || true
     if [[ $proto == sit ]]; then
         ip link delete dev "$sit_dev" 2>/dev/null || true
+    elif [[ $proto == isatap ]]; then
+        ip link delete dev "$isatap_dev" 2>/dev/null || true
+    elif [[ $proto == l2tp ]]; then
+        ip l2tp del session tunnel_id 254 session_id 254 2>/dev/null || true
+        ip l2tp del tunnel tunnel_id 254 2>/dev/null || true
     fi
 
     case $proto in
@@ -1126,6 +908,34 @@ bench_proto_setup_one() {
                 dev "$underlay" dstport 4799 nolearning 2>/dev/null ||
                 { bench_err='Create failed (vxlan unsupported)'; return 1; }
             ;;
+        geneve)
+            if command -v modprobe >/dev/null; then modprobe geneve 2>/dev/null || true; fi
+            ip link add "$bench_dev" type geneve id 10251 remote "$remote_ep" dstport 6091 2>/dev/null ||
+                { bench_err='Create failed (geneve unsupported)'; return 1; }
+            ;;
+        gretap)
+            if [[ $family == -6 ]]; then
+                if command -v modprobe >/dev/null; then modprobe ip6_gre 2>/dev/null || true; fi
+                ip link add "$bench_dev" type ip6gretap local "$local_ep" remote "$remote_ep" key 253 hoplimit 255 2>/dev/null ||
+                    { bench_err='Create failed (ip6gretap unsupported)'; return 1; }
+            else
+                if command -v modprobe >/dev/null; then modprobe ip_gre 2>/dev/null || true; fi
+                ip link add "$bench_dev" type gretap local "$local_ep" remote "$remote_ep" key 253 ttl 255 2>/dev/null ||
+                    { bench_err='Create failed (gretap unsupported)'; return 1; }
+            fi
+            ;;
+        l2tp)
+            if command -v modprobe >/dev/null; then
+                modprobe l2tp_core 2>/dev/null || true
+                modprobe l2tp_netlink 2>/dev/null || true
+                modprobe l2tp_eth 2>/dev/null || true
+            fi
+            ip l2tp add tunnel tunnel_id 254 peer_tunnel_id 254 encap udp \
+                local "$local_ep" remote "$remote_ep" udp_sport 5091 udp_dport 5091 2>/dev/null ||
+                { bench_err='Create failed (l2tp unsupported)'; return 1; }
+            ip l2tp add session name "$bench_dev" tunnel_id 254 session_id 254 peer_session_id 254 2>/dev/null ||
+                { ip l2tp del tunnel tunnel_id 254 2>/dev/null || true; bench_err='L2TP session failed'; return 1; }
+            ;;
         ipip)
             if [[ $family == -6 ]]; then
                 if command -v modprobe >/dev/null; then modprobe ip6_tunnel 2>/dev/null || true; fi
@@ -1161,6 +971,30 @@ bench_proto_setup_one() {
             ip -6 tunnel add "$bench_dev" mode ipip6 remote "$b6" local "$a6" dev "$sit_dev" hoplimit 255 encaplimit none 2>/dev/null ||
                 { bench_err='ipip6 layer failed'; return 1; }
             ;;
+        isatap)
+            if [[ $family != -4 ]]; then
+                bench_err='IPv4 endpoints only'
+                return 1
+            fi
+            if command -v sysctl >/dev/null && [[ $(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || true) == 1 ]]; then
+                bench_err='IPv6 disabled'
+                return 1
+            fi
+            if command -v modprobe >/dev/null; then
+                modprobe sit 2>/dev/null || true
+                modprobe ip6_tunnel 2>/dev/null || true
+            fi
+            ip -4 tunnel add "$isatap_dev" mode isatap local "$local_ep" remote "$remote_ep" ttl 64 2>/dev/null ||
+                { bench_err='Create failed (in use or unsupported)'; return 1; }
+            bench_created_devs+=("$isatap_dev")
+            ip link set dev "$isatap_dev" mtu "$sit_mtu" &&
+                ip link set dev "$isatap_dev" up &&
+                ip -6 address replace "$a6/64" dev "$isatap_dev" &&
+                ip -6 route replace "$b6/128" dev "$isatap_dev" ||
+                { bench_err='ISATAP underlay config failed'; return 1; }
+            ip -6 tunnel add "$bench_dev" mode ipip6 remote "$b6" local "$a6" dev "$isatap_dev" hoplimit 255 encaplimit none 2>/dev/null ||
+                { bench_err='ipip6 layer failed'; return 1; }
+            ;;
         erspan)
             if [[ $family == -6 ]]; then
                 if command -v modprobe >/dev/null; then modprobe ip6_gre 2>/dev/null || true; fi
@@ -1178,7 +1012,7 @@ bench_proto_setup_one() {
 
     bench_created_devs+=("$bench_dev")
     ip link set dev "$bench_dev" mtu "$mtu" 2>/dev/null || true
-    # Use standard /30 CIDR addressing (works natively on both L2 VXLAN/ERSPAN and L3 GRE/IPIP/SIT).
+    # Use standard /30 CIDR addressing (works natively on L2 VXLAN/GENEVE/GRETAP/L2TP/ERSPAN and L3 GRE/IPIP/SIT/ISATAP).
     if ! ip -4 address replace "$bench_local_ip/30" dev "$bench_dev" 2>/dev/null; then
         bench_err='IPv4 assign failed'
         return 1
@@ -1190,13 +1024,17 @@ bench_proto_setup_one() {
     ip -4 route replace "$bench_peer_ip/32" dev "$bench_dev" 2>/dev/null || true
     relax_rp_filter_for "$bench_dev" "$underlay"
     mss_clamp_apply "$bench_dev" "$mtu"
-    local bench_udp=''
+    local bench_udp='' bench_extra_dev=''
     case $proto in
         vxlan) bench_udp=4799 ;;
+        geneve) bench_udp=6091 ;;
+        l2tp) bench_udp=5091 ;;
         fou-gre) bench_udp=5591 ;;
         gue-ipip) bench_udp=5592 ;;
+        sit) bench_extra_dev=$sit_dev ;;
+        isatap) bench_extra_dev=$isatap_dev ;;
     esac
-    auto_allow_ufw_tunnel "$bench_dev" "$proto" "$remote_ep" "$bench_udp" false "$([[ $proto == sit ]] && printf '%s' "$sit_dev" || true)" || true
+    auto_allow_ufw_tunnel "$bench_dev" "$proto" "$remote_ep" "$bench_udp" false "$bench_extra_dev" || true
     return 0
 }
 
@@ -1212,7 +1050,6 @@ bench_score_protocol() {
     }'
 }
 
-
 bench_pad_colored() {
     # Prints a styled string padded to a fixed visible width.
     local style=$1 text=$2 width=$3 pad
@@ -1227,7 +1064,7 @@ bench_render_results() {
     local -a order=()
     local i rank=0 idx st_style loss_style loss_num mark speed_bar max_speed=1
     local win_proto win_extra='' backup_idx=-1
-    local next_num='' peer_flag='' cmd_a=$default_a cmd_b=$default_b cmd_vni=$default_vni
+    local next_num='' peer_flag='' cmd_a=$default_a cmd_b=$default_b cmd_vni=$default_vni cmd_gvni=$default_geneve_vni
     local cmd_this='' cmd_peer='' sw_this='' sw_peer=''
 
     edge=$(ui_text heading '|')
@@ -1331,16 +1168,17 @@ bench_render_results() {
         cmd_a="10.200.$((blk / 256)).$((blk % 256 + 1))"
         cmd_b="10.200.$((blk / 256)).$((blk % 256 + 2))"
         cmd_vni=$((87 + next_num))
+        cmd_gvni=$((1000 + next_num))
     fi
-    if [[ $win_proto == vxlan ]]; then
-        win_extra=" vxlan $cmd_vni $default_vxlan_port"
-    elif [[ $win_proto == fou-gre ]]; then
-        win_extra=" fou-gre $default_fou_port"
-    elif [[ $win_proto == gue-ipip ]]; then
-        win_extra=" gue-ipip $default_gue_port"
-    elif [[ $win_proto != gre ]]; then
-        win_extra=" $win_proto"
-    fi
+    case $win_proto in
+        gre)      win_extra='' ;;
+        vxlan)    win_extra=" vxlan $cmd_vni $default_vxlan_port" ;;
+        geneve)   win_extra=" geneve $cmd_gvni $default_geneve_port" ;;
+        l2tp)     win_extra=" l2tp $default_l2tp_port" ;;
+        fou-gre)  win_extra=" fou-gre $default_fou_port" ;;
+        gue-ipip) win_extra=" gue-ipip $default_gue_port" ;;
+        *)        win_extra=" $win_proto" ;;
+    esac
 
     # Winner summary card
     printf '\n  %s\n' "$(ui_text heading '+-- Winner Summary ---------------------------------------------')"
@@ -1355,43 +1193,28 @@ bench_render_results() {
 
     # Ready-to-use setup commands card
     printf '\n  %s\n' "$(ui_text heading "+-- Setup Commands for ${res_proto[best_idx]} -------------------------------------")"
-    if [[ ${res_proto[best_idx]} == REV-* ]]; then
-        local rev_tr=${win_proto#rev-} rev_tok iran_ep
-        if [[ $rev_tr == 'kcp+fec' ]]; then rev_tr=kcp; fi
-        rev_tok=$(generate_ipsec_psk)
-        if [[ $role == b ]]; then iran_ep=$local_ep; else iran_ep=$remote_ep; fi
-        local cmd_iran="sudo bash gre-tunnel.sh${peer_flag} reverse-install b ${rev_tr} ${iran_ep} 443 ${rev_tok} turbo true 8443"
-        local cmd_kharej="sudo bash gre-tunnel.sh${peer_flag} reverse-install a ${rev_tr} ${iran_ep} 443 ${rev_tok} turbo true none"
-        printf '  %s  %s\n' "$edge" "$(ui_text heading "Create Reverse ${rev_tr^^} tunnel${next_num:+ #$next_num} (adjust port 443 & forwarded ports as needed):")"
-        printf '  %s    Iran server (Role B — Listener):\n' "$edge"
-        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_iran")"
-        printf '  %s    Kharej server (Role A — Client):\n' "$edge"
-        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_kharej")"
-        printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
-    else
-        cmd_this="sudo bash gre-tunnel.sh${peer_flag} install ${role} ${local_ep} ${remote_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
-        cmd_peer="sudo bash gre-tunnel.sh${peer_flag} install ${peer_role} ${remote_ep} ${local_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
-        if [[ -n $current_type ]]; then
-            local cur_flag=''
-            if [[ $peer_number != legacy ]]; then cur_flag=" --peer $peer_number"; fi
-            if [[ ${current_type,,} == "$win_proto" ]]; then
-                printf '  %s  %s\n' "$edge" "$(ui_text good "Tunnel #$peer_number is already using the best protocol (${res_proto[best_idx]}).")"
-            else
-                sw_this="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
-                sw_peer="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
-                printf '  %s  %s\n' "$edge" "$(ui_text heading "Option A — Switch existing tunnel #$peer_number (${current_type^^} -> ${res_proto[best_idx]}):")"
-                printf '  %s    This server : %s\n' "$edge" "$(ui_text good "$sw_this")"
-                printf '  %s    Peer server : %s\n' "$edge" "$(ui_text good "$sw_peer")"
-                printf '  %s\n' "$edge"
-            fi
+    cmd_this="sudo bash gre-tunnel.sh${peer_flag} install ${role} ${local_ep} ${remote_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
+    cmd_peer="sudo bash gre-tunnel.sh${peer_flag} install ${peer_role} ${remote_ep} ${local_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
+    if [[ -n $current_type ]]; then
+        local cur_flag=''
+        if [[ $peer_number != legacy ]]; then cur_flag=" --peer $peer_number"; fi
+        if [[ ${current_type,,} == "$win_proto" ]]; then
+            printf '  %s  %s\n' "$edge" "$(ui_text good "Tunnel #$peer_number is already using the best protocol (${res_proto[best_idx]}).")"
+        else
+            sw_this="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
+            sw_peer="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
+            printf '  %s  %s\n' "$edge" "$(ui_text heading "Option A — Switch existing tunnel #$peer_number (${current_type^^} -> ${res_proto[best_idx]}):")"
+            printf '  %s    This server : %s\n' "$edge" "$(ui_text good "$sw_this")"
+            printf '  %s    Peer server : %s\n' "$edge" "$(ui_text good "$sw_peer")"
+            printf '  %s\n' "$edge"
         fi
-        printf '  %s  %s\n' "$edge" "$(ui_text heading "Create new tunnel${next_num:+ #$next_num} (${cmd_a} <-> ${cmd_b}):")"
-        printf '  %s    This server (%s):\n' "$edge" "$local_role_name"
-        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_this")"
-        printf '  %s    Peer server (%s):\n' "$edge" "$peer_role_name"
-        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_peer")"
-        printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
     fi
+    printf '  %s  %s\n' "$edge" "$(ui_text heading "Create new tunnel${next_num:+ #$next_num} (${cmd_a} <-> ${cmd_b}):")"
+    printf '  %s    This server (%s):\n' "$edge" "$local_role_name"
+    printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_this")"
+    printf '  %s    Peer server (%s):\n' "$edge" "$peer_role_name"
+    printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_peer")"
+    printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
 }
 
 bench_protocols() (
@@ -1399,32 +1222,19 @@ bench_protocols() (
     command -v ping >/dev/null || die 'Install iputils-ping to run the protocol benchmark.'
     ensure_iperf3
 
-    local peer_side=false suite='' role='' local_ep='' remote_ep='' peer_role=''
+    local peer_side=false role='' local_ep='' remote_ep='' peer_role=''
     local family underlay peer_route device_pattern='[[:space:]]dev[[:space:]]+([^[:space:]]+)'
     local ui_color='' ui_selected_index=0
     local saved_role='' saved_local='' saved_remote='' saved_a='' saved_b='' saved_mtu='' saved_type='' saved_vni='' saved_port='' saved_a6='' saved_b6='' saved_ipsec=''
     local -a bench_created_devs=() bench_pids=() bench_fou_ports=()
-    local -a kernel_protos=(gre xgre fou-gre vxlan ipip sit erspan gue-ipip)
-    local -a rev_protos=(tcp tcpmux stealth pck udp kcp quic ws wsmux wss wssmux)
+    local -a kernel_protos=(gre xgre fou-gre vxlan geneve gretap l2tp ipip sit erspan gue-ipip isatap)
     local proto bench_dev='' bench_local_ip='' bench_peer_ip='' bench_port='' bench_err=''
-    local bench_tmp='' bench_rev_pid='' bench_rev_token='gre-bench-token-2026-v1'
-    local bench_rev_ctrl='' bench_rev_fwd='' bench_rev_echo=''
 
     ui_tty_save
     ui_terminal_style
-    while (( $# > 0 )); do
-        case $1 in
-            --peer-side) peer_side=true; shift ;;
-            --suite)
-                (( $# >= 2 )) || die 'Use --suite kernel, --suite reverse, or --suite both.'
-                suite=${2,,}
-                shift 2
-                ;;
-            *) break ;;
-        esac
-    done
-    if [[ -n $suite && $suite != kernel && $suite != reverse && $suite != both ]]; then
-        die 'Use --suite kernel, --suite reverse, or --suite both.'
+    if [[ ${1-} == --peer-side ]]; then
+        peer_side=true
+        shift
     fi
 
     if (( $# >= 3 )); then
@@ -1432,7 +1242,7 @@ bench_protocols() (
     elif read_saved_tunnel "$unit_file"; then
         role=$saved_role local_ep=$saved_local remote_ep=$saved_remote
     else
-        [[ -t 0 ]] || die 'Usage: sudo bash gre-tunnel.sh bench-protocols [--peer-side] [--suite kernel|reverse|both] ROLE LOCAL_EP PEER_EP'
+        [[ -t 0 ]] || die 'Usage: sudo bash gre-tunnel.sh bench-protocols [--peer-side] ROLE LOCAL_EP PEER_EP'
         if ! ui_arrow_select 'Select this server role for protocol benchmark' 0 'Kharej (Role A)' 'Iran (Role B)'; then
             return 0
         fi
@@ -1447,24 +1257,6 @@ bench_protocols() (
         fi
     fi
 
-    if [[ -z $suite ]]; then
-        if [[ $peer_side == false && -t 0 ]]; then
-            if ! ui_arrow_select 'Choose protocols to benchmark' 0 \
-                'Both    - Kernel (8) + Reverse (11) protocols [all 19]' \
-                'Kernel  - GRE, XGRE, FOU-GRE, GUE-IPIP, VXLAN, IPIP, SIT, ERSPAN' \
-                'Reverse - TCP, Mux, Stealth, PCK, UDP, KCP+FEC, QUIC, WS/WSMux, WSS/WSSMux'; then
-                return 0
-            fi
-            case $ui_selected_index in
-                0) suite=both ;;
-                1) suite=kernel ;;
-                2) suite=reverse ;;
-            esac
-        else
-            suite=kernel
-        fi
-    fi
-
     case ${role,,} in
         a|kharej) role=a; peer_role=b ;;
         b|iran)   role=b; peer_role=a ;;
@@ -1476,57 +1268,39 @@ bench_protocols() (
     [[ $peer_route =~ $device_pattern ]] || die 'Could not detect underlay interface.'
     underlay=${BASH_REMATCH[1]}
 
-    if [[ $suite == reverse || $suite == both ]]; then
-        ensure_reverse_engine
-    fi
-    bench_tmp=$(mktemp -d /tmp/gre-bench.XXXXXX) || die 'Could not create temporary benchmark directory.'
-
     trap bench_proto_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
     if [[ $peer_side == true ]]; then
-        printf '\n%s\n' "$(ui_text heading "Protocol Benchmark Responder (Peer Side — Suite: ${suite^^})")"
+        printf '\n%s\n' "$(ui_text heading 'Protocol Benchmark Responder (Peer Side — 12 Kernel Protocols)')"
         printf 'Setting up temporary test tunnels (%s <-> %s)...\n' "$local_ep" "$remote_ep"
         local ready_count=0
-        if [[ $suite == kernel || $suite == both ]]; then
-            if [[ $family == -4 ]]; then
-                bench_start_swap_listener "$role" "$local_ep" "$remote_ep" "$family" "$underlay"
-            fi
-            for proto in "${kernel_protos[@]}"; do
-                if [[ $proto == gue-ipip ]]; then
-                    if [[ $family == -4 ]]; then
-                        printf '  %-11s %s  (swaps with IPIP on demand via :5310)\n' 'GUE-IPIP' "$(ui_text good 'Standby')"
-                    else
-                        printf '  %-11s %s  (IPv4 endpoints only)\n' 'GUE-IPIP' "$(ui_text down 'Skipped')"
-                    fi
-                    continue
-                fi
-                if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
-                    local -a resp_bind=()
-                    if iperf3 --help 2>&1 | grep -q -- '--bind-dev'; then resp_bind=(--bind-dev "$bench_dev"); fi
-                    iperf3 -s -B "$bench_local_ip" "${resp_bind[@]}" -p "$bench_port" </dev/null >/dev/null 2>&1 &
-                    bench_pids+=($!)
-                    printf '  %-11s %s  (%s:%s)\n' "${proto^^}" "$(ui_text good 'Ready')" "$bench_local_ip" "$bench_port"
-                    ((ready_count += 1))
+        if [[ $family == -4 ]]; then
+            bench_start_swap_listener "$role" "$local_ep" "$remote_ep" "$family" "$underlay"
+        fi
+        for proto in "${kernel_protos[@]}"; do
+            if [[ $proto == gue-ipip || $proto == isatap ]]; then
+                if [[ $family == -4 ]]; then
+                    local swap_with='IPIP'
+                    if [[ $proto == isatap ]]; then swap_with='SIT'; fi
+                    printf '  %-11s %s  (swaps with %s on demand via :5310)\n' "${proto^^}" "$(ui_text good 'Standby')" "$swap_with"
                 else
-                    printf '  %-11s %s  (%s)\n' "${proto^^}" "$(ui_text down 'Skipped')" "$bench_err"
+                    printf '  %-11s %s  (IPv4 endpoints only)\n' "${proto^^}" "$(ui_text down 'Skipped')"
                 fi
-            done
-        fi
-        if [[ $suite == reverse || $suite == both ]]; then
-            bench_rev_start_bench_servers || die 'Python 3 is required to benchmark reverse transports.'
-            for proto in "${rev_protos[@]}"; do
-                bench_rev_ports_for "$proto" || continue
-                local cfile="$bench_tmp/rev-cli-$proto.toml"
-                reverse_write_toml "$cfile" a "$proto" "$remote_ep" "$bench_rev_ctrl" "$bench_rev_token" turbo false none none
-                sed -i 's/^retry_interval = .*/retry_interval = 1/' "$cfile" 2>/dev/null || true
-                "$reverse_engine_bin" -c "$cfile" </dev/null >/dev/null 2>&1 &
+                continue
+            fi
+            if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
+                local -a resp_bind=()
+                if iperf3 --help 2>&1 | grep -q -- '--bind-dev'; then resp_bind=(--bind-dev "$bench_dev"); fi
+                iperf3 -s -B "$bench_local_ip" "${resp_bind[@]}" -p "$bench_port" </dev/null >/dev/null 2>&1 &
                 bench_pids+=($!)
-                printf '  %-11s %s  (-> %s:%s)\n' "$(reverse_transport_label "$proto")" "$(ui_text good 'Ready')" "$remote_ep" "$bench_rev_ctrl"
+                printf '  %-11s %s  (%s:%s)\n' "${proto^^}" "$(ui_text good 'Ready')" "$bench_local_ip" "$bench_port"
                 ((ready_count += 1))
-            done
-        fi
+            else
+                printf '  %-11s %s  (%s)\n' "${proto^^}" "$(ui_text down 'Skipped')" "$bench_err"
+            fi
+        done
         (( ready_count > 0 )) || die 'No benchmark protocols could be initialized.'
         printf '\nResponder is active for up to 10 minutes. Press Enter or Ctrl+C when the test finishes.\n'
         read -r -t 600 _ || true
@@ -1536,8 +1310,8 @@ bench_protocols() (
 
     # Initiator side: print peer-preview style command first
     local peer_cmd
-    printf -v peer_cmd 'sudo bash gre-tunnel.sh bench-protocols --peer-side --suite %s %s %q %q' "$suite" "$peer_role" "$remote_ep" "$local_ep"
-    printf '\n%s\n' "$(ui_text heading "All-Protocol Tunnel Benchmark (Suite: ${suite^^})")"
+    printf -v peer_cmd 'sudo bash gre-tunnel.sh bench-protocols --peer-side %s %q %q' "$peer_role" "$remote_ep" "$local_ep"
+    printf '\n%s\n' "$(ui_text heading 'All-Protocol Tunnel Benchmark (12 Kernel Protocols)')"
     printf '  Endpoints: %s <-> %s\n' "$local_ep" "$remote_ep"
     printf '\n  %s %s\n' "$(ui_text heading 'Step 1 — Run on the OTHER server')" "$(ui_text muted '(peer-preview):')"
     printf '  %s\n\n' "$(ui_text good "$peer_cmd")"
@@ -1557,109 +1331,60 @@ bench_protocols() (
         bench_omit=(-O 1)
     fi
 
-    # --- Part 1: Kernel tunnels ---
-    if [[ $suite == kernel || $suite == both ]]; then
-        for proto in "${kernel_protos[@]}"; do
-            printf '\nTesting %s...\n' "$(ui_text mode "${proto^^}")"
-            if [[ $proto == gue-ipip ]]; then
-                mss_clamp_remove gre-b-ipip
-                ip link delete dev gre-b-ipip 2>/dev/null || true
-                bench_request_swap "$remote_ep" SWAP_GUE_IPIP || true
-                sleep 0.25
-            fi
-            if ! bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
-                printf '  Skipped: %s\n' "$bench_err"
-                res_proto+=("${proto^^}") res_status+=("Skipped") res_ping+=("-") res_jit+=("-") res_loss+=("-") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
-                continue
-            fi
-            p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
-            p_out=$(LC_ALL=C timeout -k 1s 5s ping -n -q -4 -I "$bench_dev" -i 0.15 -c 8 -W 1 "$bench_peer_ip" 2>&1) || true
-            if [[ $p_out =~ $loss_pat ]]; then
-                p_loss=$(LC_ALL=C awk -v v="${BASH_REMATCH[1]}" 'BEGIN { if (v == int(v)) printf "%d", v; else printf "%.1f", v }')
-            fi
-            if [[ $p_out =~ $rtt_pat ]]; then
-                p_avg=${BASH_REMATCH[2]}
-                p_jit=${BASH_REMATCH[4]}
-            fi
-            if [[ $p_avg == '-' ]]; then
-                printf '  No reply (blocked or peer responder not running)\n'
-                res_proto+=("${proto^^}") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
-                continue
-            fi
-            printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
-
-            local -a bench_bind=()
-            if [[ $iperf_help == *--bind-dev* ]]; then
-                bench_bind=(--bind-dev "$bench_dev")
-            fi
-            dl_out=$(timeout -k 2 12 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2000 -P 16 "${bench_omit[@]}" -t 4 -f m -R 2>&1) || dl_out=''
-            dl_val=$(speed_test_parse_mbps "$dl_out")
-            dl_val=${dl_val:-0}
-            ul_out=$(timeout -k 2 12 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2000 -P 16 "${bench_omit[@]}" -t 4 -f m 2>&1) || ul_out=''
-            ul_val=$(speed_test_parse_mbps "$ul_out")
-            ul_val=${ul_val:-0}
-            printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
-
-            sc=$(bench_score_protocol "$p_loss" "$p_avg" "$p_jit" "$dl_val" "$ul_val")
-            res_proto+=("${proto^^}") res_status+=("OK") res_ping+=("${p_avg} ms") res_jit+=("${p_jit} ms") res_loss+=("${p_loss}%") res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
-            if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
-                best_score=$sc
-                best_idx=$(( ${#res_proto[@]} - 1 ))
-            fi
-        done
-    fi
-
-    # --- Part 2: Reverse transports ---
-    if [[ $suite == reverse || $suite == both ]]; then
-        if ufw_is_active; then
-            ufw allow in proto tcp from "$remote_ep" to any port 5311:5321 comment 'gre-tunnel-bench' >/dev/null 2>&1 || true
-            ufw allow in proto udp from "$remote_ep" to any port 5311:5321 comment 'gre-tunnel-bench' >/dev/null 2>&1 || true
+    for proto in "${kernel_protos[@]}"; do
+        printf '\nTesting %s...\n' "$(ui_text mode "${proto^^}")"
+        if [[ $proto == gue-ipip ]]; then
+            mss_clamp_remove gre-b-ipip
+            ip link delete dev gre-b-ipip 2>/dev/null || true
+            bench_request_swap "$remote_ep" SWAP_GUE_IPIP || true
+            sleep 0.25
+        elif [[ $proto == isatap ]]; then
+            mss_clamp_remove gre-b-sit
+            ip link delete dev gre-b-sit 2>/dev/null || true
+            ip link delete dev gre-b-sit0 2>/dev/null || true
+            bench_request_swap "$remote_ep" SWAP_ISATAP || true
+            sleep 0.25
         fi
-        for proto in "${rev_protos[@]}"; do
-            local rlabel
-            rlabel=$(reverse_transport_label "$proto")
-            printf '\nTesting %s...\n' "$(ui_text mode "$rlabel")"
-            bench_rev_ports_for "$proto" || continue
-            local sfile="$bench_tmp/rev-srv-$proto.toml" fports rev_udp_flag=false
-            if [[ $proto == udp ]]; then
-                fports="127.0.0.1:${bench_rev_fwd}=127.0.0.1:5298"
-                rev_udp_flag=true
-            else
-                fports="127.0.0.1:${bench_rev_fwd}=127.0.0.1:5299"
-            fi
-            reverse_write_toml "$sfile" b "$proto" 0.0.0.0 "$bench_rev_ctrl" "$bench_rev_token" turbo "$rev_udp_flag" "$fports" none
-            "$reverse_engine_bin" -c "$sfile" </dev/null >/dev/null 2>&1 &
-            bench_rev_pid=$!
+        if ! bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
+            printf '  Skipped: %s\n' "$bench_err"
+            res_proto+=("${proto^^}") res_status+=("Skipped") res_ping+=("-") res_jit+=("-") res_loss+=("-") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
+            continue
+        fi
+        p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
+        p_out=$(LC_ALL=C timeout -k 1s 5s ping -n -q -4 -I "$bench_dev" -i 0.15 -c 8 -W 1 "$bench_peer_ip" 2>&1) || true
+        if [[ $p_out =~ $loss_pat ]]; then
+            p_loss=$(LC_ALL=C awk -v v="${BASH_REMATCH[1]}" 'BEGIN { if (v == int(v)) printf "%d", v; else printf "%.1f", v }')
+        fi
+        if [[ $p_out =~ $rtt_pat ]]; then
+            p_avg=${BASH_REMATCH[2]}
+            p_jit=${BASH_REMATCH[4]}
+        fi
+        if [[ $p_avg == '-' ]]; then
+            printf '  No reply (blocked or peer responder not running)\n'
+            res_proto+=("${proto^^}") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
+            continue
+        fi
+        printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
 
-            p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
-            local rev_out=''
-            if ! rev_out=$(bench_rev_run_test "$proto" "$bench_rev_fwd"); then
-                kill "$bench_rev_pid" 2>/dev/null || true
-                wait "$bench_rev_pid" 2>/dev/null || true
-                bench_rev_pid=''
-                printf '  No reply (blocked or peer responder not running)\n'
-                res_proto+=("$rlabel") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
-                continue
-            fi
-            kill "$bench_rev_pid" 2>/dev/null || true
-            wait "$bench_rev_pid" 2>/dev/null || true
-            bench_rev_pid=''
+        local -a bench_bind=()
+        if [[ $iperf_help == *--bind-dev* ]]; then
+            bench_bind=(--bind-dev "$bench_dev")
+        fi
+        dl_out=$(timeout -k 2 12 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2000 -P 16 "${bench_omit[@]}" -t 4 -f m -R 2>&1) || dl_out=''
+        dl_val=$(speed_test_parse_mbps "$dl_out")
+        dl_val=${dl_val:-0}
+        ul_out=$(timeout -k 2 12 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2000 -P 16 "${bench_omit[@]}" -t 4 -f m 2>&1) || ul_out=''
+        ul_val=$(speed_test_parse_mbps "$ul_out")
+        ul_val=${ul_val:-0}
+        printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
 
-            read -r p_avg p_jit p_loss dl_val ul_val <<< "$rev_out"
-            p_loss=$(LC_ALL=C awk -v v="${p_loss:-0}" 'BEGIN { if (v == int(v)) printf "%d", v; else printf "%.1f", v }')
-            printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
-            printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
-
-            sc=$(bench_score_protocol "$p_loss" "$p_avg" "$p_jit" "$dl_val" "$ul_val")
-            res_proto+=("$rlabel") res_status+=("OK")
-            res_ping+=("${p_avg} ms") res_jit+=("${p_jit} ms") res_loss+=("${p_loss}%")
-            res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
-            if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
-                best_score=$sc
-                best_idx=$(( ${#res_proto[@]} - 1 ))
-            fi
-        done
-    fi
+        sc=$(bench_score_protocol "$p_loss" "$p_avg" "$p_jit" "$dl_val" "$ul_val")
+        res_proto+=("${proto^^}") res_status+=("OK") res_ping+=("${p_avg} ms") res_jit+=("${p_jit} ms") res_loss+=("${p_loss}%") res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
+        if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
+            best_score=$sc
+            best_idx=$(( ${#res_proto[@]} - 1 ))
+        fi
+    done
 
     bench_render_results "$role" "$peer_role" "$local_ep" "$remote_ep" "${saved_type:-}"
 )
@@ -1872,13 +1597,13 @@ set_ipv6() (
         fi
         for entry in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
             read_saved_tunnel "$entry" || continue
-            if [[ $(endpoint_family "$saved_local" 2>/dev/null || true) == -6 || $saved_type == sit ]]; then
+            if [[ $(endpoint_family "$saved_local" 2>/dev/null || true) == -6 || $saved_type == sit || $saved_type == isatap ]]; then
                 die "Cannot disable IPv6 while ${entry##*/} uses IPv6 or SIT (6to4)."
             fi
         done
         for entry in "$net_dir"/gre-tunnel "$net_dir"/gre-iran*; do
             [[ -d $entry ]] && read_tunnel "${entry##*/}" || continue
-            if [[ $(endpoint_family "$tunnel_local" 2>/dev/null || true) == -6 || $tunnel_mode == sit ]]; then
+            if [[ $(endpoint_family "$tunnel_local" 2>/dev/null || true) == -6 || $tunnel_mode == sit || $tunnel_mode == isatap ]]; then
                 die "Cannot disable IPv6 while ${entry##*/} uses IPv6 or SIT (6to4)."
             fi
         done
@@ -2324,11 +2049,11 @@ set_auto_mtu_one() (
         if [[ $saved_mtu != auto ]]; then
             require_systemd
             new_args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" auto)
-            if [[ $saved_type == vxlan ]]; then
-                new_args+=(vxlan "$saved_vni" "$saved_port")
-            elif [[ $saved_type == fou-gre || $saved_type == gue-ipip ]]; then
+            if [[ $saved_type == vxlan || $saved_type == geneve ]]; then
+                new_args+=("$saved_type" "$saved_vni" "$saved_port")
+            elif [[ $saved_type == fou-gre || $saved_type == gue-ipip || $saved_type == l2tp ]]; then
                 new_args+=("$saved_type" "$saved_port")
-            elif [[ $saved_type == xgre || $saved_type == ipip || $saved_type == sit || $saved_type == erspan ]]; then
+            elif [[ $saved_type == xgre || $saved_type == gretap || $saved_type == ipip || $saved_type == sit || $saved_type == isatap || $saved_type == erspan ]]; then
                 new_args+=("$saved_type")
             fi
             if [[ -n $saved_a6 && -n $saved_b6 ]]; then
@@ -2366,8 +2091,8 @@ set_auto_mtu_one() (
         local ipsec_flag=false sit_dev=''
         if [[ -n ${saved_ipsec:-} ]]; then ipsec_flag=true; fi
         new_mtu=$(auto_mtu "$family" "$tunnel_local" "$tunnel_remote" "$underlay" "$peer_route" "$tunnel_mode" "$ipsec_flag") || return 1
-        if [[ $tunnel_mode == sit ]]; then
-            sit_dev=$(sit_underlay_dev)
+        if [[ $tunnel_mode == sit || $tunnel_mode == isatap ]]; then
+            if [[ $tunnel_mode == isatap ]]; then sit_dev=$(isatap_underlay_dev); else sit_dev=$(sit_underlay_dev); fi
             if ip link show dev "$sit_dev" >/dev/null 2>&1; then
                 ip link set dev "$sit_dev" mtu "$((new_mtu + 40))" || true
             fi
@@ -2420,18 +2145,7 @@ set_auto_mtu() {
 status() {
     local data label state boot local_address remote_address inside_local inside_peer mode
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
-    local rev_role='' rev_transport='' rev_endpoint='' rev_port='' rev_token='' rev_preset='' rev_udp='' rev_ports='' rev_extra=''
-    if read_saved_reverse "$unit_file"; then
-        boot=$(systemctl is-enabled "$service" 2>/dev/null) || boot=${boot:-Unknown}
-        if systemctl is-active --quiet "$service" 2>/dev/null; then state=Connected; else state=Disconnected; fi
-        mode=$(reverse_transport_label "$rev_transport")
-        printf '\nConnection %s (Reverse Tunnel)\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n'             "$peer_number" 'Transport' "$mode" 'Role' "$([[ $rev_role == b ]] && printf 'Iran (Server)' || printf 'Kharej (Client)')"             'State' "$state" 'Start on boot' "$boot" 'Endpoint' "${rev_endpoint}:${rev_port}" 'Preset' "$rev_preset"
-        if [[ $rev_role == b ]]; then
-            printf ' %-13s %s (UDP: %s)\n' 'Forward ports' "$rev_ports" "$rev_udp"
-        fi
-        printf ' %-13s %s\n' 'Config file' "$(reverse_config_path)"
-        return 0
-    fi
+
     data=$(tunnel_info) || die 'The selected tunnel is no longer configured.'
     read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
     printf '\nConnection %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n' \
@@ -2443,11 +2157,11 @@ status() {
                 *) printf ' %-13s %s\n' 'Tunnel IPv6' "$saved_b6 -> $saved_a6" ;;
             esac
         fi
-        if [[ $mode == VXLAN* && $saved_type == vxlan ]]; then
-            printf ' %-13s %s\n %-13s %s\n' 'VXLAN VNI' "$saved_vni" 'VXLAN UDP port' "$saved_port"
+        if [[ ( $mode == VXLAN* || $mode == GENEVE* ) && ( $saved_type == vxlan || $saved_type == geneve ) ]]; then
+            printf ' %-13s %s\n %-13s %s\n' "${saved_type^^} VNI" "$saved_vni" "${saved_type^^} UDP port" "$saved_port"
         fi
-        if [[ ( $mode == FOU-GRE* || $mode == GUE-IPIP* ) && -n ${saved_port:-} ]]; then
-            printf ' %-13s %s (UDP encapsulation)\n' 'FOU/GUE port' "$saved_port"
+        if [[ ( $mode == FOU-GRE* || $mode == GUE-IPIP* || $mode == L2TP* ) && -n ${saved_port:-} ]]; then
+            printf ' %-13s %s (UDP encapsulation)\n' "${saved_type^^} port" "$saved_port"
         fi
         if [[ $mode == XGRE* && $saved_type == xgre ]]; then
             local xk=100
@@ -2456,6 +2170,9 @@ status() {
         fi
         if [[ $mode == SIT* && $saved_type == sit ]]; then
             printf ' %-13s %s (proto 41, IPv4-over-IPv6)\n' 'SIT underlay' "$(sit_underlay_dev)"
+        fi
+        if [[ $mode == ISATAP* && $saved_type == isatap ]]; then
+            printf ' %-13s %s (proto 41, ISATAP IPv4-over-IPv6)\n' 'ISATAP link' "$(isatap_underlay_dev)"
         fi
         if [[ -n ${saved_ipsec:-} ]]; then
             printf ' %-13s %s\n' 'IPsec' 'Enabled (strongSwan IKEv2 PSK)'
@@ -2485,18 +2202,29 @@ lock_changes() {
 }
 
 remove_interface() {
-    local sit_dev
+    local sit_dev isatap_dev l2tp_tid=100
     local saved_role='' saved_local='' saved_remote='' saved_a='' saved_b='' saved_mtu='' saved_type='' saved_vni='' saved_port='' saved_a6='' saved_b6='' saved_ipsec=''
     sit_dev=$(sit_underlay_dev)
+    isatap_dev=$(isatap_underlay_dev)
+    if [[ $peer_number != legacy ]]; then l2tp_tid=$((100 + peer_number)); fi
     lock_changes /run/gre-tunnel.lock
     mss_clamp_remove "$interface"
     if ip link show dev "$interface" >/dev/null 2>&1; then
         [[ $(cat "$net_dir/$interface/ifalias") == "$owner "* ]] || die "$interface is managed outside this script."
-        ip link delete dev "$interface"
+        ip link delete dev "$interface" 2>/dev/null || true
+    fi
+    if read_saved_tunnel "$unit_file" && [[ $saved_type == l2tp ]]; then
+        ip l2tp del session tunnel_id "$l2tp_tid" session_id "$l2tp_tid" 2>/dev/null || true
+        ip l2tp del tunnel tunnel_id "$l2tp_tid" 2>/dev/null || true
     fi
     if ip link show dev "$sit_dev" >/dev/null 2>&1; then
         if [[ $(cat "$net_dir/$sit_dev/ifalias" 2>/dev/null || true) == "$owner sit-underlay $interface "* ]]; then
             ip link delete dev "$sit_dev"
+        fi
+    fi
+    if ip link show dev "$isatap_dev" >/dev/null 2>&1; then
+        if [[ $(cat "$net_dir/$isatap_dev/ifalias" 2>/dev/null || true) == "$owner isatap-underlay $interface "* ]]; then
+            ip link delete dev "$isatap_dev"
         fi
     fi
     if read_saved_tunnel "$unit_file" && [[ ( $saved_type == fou-gre || $saved_type == gue-ipip ) && -n $saved_port && -n $saved_local ]]; then
@@ -2638,20 +2366,20 @@ up() {
         shift 6
         while (( $# > 0 )); do
             case $1 in
-                xgre|ipip|sit|erspan)
-                    [[ -z $req_type ]] || die 'Choose only one tunnel mode (gre, xgre, fou-gre, gue-ipip, vxlan, ipip, sit, or erspan).'
+                xgre|gretap|ipip|sit|isatap|erspan)
+                    [[ -z $req_type ]] || die 'Choose only one tunnel mode.'
                     req_type=$1
                     shift 1
                     ;;
-                fou-gre|gue-ipip)
+                fou-gre|gue-ipip|l2tp)
                     (( $# >= 2 )) && [[ -z $req_type ]] || die "Use $1 followed by the UDP port."
                     req_type=$1
                     vxlan_port=$2
                     shift 2
                     ;;
-                vxlan)
-                    (( $# >= 3 )) && [[ -z $req_type ]] || die 'Use vxlan followed by the VNI and UDP port.'
-                    req_type=vxlan
+                vxlan|geneve)
+                    (( $# >= 3 )) && [[ -z $req_type ]] || die "Use $1 followed by the VNI and UDP port."
+                    req_type=$1
                     vni=$2 vxlan_port=$3
                     shift 3
                     ;;
@@ -2673,7 +2401,7 @@ up() {
 
     ipv4 "$a_ipv4" && ipv4 "$b_ipv4" || die 'Both inner addresses must be unicast IPv4 addresses without a prefix.'
     [[ $a_ipv4 != "$b_ipv4" ]] || die 'Choose two different inner IPv4 addresses.'
-    if [[ $req_type == sit && -z $a_ipv6 && -z $b_ipv6 ]]; then
+    if [[ ( $req_type == sit || $req_type == isatap ) && -z $a_ipv6 && -z $b_ipv6 ]]; then
         a_ipv6=$default_a6
         b_ipv6=$default_b6
     fi
@@ -2698,6 +2426,25 @@ up() {
         vxlan)
             validate_vxlan "$vni" "$vxlan_port"
             mode=vxlan
+            ;;
+        geneve)
+            validate_vxlan "$vni" "$vxlan_port"
+            mode=geneve
+            ;;
+        gretap)
+            if [[ $family == -6 ]]; then
+                mode=ip6gretap
+            else
+                mode=gretap
+            fi
+            ;;
+        l2tp)
+            port_number "$vxlan_port" || die 'Enter an L2TP UDP port from 1 to 65535.'
+            mode=l2tp
+            ;;
+        isatap)
+            [[ $family == -4 ]] || die 'ISATAP requires IPv4 server endpoints.'
+            mode=isatap
             ;;
         xgre)
             if [[ $family == -6 ]]; then
@@ -2776,12 +2523,17 @@ up() {
     check_subnet_clash "$a_ipv4" "$b_ipv4"
     if [[ $check_only == true ]]; then return 0; fi
     local sit_dev='' sit_sig='' sit_outer_mtu=0 rebuild_sit=false
-    if [[ $mode == sit ]]; then
+    if [[ $mode == sit || $mode == isatap ]]; then
         if command -v sysctl >/dev/null && [[ $(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || true) == 1 ]]; then
-            die 'IPv6 is disabled server-wide (disable_ipv6=1). Enable IPv6 (More actions -> 4 IPv6 on/off) to use SIT (6to4).'
+            die "IPv6 is disabled server-wide (disable_ipv6=1). Enable IPv6 (More actions -> 4 IPv6 on/off) to use ${mode^^}."
         fi
-        sit_dev=$(sit_underlay_dev)
-        sit_sig="$owner sit-underlay $interface $local_endpoint $peer_endpoint"
+        if [[ $mode == isatap ]]; then
+            sit_dev=$(isatap_underlay_dev)
+            sit_sig="$owner isatap-underlay $interface $local_endpoint $peer_endpoint"
+        else
+            sit_dev=$(sit_underlay_dev)
+            sit_sig="$owner sit-underlay $interface $local_endpoint $peer_endpoint"
+        fi
         sit_outer_mtu=$((mtu + 40))
     fi
     signature="$owner $mode $local_endpoint $peer_endpoint $inner_local $inner_peer"
@@ -2791,7 +2543,7 @@ up() {
             details=$(ip -d -o link show dev "$interface")
             [[ " $details " == *" vxlan id $vni "* && " $details " == *" dstport $vxlan_port "* ]] ||
                 die 'Stop the existing VXLAN tunnel before changing its VNI or UDP port.'
-        elif [[ $mode == sit ]]; then
+        elif [[ $mode == sit || $mode == isatap ]]; then
             if ! ip link show dev "$sit_dev" >/dev/null 2>&1 ||
                [[ $(cat "$net_dir/$sit_dev/ifalias" 2>/dev/null || true) != "$sit_sig" ]]; then
                 # Automatically migrate legacy plain-SIT interface to nested sit-N + ipip6.
@@ -2819,6 +2571,37 @@ up() {
                 if command -v modprobe >/dev/null; then modprobe vxlan 2>/dev/null || true; fi
                 ip link add "$interface" type vxlan id "$vni" local "$local_endpoint" remote "$peer_endpoint" \
                     dev "$underlay" dstport "$vxlan_port" nolearning || die 'Could not create VXLAN. Check kernel vxlan support (modprobe vxlan) and whether this VNI/UDP port is already in use.'
+                ;;
+            geneve)
+                if command -v modprobe >/dev/null; then modprobe geneve 2>/dev/null || true; fi
+                ip link add "$interface" type geneve id "$vni" remote "$peer_endpoint" dstport "$vxlan_port" ||
+                    die 'Could not create GENEVE. Check kernel geneve support (modprobe geneve) and whether this VNI/UDP port is free.'
+                ;;
+            gretap)
+                if command -v modprobe >/dev/null; then modprobe ip_gre 2>/dev/null || true; fi
+                ip link add "$interface" type gretap local "$local_endpoint" remote "$peer_endpoint" key "$erspan_key" ttl 255 ||
+                    die 'Could not create GRETAP. Check kernel ip_gre support and for an existing tunnel using these endpoints.'
+                ;;
+            ip6gretap)
+                if command -v modprobe >/dev/null; then modprobe ip6_gre 2>/dev/null || true; fi
+                ip link add "$interface" type ip6gretap local "$local_endpoint" remote "$peer_endpoint" key "$erspan_key" hoplimit 255 ||
+                    die 'Could not create IP6GRETAP. Check kernel ip6_gre support and for an existing tunnel using these endpoints.'
+                ;;
+            l2tp)
+                if command -v modprobe >/dev/null; then
+                    modprobe l2tp_core 2>/dev/null || true
+                    modprobe l2tp_netlink 2>/dev/null || true
+                    modprobe l2tp_eth 2>/dev/null || true
+                fi
+                ip l2tp del session tunnel_id "$erspan_key" session_id "$erspan_key" 2>/dev/null || true
+                ip l2tp del tunnel tunnel_id "$erspan_key" 2>/dev/null || true
+                ip l2tp add tunnel tunnel_id "$erspan_key" peer_tunnel_id "$erspan_key" encap udp \
+                    local "$local_endpoint" remote "$peer_endpoint" udp_sport "$vxlan_port" udp_dport "$vxlan_port" ||
+                    die 'Could not create L2TPv3 tunnel. Check kernel l2tp_eth/l2tp_netlink support and UDP port.'
+                if ! ip l2tp add session name "$interface" tunnel_id "$erspan_key" session_id "$erspan_key" peer_session_id "$erspan_key"; then
+                    ip l2tp del tunnel tunnel_id "$erspan_key" 2>/dev/null || true
+                    die 'Could not create L2TPv3 Ethernet session.'
+                fi
                 ;;
             xgre)
                 if command -v modprobe >/dev/null; then modprobe ip_gre 2>/dev/null || true; fi
@@ -2867,18 +2650,20 @@ up() {
                 ip -6 tunnel add "$interface" mode any remote "$peer_endpoint" local "$local_endpoint" ttl 255 ||
                     die 'Could not create IPIP (IPv6). Check kernel ip6_tunnel support and for an existing tunnel using these endpoints.'
                 ;;
-            sit)
+            sit|isatap)
                 if command -v modprobe >/dev/null; then
                     modprobe sit 2>/dev/null || true
                     modprobe ip6_tunnel 2>/dev/null || true
                 fi
                 if ip link show dev "$sit_dev" >/dev/null 2>&1; then
-                    [[ $(cat "$net_dir/$sit_dev/ifalias" 2>/dev/null || true) == "$owner sit-underlay "* ]] ||
+                    [[ $(cat "$net_dir/$sit_dev/ifalias" 2>/dev/null || true) == "$owner ${mode}-underlay "* ]] ||
                         die "$sit_dev already exists and is managed outside this script."
-                    ip link delete dev "$sit_dev" || die "Could not replace stale SIT underlay $sit_dev."
+                    ip link delete dev "$sit_dev" || die "Could not replace stale ${mode^^} underlay $sit_dev."
                 fi
-                ip -4 tunnel add "$sit_dev" mode sit remote "$peer_endpoint" local "$local_endpoint" ttl 255 ||
-                    die 'Could not create SIT (6to4) underlay. Check kernel sit support and for an existing tunnel using these endpoints.'
+                local ul_ttl=255
+                if [[ $mode == isatap ]]; then ul_ttl=64; fi
+                ip -4 tunnel add "$sit_dev" mode "$mode" remote "$peer_endpoint" local "$local_endpoint" ttl "$ul_ttl" ||
+                    die "Could not create ${mode^^} underlay. Check kernel sit support and for an existing tunnel using these endpoints." 
                 if ! ip link set dev "$sit_dev" mtu "$sit_outer_mtu" ||
                    ! ip link set dev "$sit_dev" up ||
                    ! ip -6 address replace "$inner_local6/64" dev "$sit_dev" ||
@@ -2918,7 +2703,7 @@ up() {
         fi
     fi
 
-    if [[ -n $inner_local6 && $mode != sit ]]; then
+    if [[ -n $inner_local6 && $mode != sit && $mode != isatap ]]; then
         ip -6 address replace "$inner_local6" peer "$inner_peer6/128" dev "$interface" 2>/dev/null || {
             ip -6 address replace "$inner_local6/128" dev "$interface" &&
                 ip -6 route replace "$inner_peer6/128" dev "$interface"
@@ -2937,18 +2722,20 @@ up() {
     auto_allow_ufw_tunnel "$interface" "$mode" "$peer_endpoint" "$vxlan_port" "$([[ -n $ipsec_psk ]] && printf true || printf false)" "$sit_dev" || true
     printf 'Tunnel %s ready (%s%s). Local IPv4 %s, peer IPv4 %s. MTU %s bytes (%s).\n' \
         "$interface" "${mode^^}" "${ipsec_psk:+ + IPsec}" "$inner_local" "$inner_peer" "$mtu" "$requested_mtu"
-    if [[ $mode == sit ]]; then
-        printf 'SIT underlay %s (proto 41, MTU %s): %s -> %s (carries IPv4 over IPv6).\n' \
-            "$sit_dev" "$sit_outer_mtu" "$inner_local6" "$inner_peer6"
+    if [[ $mode == sit || $mode == isatap ]]; then
+        printf '%s underlay %s (proto 41, MTU %s): %s -> %s (carries IPv4 over IPv6).\n' \
+            "${mode^^}" "$sit_dev" "$sit_outer_mtu" "$inner_local6" "$inner_peer6"
     elif [[ -n $inner_local6 ]]; then
         printf 'Private IPv6: %s -> %s.\n' "$inner_local6" "$inner_peer6"
     fi
-    if [[ $mode == vxlan ]]; then
-        printf 'VXLAN VNI %s, UDP port %s. Use these values on the peer.\n' "$vni" "$vxlan_port"
-    elif [[ $mode == fou-gre || $mode == gue-ipip ]]; then
-        printf '%s UDP port %s (key %s). Use the same tunnel number and UDP port on the peer.\n' "${mode^^}" "$vxlan_port" "$erspan_key"
+    if [[ $mode == vxlan || $mode == geneve ]]; then
+        printf '%s VNI %s, UDP port %s. Use these values on the peer.\n' "${mode^^}" "$vni" "$vxlan_port"
+    elif [[ $mode == fou-gre || $mode == gue-ipip || $mode == l2tp ]]; then
+        printf '%s UDP port %s (id/key %s). Use the same tunnel number and UDP port on the peer.\n' "${mode^^}" "$vxlan_port" "$erspan_key"
     elif [[ $mode == xgre || $mode == ip6xgre ]]; then
         printf 'XGRE key %s (ttl 255, tos inherit, nopmtudisc). Use the same tunnel number on the peer.\n' "$erspan_key"
+    elif [[ $mode == gretap || $mode == ip6gretap ]]; then
+        printf 'GRETAP key %s (L2 Ethernet-over-GRE). Use the same tunnel number on the peer.\n' "$erspan_key"
     elif [[ $mode == erspan || $mode == ip6erspan ]]; then
         printf 'ERSPAN key %s (erspan_ver 1). Use the same tunnel number on the peer.\n' "$erspan_key"
     fi
@@ -2985,17 +2772,17 @@ read_saved_tunnel() {
             idx=6
             while (( idx < ${#tokens[@]} )); do
                 case ${tokens[idx]} in
-                    xgre|ipip|sit|erspan)
+                    xgre|gretap|ipip|sit|isatap|erspan)
                         saved_type=${tokens[idx]}
                         ((idx += 1))
                         ;;
-                    fou-gre|gue-ipip)
+                    fou-gre|gue-ipip|l2tp)
                         saved_type=${tokens[idx]}
                         saved_port=${tokens[idx+1]:-}
                         ((idx += 2))
                         ;;
-                    vxlan)
-                        saved_type=vxlan
+                    vxlan|geneve)
+                        saved_type=${tokens[idx]}
                         saved_vni=${tokens[idx+1]:-}
                         saved_port=${tokens[idx+2]:-}
                         ((idx += 3))
@@ -3032,25 +2819,29 @@ assert_unique() {
         if [[ -n $a_ipv6 && -n $saved_a6 && ( $a_ipv6 == "$saved_a6" || $a_ipv6 == "$saved_b6" || $b_ipv6 == "$saved_a6" || $b_ipv6 == "$saved_b6" ) ]]; then
             die "An inner IPv6 address is already reserved by ${entry##*/}. Choose a different inner IPv6 pair."
         fi
-        if [[ $mode == vxlan && $saved_type == vxlan && $vni == "$saved_vni" && $vxlan_port == "$saved_port" &&
+        if [[ ( $mode == vxlan || $mode == geneve ) && $saved_type == "$mode" && $vni == "$saved_vni" && $vxlan_port == "$saved_port" &&
               $family == "$(endpoint_family "$saved_local")" ]]; then
-            die "VXLAN VNI $vni and UDP port $vxlan_port are already reserved by ${entry##*/}."
+            die "${mode^^} VNI $vni and UDP port $vxlan_port are already reserved by ${entry##*/}."
         fi
-        if [[ ( $mode == fou-gre || $mode == gue-ipip ) && ( $saved_type == fou-gre || $saved_type == gue-ipip ) &&
+        if [[ ( $mode == fou-gre || $mode == gue-ipip || $mode == l2tp ) && ( $saved_type == fou-gre || $saved_type == gue-ipip || $saved_type == l2tp ) &&
               $vxlan_port == "$saved_port" && $local_endpoint == "$saved_local" ]]; then
             die "UDP port $vxlan_port on $local_endpoint is already reserved by ${entry##*/} (${saved_type^^})."
         fi
         local mode_kind=gre
         case $mode in
             xgre|ip6xgre) mode_kind=xgre ;;
+            gretap|ip6gretap) mode_kind=gretap ;;
             fou-gre) mode_kind=fou-gre ;;
             gue-ipip) mode_kind=gue-ipip ;;
+            l2tp) mode_kind=l2tp ;;
             ipip|ip6tnl) mode_kind=ipip ;;
             sit) mode_kind=sit ;;
+            isatap) mode_kind=isatap ;;
             erspan|ip6erspan) mode_kind=erspan ;;
             vxlan) mode_kind=vxlan ;;
+            geneve) mode_kind=geneve ;;
         esac
-        if [[ $mode_kind != vxlan && $mode_kind != fou-gre && $mode_kind != gue-ipip &&
+        if [[ $mode_kind != vxlan && $mode_kind != geneve && $mode_kind != fou-gre && $mode_kind != gue-ipip && $mode_kind != l2tp &&
               $saved_type == "$mode_kind" && $local_endpoint == "$saved_local" && $peer_endpoint == "$saved_remote" ]]; then
             die "These endpoints already belong to ${entry##*/} (${saved_type^^})."
         fi
@@ -3313,7 +3104,7 @@ auto_allow_ufw_tunnel() {
     local dev=$1 mode=$2 peer_ip=$3 vxlan_port=${4-} ipsec_on=${5-false} extra_dev=${6-}
     (( EUID == 0 )) || return 0
     ufw_is_active || return 0
-    if [[ ( $mode == vxlan || $mode == fou-gre || $mode == gue-ipip ) && -n $vxlan_port ]]; then
+    if [[ ( $mode == vxlan || $mode == geneve || $mode == l2tp || $mode == fou-gre || $mode == gue-ipip ) && -n $vxlan_port ]]; then
         ufw allow in proto udp from "$peer_ip" to any port "$vxlan_port" comment 'gre-tunnel' >/dev/null 2>&1 || true
     elif [[ -n $peer_ip ]]; then
         ufw allow in from "$peer_ip" comment 'gre-tunnel' >/dev/null 2>&1 || true
@@ -3365,11 +3156,11 @@ ensure_ufw_rules() (
             fi
             if read_saved_tunnel "$unit_file"; then
                 extra_dev=''
-                if [[ $saved_type == sit ]]; then extra_dev=$(sit_underlay_dev); fi
+                if [[ $saved_type == sit ]]; then extra_dev=$(sit_underlay_dev); elif [[ $saved_type == isatap ]]; then extra_dev=$(isatap_underlay_dev); fi
                 auto_allow_ufw_tunnel "$interface" "$saved_type" "$saved_remote" "$saved_port" "$([[ -n ${saved_ipsec:-} ]] && printf true || printf false)" "$extra_dev"
             elif read_tunnel; then
                 extra_dev=''
-                if [[ $tunnel_mode == sit ]]; then extra_dev=$(sit_underlay_dev); fi
+                if [[ $tunnel_mode == sit ]]; then extra_dev=$(sit_underlay_dev); elif [[ $tunnel_mode == isatap ]]; then extra_dev=$(isatap_underlay_dev); fi
                 auto_allow_ufw_tunnel "$interface" "$tunnel_mode" "$tunnel_remote" "" false "$extra_dev"
             fi
             if [[ -s $ports_dir/$interface.rules ]]; then
@@ -3789,6 +3580,18 @@ EOF
             mode_label='VXLAN'
             extra_info="VNI ${saved_vni:-$default_vni}, UDP ${saved_port:-$default_vxlan_port}"
             ;;
+        geneve)
+            mode_label='GENEVE'
+            extra_info="VNI ${saved_vni:-$default_geneve_vni}, UDP ${saved_port:-$default_geneve_port}"
+            ;;
+        gretap|ip6gretap)
+            mode_label='GRETAP'
+            extra_info="key $erspan_k, L2-over-GRE"
+            ;;
+        l2tp)
+            mode_label='L2TP'
+            extra_info="UDP ${saved_port:-$default_l2tp_port}, id $erspan_k"
+            ;;
         xgre|ip6xgre)
             mode_label='XGRE'
             extra_info="key $erspan_k, ttl 255, nopmtudisc"
@@ -3805,6 +3608,10 @@ EOF
         sit)
             mode_label='SIT'
             extra_info="underlay $(sit_underlay_dev), proto 41"
+            ;;
+        isatap)
+            mode_label='ISATAP'
+            extra_info="underlay $(isatap_underlay_dev), proto 41"
             ;;
         erspan|ip6erspan)
             mode_label='ERSPAN'
@@ -3907,10 +3714,7 @@ peer_setup_preview() {
     local ui_color='' cmd_str=''
     local -a command=(sudo bash gre-tunnel.sh)
     ui_terminal_style
-    if read_saved_reverse "$unit_file"; then
-        reverse_peer_preview
-        return $?
-    fi
+
     read_saved_tunnel "$unit_file" || die 'Install the tunnel as a boot service to preview the other end.'
     case ${saved_role,,} in
         a|kharej) peer_role=b ;;
@@ -3919,7 +3723,7 @@ peer_setup_preview() {
     esac
     if [[ $peer_number != legacy ]]; then command+=(--peer "$peer_number"); fi
     command+=(install "$peer_role" "$saved_remote" "$saved_local" "$saved_a" "$saved_b" "$saved_mtu")
-    if [[ $saved_type == vxlan ]]; then command+=(vxlan "$saved_vni" "$saved_port"); elif [[ $saved_type == fou-gre || $saved_type == gue-ipip ]]; then command+=("$saved_type" "$saved_port"); elif [[ $saved_type == xgre || $saved_type == ipip || $saved_type == sit || $saved_type == erspan ]]; then command+=("$saved_type"); fi
+    if [[ $saved_type == vxlan || $saved_type == geneve ]]; then command+=("$saved_type" "$saved_vni" "$saved_port"); elif [[ $saved_type == fou-gre || $saved_type == gue-ipip || $saved_type == l2tp ]]; then command+=("$saved_type" "$saved_port"); elif [[ $saved_type == xgre || $saved_type == gretap || $saved_type == ipip || $saved_type == sit || $saved_type == isatap || $saved_type == erspan ]]; then command+=("$saved_type"); fi
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then command+=(ipv6 "$saved_a6" "$saved_b6"); fi
     if [[ -n ${saved_ipsec:-} ]]; then command+=(ipsec "$saved_ipsec"); fi
     printf -v cmd_str '%q ' "${command[@]}"
@@ -3933,7 +3737,7 @@ edit_tunnel() (
     require_systemd
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec=''
     local staged='' backup='' rollback=false port_active=false speed_active=false index value answer fragment
-    local -a labels=('Local endpoint' 'Peer endpoint' 'Kharej tunnel IPv4' 'Iran tunnel IPv4' 'MTU' 'Tunnel type (gre/xgre/fou-gre/gue-ipip/vxlan/ipip/sit/erspan)')
+    local -a labels=('Local endpoint' 'Peer endpoint' 'Kharej tunnel IPv4' 'Iran tunnel IPv4' 'MTU' 'Tunnel type (gre/xgre/fou-gre/gue-ipip/vxlan/geneve/gretap/l2tp/ipip/sit/isatap/erspan)')
     local -a settings args old_args
     local original
 
@@ -3941,7 +3745,7 @@ edit_tunnel() (
     read_saved_tunnel "$unit_file" || die 'Could not read the saved tunnel settings.'
     settings=("$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" "$saved_type")
     old_args=("$saved_role" "${settings[@]:0:5}")
-    if [[ $saved_type == vxlan ]]; then old_args+=(vxlan "$saved_vni" "$saved_port"); elif [[ $saved_type == fou-gre || $saved_type == gue-ipip ]]; then old_args+=("$saved_type" "$saved_port"); elif [[ $saved_type == xgre || $saved_type == ipip || $saved_type == sit || $saved_type == erspan ]]; then old_args+=("$saved_type"); fi
+    if [[ $saved_type == vxlan || $saved_type == geneve ]]; then old_args+=("$saved_type" "$saved_vni" "$saved_port"); elif [[ $saved_type == fou-gre || $saved_type == gue-ipip || $saved_type == l2tp ]]; then old_args+=("$saved_type" "$saved_port"); elif [[ $saved_type == xgre || $saved_type == gretap || $saved_type == ipip || $saved_type == sit || $saved_type == isatap || $saved_type == erspan ]]; then old_args+=("$saved_type"); fi
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then old_args+=(ipv6 "$saved_a6" "$saved_b6"); fi
     if [[ -n ${saved_ipsec:-} ]]; then old_args+=(ipsec "$saved_ipsec"); fi
     printf '\nEdit tunnel #%s\nPress Enter to keep a value. The tunnel will restart when you apply changes.\n' "$peer_number"
@@ -3952,10 +3756,11 @@ edit_tunnel() (
     args=("$saved_role" "${settings[@]:0:5}")
     case ${settings[5],,} in
         gre) ;;
-        xgre|ipip|sit|erspan) args+=("${settings[5],,}") ;;
-        fou-gre|gue-ipip)
+        xgre|gretap|ipip|sit|isatap|erspan) args+=("${settings[5],,}") ;;
+        fou-gre|gue-ipip|l2tp)
             local def_fp=$default_fou_port
-            if [[ ${settings[5],,} == gue-ipip ]]; then def_fp=$default_gue_port; fi
+            if [[ ${settings[5],,} == gue-ipip ]]; then def_fp=$default_gue_port
+            elif [[ ${settings[5],,} == l2tp ]]; then def_fp=$default_l2tp_port; fi
             saved_port=${saved_port:-$def_fp}
             read -r -p "${settings[5]^^} UDP port [$saved_port] (or 'r' for random): " value || return 0
             if [[ ${value,,} == r || ${value,,} == random ]]; then
@@ -3964,19 +3769,21 @@ edit_tunnel() (
             fi
             args+=("${settings[5],,}" "${value:-$saved_port}")
             ;;
-        vxlan)
-            saved_vni=${saved_vni:-$default_vni}
-            saved_port=${saved_port:-$default_vxlan_port}
-            read -r -p "VXLAN VNI [$saved_vni] (or 'r' for random): " value || return 0
+        vxlan|geneve)
+            local ed_t=${settings[5],,} def_v=$default_vni def_p=$default_vxlan_port
+            if [[ $ed_t == geneve ]]; then def_v=$default_geneve_vni def_p=$default_geneve_port; fi
+            saved_vni=${saved_vni:-$def_v}
+            saved_port=${saved_port:-$def_p}
+            read -r -p "${ed_t^^} VNI [$saved_vni] (or 'r' for random): " value || return 0
             if [[ ${value,,} == r || ${value,,} == random ]]; then
                 local rand_vni rand_port
                 rand_vni=$(random_vxlan_vni)
                 rand_port=$(random_vxlan_port)
-                printf 'Selected clean random VXLAN: VNI %s, UDP port %s\n' "$rand_vni" "$rand_port"
-                args+=(vxlan "$rand_vni" "$rand_port")
+                printf 'Selected clean random %s: VNI %s, UDP port %s\n' "${ed_t^^}" "$rand_vni" "$rand_port"
+                args+=("$ed_t" "$rand_vni" "$rand_port")
             else
-                args+=(vxlan "${value:-$saved_vni}")
-                read -r -p "VXLAN UDP port [$saved_port] (or 'r' for random): " value || return 0
+                args+=("$ed_t" "${value:-$saved_vni}")
+                read -r -p "${ed_t^^} UDP port [$saved_port] (or 'r' for random): " value || return 0
                 if [[ ${value,,} == r || ${value,,} == random ]]; then
                     value=$(random_vxlan_port)
                     printf 'Selected clean random UDP port: %s\n' "$value"
@@ -3984,7 +3791,7 @@ edit_tunnel() (
                 args+=("${value:-$saved_port}")
             fi
             ;;
-        *) die 'Choose GRE, XGRE, FOU-GRE, GUE-IPIP, VXLAN, IPIP, SIT, or ERSPAN.' ;;
+        *) die 'Choose GRE, XGRE, FOU-GRE, GUE-IPIP, VXLAN, GENEVE, GRETAP, L2TP, IPIP, SIT, ISATAP, or ERSPAN.' ;;
     esac
     local new_a6=$saved_a6 new_b6=$saved_b6
     read -r -p "Inner IPv6 for Kharej [${saved_a6:-none}] (/ clears): " value || return 0
@@ -4087,14 +3894,14 @@ switch_tunnel_mode() (
     for answer in "$@"; do
         case ${answer,,} in
             --yes) auto_yes=true ;;
-            gre|xgre|fou-gre|gue-ipip|vxlan|ipip|sit|erspan) req_mode=${answer,,} ;;
+            gre|xgre|fou-gre|gue-ipip|vxlan|geneve|gretap|l2tp|ipip|sit|isatap|erspan) req_mode=${answer,,} ;;
         esac
     done
     if [[ -n $req_mode ]]; then
         [[ $req_mode != "$saved_type" ]] || { printf 'Tunnel #%s is already %s.\n' "$peer_number" "${saved_type^^}"; return 0; }
         target_type=$req_mode
     elif [[ -t 0 && $auto_yes == false ]]; then
-        for m in gre xgre fou-gre gue-ipip vxlan ipip sit erspan; do
+        for m in gre xgre fou-gre gue-ipip vxlan geneve gretap l2tp ipip sit isatap erspan; do
             [[ $m != "$saved_type" ]] || continue
             alt_modes+=("$m")
             case $m in
@@ -4103,9 +3910,13 @@ switch_tunnel_mode() (
                 fou-gre)  alt_labels+=("FOU-GRE  (GRE-over-UDP port $default_fou_port, fast kernel UDP bypass)") ;;
                 gue-ipip) alt_labels+=("GUE-IPIP (IPIP-over-UDP port $default_gue_port, lightest kernel UDP)") ;;
                 vxlan)    alt_labels+=("VXLAN    (UDP port $default_vxlan_port, L2-over-UDP)") ;;
-                ipip)     alt_labels+=('IPIP     (Azumi core, 20B overhead, ttl 255)') ;;
-                sit)      alt_labels+=('SIT      (6to4 proto 41 + IPv4-over-IPv6, 60B)') ;;
-                erspan)   alt_labels+=('ERSPAN   (ERSPAN / IP6ERSPAN L2-over-GRE)') ;;
+                geneve)   alt_labels+=("GENEVE   (Azumi GENEVE UDP port $default_geneve_port, L2-over-UDP)") ;;
+                gretap)   alt_labels+=('GRETAP   (Azumi GRETAP / IP6GRETAP L2-over-GRE)') ;;
+                l2tp)     alt_labels+=("L2TP     (Azumi L2TPv3 Ethernet over UDP port $default_l2tp_port)") ;;
+                ipip)     alt_labels+=('IPIP     (Azumi IPIP / IP6IP6, 20B overhead, ttl 255)') ;;
+                sit)      alt_labels+=('SIT      (Azumi 6to4 proto 41 + IPv4-over-IPv6, 60B)') ;;
+                isatap)   alt_labels+=('ISATAP   (Azumi ISATAP proto 41 + IPv4-over-IPv6, 60B)') ;;
+                erspan)   alt_labels+=('ERSPAN   (Azumi ERSPAN / IP6ERSPAN L2-over-GRE)') ;;
             esac
         done
         if ! ui_arrow_select "Switch tunnel #$peer_number (current: ${saved_type^^})" 0 "${alt_labels[@]}"; then
@@ -4151,6 +3962,22 @@ switch_tunnel_mode() (
             target_desc="VXLAN (default VNI $default_vni, UDP port $default_vxlan_port)"
             args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" vxlan "$default_vni" "$default_vxlan_port")
             ;;
+        geneve)
+            target_desc="GENEVE (default VNI $default_geneve_vni, UDP port $default_geneve_port)"
+            args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" geneve "$default_geneve_vni" "$default_geneve_port")
+            ;;
+        gretap)
+            target_desc='GRETAP / IP6GRETAP (L2 Ethernet-over-GRE)'
+            args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" gretap)
+            ;;
+        l2tp)
+            target_desc="L2TPv3 (Ethernet over UDP port $default_l2tp_port)"
+            args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" l2tp "$default_l2tp_port")
+            ;;
+        isatap)
+            target_desc='ISATAP (proto 41 + IPv4-over-IPv6)'
+            args=("$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu" isatap)
+            ;;
     esac
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then
         if [[ ( $target_type == ipip || $target_type == gue-ipip ) && $(endpoint_family "$saved_local" 2>/dev/null || true) == -4 ]]; then
@@ -4164,9 +3991,12 @@ switch_tunnel_mode() (
     fi
 
     printf '\nSwitch tunnel #%s: %s -> %s\n' "$peer_number" "${saved_type^^}" "$target_desc"
-    if [[ $target_type == vxlan || $target_type == fou-gre || $target_type == gue-ipip ]]; then
+    if [[ $target_type == vxlan || $target_type == geneve || $target_type == l2tp || $target_type == fou-gre || $target_type == gue-ipip ]]; then
         local sw_udp=$default_vxlan_port
-        if [[ $target_type == fou-gre ]]; then sw_udp=$default_fou_port; elif [[ $target_type == gue-ipip ]]; then sw_udp=$default_gue_port; fi
+        if [[ $target_type == fou-gre ]]; then sw_udp=$default_fou_port
+        elif [[ $target_type == gue-ipip ]]; then sw_udp=$default_gue_port
+        elif [[ $target_type == geneve ]]; then sw_udp=$default_geneve_port
+        elif [[ $target_type == l2tp ]]; then sw_udp=$default_l2tp_port; fi
         printf 'Allow UDP port %s from %s in your firewall on both servers (auto-allowed if UFW is active).\n' "$sw_udp" "$saved_remote"
     fi
     printf 'Remember to switch the other server to %s as well.\n' "${target_type^^}"
@@ -4292,7 +4122,7 @@ uninstall_service() {
     systemctl disable --now "$service"
     remove_interface
     remove_ipsec_tunnel >/dev/null 2>&1 || true
-    rm -f -- "$unit_file" "$installed_script" "$(reverse_config_path)" "$names_dir/$interface.name" "$ports_dir/$interface.undo"
+    rm -f -- "$unit_file" "$installed_script" "$names_dir/$interface.name" "$ports_dir/$interface.undo"
     clear_tunnel_traffic || printf 'Could not clear saved traffic totals.\n' >&2
     remove_traffic_limit_guard || printf 'Could not remove the traffic limit startup check.\n' >&2
     systemctl daemon-reload
@@ -4317,11 +4147,11 @@ upgrade_saved_tunnels() {
         fi
         found=true
         args+=(install "$saved_role" "$saved_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
-        if [[ $saved_type == vxlan ]]; then
-            args+=(vxlan "$saved_vni" "$saved_port")
-        elif [[ $saved_type == fou-gre || $saved_type == gue-ipip ]]; then
+        if [[ $saved_type == vxlan || $saved_type == geneve ]]; then
+            args+=("$saved_type" "$saved_vni" "$saved_port")
+        elif [[ $saved_type == fou-gre || $saved_type == gue-ipip || $saved_type == l2tp ]]; then
             args+=("$saved_type" "$saved_port")
-        elif [[ $saved_type == xgre || $saved_type == ipip || $saved_type == sit || $saved_type == erspan ]]; then
+        elif [[ $saved_type == xgre || $saved_type == gretap || $saved_type == ipip || $saved_type == sit || $saved_type == isatap || $saved_type == erspan ]]; then
             args+=("$saved_type")
         fi
         if [[ -n $saved_a6 && -n $saved_b6 ]]; then
@@ -4337,535 +4167,6 @@ upgrade_saved_tunnels() {
 }
 
 
-valid_reverse_transport() {
-    case ${1,,} in
-        tcp|tcpmux|stealth|pck|udp|kcp|quic|ws|wsmux|wss|wssmux) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-reverse_transport_label() {
-    case ${1,,} in
-        tcp)     printf 'REV-TCP' ;;
-        tcpmux)  printf 'REV-TCPMUX' ;;
-        stealth) printf 'REV-STEALTH' ;;
-        pck)     printf 'REV-PCK' ;;
-        udp)     printf 'REV-UDP' ;;
-        kcp)     printf 'REV-KCP+FEC' ;;
-        quic)    printf 'REV-QUIC' ;;
-        ws)      printf 'REV-WS' ;;
-        wsmux)   printf 'REV-WSMUX' ;;
-        wss)     printf 'REV-WSS' ;;
-        wssmux)  printf 'REV-WSSMUX' ;;
-        *)       printf 'REV-%s' "${1^^}" ;;
-    esac
-}
-
-reverse_is_udp_carrier() {
-    case ${1,,} in
-        udp|kcp|quic) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-reverse_is_mux() {
-    case ${1,,} in
-        tcpmux|wsmux|wssmux) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-reverse_is_plain_engine() {
-    case ${1,,} in
-        tcp|tcpmux|ws|wss|wsmux|wssmux) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-reverse_config_path() {
-    printf '%s/%s.toml\n' "$reverse_dir" "$interface"
-}
-
-read_saved_reverse() {
-    local file=${1:-$unit_file} line kv k v
-    managed_file "$file" || return 1
-    rev_role='' rev_transport='' rev_endpoint='' rev_port='' rev_token='' rev_preset='turbo'
-    rev_udp='false' rev_ports='' rev_extra=''
-    while IFS= read -r line; do
-        if [[ $line == '# Reverse-Meta: '* ]]; then
-            for kv in ${line#\# Reverse-Meta: }; do
-                k=${kv%%=*}
-                v=${kv#*=}
-                case $k in
-                    role)      rev_role=$v ;;
-                    transport) rev_transport=$v ;;
-                    endpoint)  rev_endpoint=$v ;;
-                    port)      rev_port=$v ;;
-                    token)     rev_token=$v ;;
-                    preset)    rev_preset=$v ;;
-                    udp)       rev_udp=$v ;;
-                    ports)     rev_ports=$v ;;
-                    extra)     rev_extra=$v ;;
-                esac
-            done
-            [[ -n $rev_role && -n $rev_transport && -n $rev_port ]] && return 0
-        fi
-    done < "$file"
-    return 1
-}
-
-ensure_reverse_engine() {
-    if [[ -x $reverse_engine_bin ]]; then
-        return 0
-    fi
-    if command -v backpack >/dev/null 2>&1; then
-        reverse_engine_bin=$(command -v backpack)
-        return 0
-    fi
-    (( EUID == 0 )) || die 'Run with sudo to install the reverse tunnel engine.'
-    command -v curl >/dev/null || die 'Install curl to download the reverse tunnel engine.'
-    local installer
-    installer=$(mktemp /tmp/gre-rev-engine.XXXXXX.sh) || die 'Could not stage engine installer.'
-    printf 'Installing reverse tunnel engine (/usr/local/bin/backpack)...\n'
-    if ! curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-        --connect-timeout 15 --max-time 60 --output "$installer" "$reverse_engine_install_url"; then
-        rm -f -- "$installer"
-        die 'Could not download the reverse tunnel engine. Check GitHub connectivity.'
-    fi
-    if ! "$BASH" -n "$installer" || ! "$BASH" "$installer" </dev/null; then
-        rm -f -- "$installer"
-        die 'Reverse tunnel engine installation failed.'
-    fi
-    rm -f -- "$installer"
-    if [[ ! -x $reverse_engine_bin ]] && command -v backpack >/dev/null 2>&1; then
-        reverse_engine_bin=$(command -v backpack)
-    fi
-    [[ -x $reverse_engine_bin ]] || die 'Engine installer finished, but /usr/local/bin/backpack was not found.'
-}
-
-reverse_format_host_port() {
-    local host=$1 port=$2
-    if [[ $host == *:* && $host != \[*\] ]]; then
-        printf '[%s]:%s\n' "$host" "$port"
-    else
-        printf '%s:%s\n' "$host" "$port"
-    fi
-}
-
-reverse_write_toml() {
-    local out_file=$1 role=$2 tr=$3 endpoint=$4 tport=$5 token=$6 preset=$7 udp_fwd=$8 ports_csv=$9 extra=${10-}
-    local keepalive=75 heartbeat=40 channel_size=2048 conn_pool=8 agg_pool=false
-    local so_buf=0 mux_con=8 mux_ver=2 mux_frame=32768 mux_rcv=4194304 mux_stream=65536
-    local kcp_mtu=1250 kcp_interval=10 kcp_resend=2 kcp_nodelay=1 kcp_nocong=1 kcp_acknodelay=true
-    local kcp_sndwnd=1024 kcp_rcvwnd=1024 kcp_dshards=10 kcp_pshards=3
-    local bind_addr remote_addr port_item ports_toml='' sep=''
-
-    # Match exact preset tables (Balance / Turbo / Aggressive / Throughput)
-    case ${preset,,} in
-        balance)
-            preset=balance
-            keepalive=75 heartbeat=40 channel_size=2048 conn_pool=4 agg_pool=false
-            so_buf=4194304 mux_con=4 mux_ver=2 mux_frame=32768 mux_rcv=4194304 mux_stream=262144
-            kcp_sndwnd=512 kcp_rcvwnd=512 kcp_dshards=10 kcp_pshards=2
-            ;;
-        aggressive)
-            preset=aggressive
-            keepalive=60 heartbeat=25 channel_size=8192 conn_pool=16 agg_pool=true
-            so_buf=33554432 mux_con=16 mux_ver=2 mux_frame=65535 mux_rcv=33554432 mux_stream=16777216
-            kcp_sndwnd=2048 kcp_rcvwnd=2048 kcp_dshards=10 kcp_pshards=4
-            ;;
-        throughput)
-            if [[ $tr == kcp ]]; then
-                preset=throughput
-                keepalive=75 heartbeat=40 channel_size=8192 conn_pool=16 agg_pool=false
-                so_buf=33554432 mux_con=8 mux_ver=2 mux_frame=65535 mux_rcv=67108864 mux_stream=33554432
-                kcp_interval=20 kcp_acknodelay=false kcp_sndwnd=4096 kcp_rcvwnd=4096 kcp_dshards=10 kcp_pshards=1
-            else
-                preset=turbo
-            fi
-            ;;
-        *)
-            preset=turbo
-            keepalive=75 heartbeat=40 channel_size=4096 conn_pool=8 agg_pool=false
-            so_buf=8388608 mux_con=8 mux_ver=2 mux_frame=32768 mux_rcv=16777216 mux_stream=2097152
-            kcp_sndwnd=1024 kcp_rcvwnd=1024 kcp_dshards=10 kcp_pshards=3
-            ;;
-    esac
-
-    if ! reverse_is_mux "$tr"; then
-        if [[ $preset == turbo ]]; then conn_pool=16
-        elif [[ $preset == aggressive ]]; then conn_pool=32; fi
-    fi
-
-    if reverse_is_plain_engine "$tr"; then
-        so_buf=0 mux_ver=1 mux_frame=32768 mux_rcv=4194304 mux_stream=65536
-        case $preset in
-            balance)
-                keepalive=75 heartbeat=40 channel_size=1024 agg_pool=false mux_con=8
-                if ! reverse_is_mux "$tr"; then conn_pool=4; else conn_pool=8; fi
-                ;;
-            aggressive)
-                keepalive=75 heartbeat=20 channel_size=4096 conn_pool=32 agg_pool=true mux_con=4
-                ;;
-            *)
-                keepalive=75 heartbeat=40 channel_size=2048 conn_pool=8 agg_pool=false mux_con=8
-                ;;
-        esac
-    fi
-
-    # Build TOML ports array for server (Iran)
-    if [[ -n $ports_csv && $ports_csv != none ]]; then
-        local -a plist=()
-        IFS=, read -r -a plist <<< "$ports_csv"
-        for port_item in "${plist[@]}"; do
-            [[ -n $port_item ]] || continue
-            ports_toml+="${sep}\"${port_item}\""
-            sep=', '
-        done
-    fi
-
-    {
-        printf '%s\n' "$unit_marker"
-        if [[ $role == b ]]; then
-            # Iran = Server (listens on bind_addr and exposes forwarded ports)
-            if [[ $endpoint == 0.0.0.0 || $endpoint == :: ]]; then
-                bind_addr=$(reverse_format_host_port "$endpoint" "$tport")
-            else
-                bind_addr="0.0.0.0:$tport"
-            fi
-            printf '[server]\n'
-            printf 'bind_addr = "%s"\n' "$bind_addr"
-            printf 'transport = "%s"\n' "$tr"
-            printf 'token = "%s"\n' "$token"
-            printf 'preset = "%s"\n' "$preset"
-            printf 'nodelay = true\n'
-            printf 'keepalive_period = %s\n' "$keepalive"
-            printf 'heartbeat = %s\n' "$heartbeat"
-            printf 'channel_size = %s\n' "$channel_size"
-            printf 'peer_auth = "required"\n'
-            printf 'log_level = "info"\n'
-            printf 'ports = [%s]\n' "$ports_toml"
-            if [[ $udp_fwd == true ]]; then
-                printf 'accept_udp = true\n'
-                printf 'port_protocol = "both"\n'
-            else
-                printf 'accept_udp = false\n'
-                printf 'port_protocol = "tcp"\n'
-            fi
-            if [[ $tr == wss || $tr == wssmux ]] && [[ -n $extra && $extra != none ]]; then
-                if [[ $extra == *:* ]]; then
-                    printf 'tls_cert = "%s"\n' "${extra%%:*}"
-                    printf 'tls_key = "%s"\n' "${extra#*:}"
-                else
-                    printf 'acme_domain = "%s"\n' "$extra"
-                fi
-            fi
-        else
-            # Kharej = Client (dials Iran's remote_addr)
-            remote_addr=$(reverse_format_host_port "$endpoint" "$tport")
-            printf '[client]\n'
-            printf 'remote_addr = "%s"\n' "$remote_addr"
-            printf 'transport = "%s"\n' "$tr"
-            printf 'token = "%s"\n' "$token"
-            printf 'preset = "%s"\n' "$preset"
-            printf 'connection_pool = %s\n' "$conn_pool"
-            printf 'aggressive_pool = %s\n' "$agg_pool"
-            printf 'retry_interval = 3\n'
-            printf 'dial_timeout = 10\n'
-            printf 'nodelay = true\n'
-            printf 'keepalive_period = %s\n' "$keepalive"
-            printf 'peer_auth = "required"\n'
-            printf 'log_level = "info"\n'
-            if [[ ( $tr == ws || $tr == wsmux || $tr == wss || $tr == wssmux ) && -n $extra && $extra != none ]]; then
-                printf 'edge_ip = "%s"\n' "$extra"
-            fi
-        fi
-
-        if (( so_buf > 0 )); then
-            printf 'so_rcvbuf = %s\n' "$so_buf"
-            printf 'so_sndbuf = %s\n' "$so_buf"
-        fi
-        if reverse_is_mux "$tr"; then
-            printf 'mux_session = 1\n'
-            printf 'mux_con = %s\n' "$mux_con"
-            printf 'mux_version = %s\n' "$mux_ver"
-            printf 'mux_framesize = %s\n' "$mux_frame"
-            printf 'mux_recievebuffer = %s\n' "$mux_rcv"
-            printf 'mux_streambuffer = %s\n' "$mux_stream"
-        fi
-        if [[ $tr == kcp || $tr == pck ]]; then
-            printf 'kcp_mtu = %s\n' "$kcp_mtu"
-            printf 'kcp_interval = %s\n' "$kcp_interval"
-            printf 'kcp_resend = %s\n' "$kcp_resend"
-            printf 'kcp_nodelay = %s\n' "$kcp_nodelay"
-            printf 'kcp_nocongestion = %s\n' "$kcp_nocong"
-            printf 'kcp_acknodelay = %s\n' "$kcp_acknodelay"
-            printf 'kcp_sndwnd = %s\n' "$kcp_sndwnd"
-            printf 'kcp_rcvwnd = %s\n' "$kcp_rcvwnd"
-            printf 'kcp_datashards = %s\n' "$kcp_dshards"
-            printf 'kcp_parityshards = %s\n' "$kcp_pshards"
-        fi
-        if [[ $tr == pck ]]; then
-            local pflags=${extra:-PA}
-            if [[ $pflags == none || -z $pflags ]]; then pflags=PA; fi
-            local -a pf_arr=()
-            local pf_item pf_toml='' pf_sep=''
-            IFS=, read -r -a pf_arr <<< "$pflags"
-            for pf_item in "${pf_arr[@]}"; do
-                [[ -n $pf_item ]] || continue
-                pf_toml+="${pf_sep}\"${pf_item^^}\""
-                pf_sep=', '
-            done
-            printf 'pck_flags = [%s]\n' "${pf_toml:-\"PA\"}"
-        fi
-    } > "$out_file"
-}
-
-reverse_allow_ufw() {
-    local role=$1 tr=$2 tport=$3 udp_fwd=$4 ports_csv=$5
-    local proto=tcp p_item
-    (( EUID == 0 )) || return 0
-    ufw_is_active || return 0
-    if [[ $role == b ]]; then
-        if reverse_is_udp_carrier "$tr"; then proto=udp; fi
-        ufw allow in proto "$proto" to any port "$tport" comment 'gre-tunnel-reverse' >/dev/null 2>&1 || true
-        if [[ -n $ports_csv && $ports_csv != none ]]; then
-            local -a plist=()
-            IFS=, read -r -a plist <<< "$ports_csv"
-            for p_item in "${plist[@]}"; do
-                p_item=${p_item%%=*}
-                p_item=${p_item##*:}
-                if [[ $p_item =~ ^[0-9]+(-[0-9]+)?$ ]]; then
-                    local ufw_p=${p_item//-/:}
-                    ufw allow in proto tcp to any port "$ufw_p" comment 'gre-tunnel-reverse' >/dev/null 2>&1 || true
-                    if [[ $udp_fwd == true ]]; then
-                        ufw allow in proto udp to any port "$ufw_p" comment 'gre-tunnel-reverse' >/dev/null 2>&1 || true
-                    fi
-                fi
-            done
-        fi
-    fi
-}
-
-reverse_peer_preview() {
-    local rev_role rev_transport rev_endpoint rev_port rev_token rev_preset rev_udp rev_ports rev_extra
-    local peer_role peer_ep peer_ports peer_extra='' ui_color='' cmd_str=''
-    local -a command=(sudo bash gre-tunnel.sh)
-    ui_terminal_style
-    read_saved_reverse "$unit_file" || die 'No saved reverse tunnel found.'
-    if [[ $peer_number != legacy ]]; then command+=(--peer "$peer_number"); fi
-    if [[ $rev_role == b ]]; then
-        peer_role=a
-        peer_ep=$rev_endpoint
-        if [[ -z $peer_ep || $peer_ep == 0.0.0.0 || $peer_ep == :: ]]; then
-            peer_ep=$(host_addresses -4 | awk -F', ' '{ print $1 }')
-            peer_ep=${peer_ep:-IRAN_SERVER_IP}
-        fi
-        peer_ports=none
-        if [[ $rev_transport == pck && -n $rev_extra ]]; then peer_extra=$rev_extra; fi
-    else
-        peer_role=b
-        peer_ep=$rev_endpoint
-        peer_ports=${rev_ports:-443}
-        if [[ $rev_transport == pck && -n $rev_extra ]]; then peer_extra=$rev_extra; fi
-    fi
-    command+=(reverse-install "$peer_role" "$rev_transport" "$peer_ep" "$rev_port" "$rev_token" "$rev_preset" "$rev_udp" "$peer_ports")
-    if [[ -n $peer_extra && $peer_extra != none ]]; then
-        command+=("$peer_extra")
-    fi
-    printf -v cmd_str '%q ' "${command[@]}"
-    cmd_str=${cmd_str% }
-    printf '\n  %s %s\n' "$(ui_text heading 'Peer setup command')" "$(ui_text muted '(run on the other server):')"
-    printf '  %s\n\n' "$(ui_text good "$cmd_str")"
-}
-
-reverse_install_service() (
-    (( $# >= 5 && $# <= 9 )) || die 'Usage: reverse-install ROLE TRANSPORT ENDPOINT TUNNEL_PORT TOKEN [PRESET [UDP_FWD [PORTS [EXTRA]]]]'
-    local role=${1,,} tr=${2,,} endpoint=$3 tport=$4 token=$5
-    local preset=${6:-turbo} udp_fwd=${7:-false} ports_csv=${8:-none} extra=${9:-none}
-    local cfg_file cfg_tmp='' unit_tmp='' fragment ui_color='' edge mode_lbl svc_state='Active'
-    case $role in
-        a|kharej) role=a ;;
-        b|iran)   role=b ;;
-        *) die 'Use role a (Kharej) or b (Iran).' ;;
-    esac
-    valid_reverse_transport "$tr" || die "Unknown reverse transport '$tr'."
-    port_number "$tport" || die 'Enter a tunnel port from 1 to 65535.'
-    [[ ${#token} -ge 8 ]] || die 'Token must be at least 8 characters.'
-    case ${preset,,} in
-        balance|turbo|aggressive|throughput) preset=${preset,,} ;;
-        *) die 'Preset must be balance, turbo, aggressive, or throughput.' ;;
-    esac
-    if [[ $preset == throughput && $tr != kcp ]]; then preset=turbo; fi
-    case ${udp_fwd,,} in
-        true|yes|y|1) udp_fwd=true ;;
-        *) udp_fwd=false ;;
-    esac
-
-    lock_changes /run/gre-tunnel-service.lock
-    require_systemd
-    ensure_reverse_engine
-    ui_terminal_style
-
-    fragment=$(systemctl show --property=FragmentPath --value "$service" 2>/dev/null) || fragment=''
-    if [[ -e $unit_file || -L $unit_file || -n $fragment ]]; then
-        [[ -z $fragment || $fragment == "$unit_file" ]] && managed_file || die "$service is managed outside this script."
-    fi
-
-    cfg_file=$(reverse_config_path)
-    install -d -m 0755 -- "$reverse_dir" || die "Could not create $reverse_dir."
-    trap 'rm -f -- "$cfg_tmp" "$unit_tmp"' EXIT
-    cfg_tmp=$(mktemp "${cfg_file}.XXXXXX") || die 'Could not stage reverse tunnel config.'
-    reverse_write_toml "$cfg_tmp" "$role" "$tr" "$endpoint" "$tport" "$token" "$preset" "$udp_fwd" "$ports_csv" "$extra"
-    chmod 0600 "$cfg_tmp"
-
-    # Validate config with the engine before installing
-    if ! "$reverse_engine_bin" check -c "$cfg_tmp" >/dev/null 2>&1; then
-        "$reverse_engine_bin" check -c "$cfg_tmp" || die 'Reverse tunnel configuration failed validation.'
-    fi
-
-    unit_tmp=$(mktemp "${unit_file}.XXXXXX") || die 'Could not stage reverse tunnel service.'
-    cat > "$unit_tmp" <<EOF
-$unit_marker
-# Reverse-Meta: role=$role transport=$tr endpoint=$endpoint port=$tport token=$token preset=$preset udp=$udp_fwd ports=$ports_csv extra=$extra
-[Unit]
-Description=Reverse tunnel ($interface / ${tr^^})
-Wants=network-online.target
-After=network-online.target
-StartLimitIntervalSec=0
-
-[Service]
-Type=simple
-ExecStart=$reverse_engine_bin -c $cfg_file
-Restart=always
-RestartSec=3s
-LimitNOFILE=1048576
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    chmod 0644 "$unit_tmp"
-    mv -fT -- "$cfg_tmp" "$cfg_file"
-    mv -fT -- "$unit_tmp" "$unit_file"
-    systemctl daemon-reload
-    systemctl enable --now "$service" >/dev/null 2>&1 || die "Could not start $service."
-    reverse_allow_ufw "$role" "$tr" "$tport" "$udp_fwd" "$ports_csv"
-    ensure_auto_defaults >/dev/null 2>&1 || true
-
-    sleep 1
-    if ! systemctl is-active --quiet "$service"; then
-        svc_state='Needs attention (check logs)'
-    fi
-
-    mode_lbl=$(reverse_transport_label "$tr")
-    edge=$(ui_text heading '|')
-    printf '\n  %s\n' "$(ui_text heading "+-- Reverse Tunnel #$peer_number Setup Complete ------------")"
-    printf '  %s  %-13s %s  %s\n' "$edge" 'Transport' "$(ui_text mode "$mode_lbl")" "$(ui_text muted "(Preset: $preset)")"
-    if [[ $role == b ]]; then
-        printf '  %s  %-13s %s\n' "$edge" 'Role' 'Iran (Server / Listener)'
-        printf '  %s  %-13s 0.0.0.0:%s\n' "$edge" 'Listen port' "$tport"
-        printf '  %s  %-13s %s  (UDP: %s)\n' "$edge" 'Forward ports' "$ports_csv" "$udp_fwd"
-    else
-        printf '  %s  %-13s %s\n' "$edge" 'Role' 'Kharej (Client / Dialer)'
-        printf '  %s  %-13s %s:%s\n' "$edge" 'Iran server' "$endpoint" "$tport"
-    fi
-    printf '  %s  %-13s %s\n' "$edge" 'Config' "$cfg_file"
-    printf '  %s  %-13s %s %s\n' "$edge" 'Boot service' "$(ui_text good "$svc_state")" "$(ui_text muted "($service)")"
-    printf '  %s\n' "$(ui_text heading '+---------------------------------------------------')"
-
-    reverse_peer_preview || true
-)
-
-configure_reverse() {
-    local role=$1 local_name peer_name tr tport token preset udp_fwd=false ports_csv=none extra=none endpoint=''
-    local ui_selected_index=0 def_ip=''
-    local -a rev_keys=(tcp tcpmux stealth pck udp kcp quic ws wsmux wss wssmux)
-    local -a rev_labels=(
-        'TCP            - Simple & fast reverse TCP tunnel'
-        'TCP Mux        - Multiplexed TCP (smux, fewer handshakes)'
-        'TCP + Stealth  - Noise-encrypted random-looking TCP (anti-DPI)'
-        'TCP + PCK      - Raw-packet TCP + KCP (bypasses TCP resets/throttling)'
-        'UDP            - Direct reverse UDP tunnel'
-        'UDP + KCP + FEC- Low-latency KCP with forward error correction'
-        'UDP + QUIC     - Built-in TLS 1.3 + QUIC stream multiplexing'
-        'WS             - WebSocket over HTTP (CDN compatible)'
-        'WS Mux         - Multiplexed WebSocket over HTTP'
-        'WSS            - WebSocket over TLS (self-signed, cert, or ACME)'
-        'WSS Mux        - Multiplexed WebSocket over TLS'
-    )
-    case ${role,,} in
-        a|kharej) role=a; local_name=Kharej; peer_name=Iran ;;
-        b|iran)   role=b; local_name=Iran; peer_name=Kharej ;;
-        *) die 'Use role a (Kharej) or b (Iran).' ;;
-    esac
-
-    if ! ui_arrow_select "Choose Reverse transport ($local_name, tunnel #$peer_number)" 0 "${rev_labels[@]}"; then
-        return 0
-    fi
-    tr=${rev_keys[ui_selected_index]}
-
-    if [[ $role == b ]]; then
-        def_ip=$(host_addresses -4 | awk -F', ' '{ print $1 }')
-        read -r -p "Iran public IP or domain (for Kharej setup command) [${def_ip:-0.0.0.0}]: " endpoint || return 0
-        endpoint=${endpoint:-${def_ip:-0.0.0.0}}
-        read -r -p 'Tunnel control port (1-65535) [443]: ' tport || return 0
-        tport=${tport:-443}
-        port_number "$tport" || die 'Enter a tunnel port from 1 to 65535.'
-        read -r -p 'Forwarded ports (comma-separated, e.g. 8443,2053 or 8080=127.0.0.1:80): ' ports_csv || return 0
-        ports_csv=${ports_csv// /}
-        [[ -n $ports_csv ]] || die 'Enter at least one port to forward.'
-        if ! ui_arrow_select 'Forward UDP as well as TCP on these ports?' 0 \
-            'TCP only' \
-            'Both TCP and UDP'; then
-            return 0
-        fi
-        if (( ui_selected_index == 1 )); then udp_fwd=true; else udp_fwd=false; fi
-        local def_tok
-        def_tok=$(generate_ipsec_psk)
-        read -r -p "Security token (same on both servers) [$def_tok]: " token || return 0
-        token=${token:-$def_tok}
-        if [[ $tr == wss || $tr == wssmux ]]; then
-            read -r -p 'ACME domain or cert:key path (Enter for auto self-signed TLS): ' extra || return 0
-            extra=${extra:-none}
-        elif [[ $tr == pck ]]; then
-            read -r -p 'PCK TCP flags cycle (e.g. PA or PA,A) [PA]: ' extra || return 0
-            extra=${extra:-PA}
-        fi
-    else
-        read -r -p 'Iran server IP or domain: ' endpoint || return 0
-        [[ -n $endpoint ]] || die 'Enter the Iran server IP or domain.'
-        read -r -p 'Tunnel control port (same as Iran) [443]: ' tport || return 0
-        tport=${tport:-443}
-        port_number "$tport" || die 'Enter a tunnel port from 1 to 65535.'
-        read -r -p 'Security token (same as Iran): ' token || return 0
-        [[ -n $token ]] || die 'Enter the security token from the Iran server.'
-        if [[ $tr == ws || $tr == wsmux || $tr == wss || $tr == wssmux ]]; then
-            read -r -p 'CDN Edge IP (Enter to connect directly): ' extra || return 0
-            extra=${extra:-none}
-        elif [[ $tr == pck ]]; then
-            read -r -p 'PCK TCP flags cycle (e.g. PA or PA,A) [PA]: ' extra || return 0
-            extra=${extra:-PA}
-        fi
-    fi
-
-    local -a preset_keys=(turbo balance aggressive)
-    local -a preset_labels=(
-        'Turbo       - Recommended balanced speed & low ping (default)'
-        'Balance     - Light on CPU & RAM (small/shared VPS)'
-        'Aggressive  - Maximum gaming headroom & lowest connect latency'
-    )
-    if [[ $tr == kcp ]]; then
-        preset_keys+=(throughput)
-        preset_labels+=('Throughput  - Maximum bulk download/upload speed (KCP only)')
-    fi
-    if ! ui_arrow_select 'Select performance preset' 0 "${preset_labels[@]}"; then
-        return 0
-    fi
-    preset=${preset_keys[ui_selected_index]}
-
-    reverse_install_service "$role" "$tr" "$endpoint" "$tport" "$token" "$preset" "$udp_fwd" "$ports_csv" "$extra"
-}
-
 configure() {
     local action=$1
     shift
@@ -4875,16 +4176,20 @@ configure() {
         local role=${1-} local_name peer_name local_endpoint peer_endpoint family detected candidates a_ipv4 b_ipv4 type vni port use_ipv6 a_ipv6='' b_ipv6='' ipsec_psk=''
         local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec
         local ui_selected_index=0 default_type_idx=0 default_ipsec_idx=0 default_v6_idx=0
-        local -a type_keys=(gre xgre fou-gre gue-ipip vxlan ipip sit erspan)
+        local -a type_keys=(gre xgre fou-gre gue-ipip vxlan geneve gretap l2tp ipip sit isatap erspan)
         local -a type_labels=(
             'GRE      - Standard IPv4/IPv6 tunnel (24B overhead)'
             'XGRE     - Keyed GRE (ttl 255, tos inherit, nopmtudisc, ignore-df)'
             'FOU-GRE  - GRE-over-UDP (fast kernel UDP, bypasses proto-47 blocks)'
             'GUE-IPIP - IPIP-over-UDP (lightest kernel UDP, IPv4-only)'
-            'VXLAN    - L2-over-UDP tunnel (custom VNI + UDP port)'
-            'IPIP     - Lightweight Azumi core (20B overhead, ttl 255)'
-            'SIT      - 6to4 proto 41 + IPv4-over-IPv6 (60B overhead)'
-            'ERSPAN   - ERSPAN / IP6ERSPAN L2-over-GRE tunnel'
+            'VXLAN    - Azumi VXLAN L2-over-UDP (custom VNI + UDP port)'
+            'GENEVE   - Azumi GENEVE L2-over-UDP (VNI + UDP port 6081)'
+            'GRETAP   - Azumi GRETAP / IP6GRETAP L2 Ethernet-over-GRE'
+            'L2TP     - Azumi L2TPv3 Ethernet-over-UDP (UDP port 5000)'
+            'IPIP     - Azumi IPIP / IP6IP6 (20B overhead, ttl 255)'
+            'SIT      - Azumi 6to4 / SIT proto 41 + IPv4-over-IPv6 (60B)'
+            'ISATAP   - Azumi ISATAP proto 41 + IPv4-over-IPv6 (60B)'
+            'ERSPAN   - Azumi ERSPAN / IP6ERSPAN L2-over-GRE tunnel'
         )
         if ! read_saved_tunnel "$unit_file"; then
             saved_a=$default_a saved_b=$default_b saved_mtu=auto saved_type=gre saved_vni='' saved_port='' saved_a6='' saved_b6='' saved_ipsec=''
@@ -4901,32 +4206,30 @@ configure() {
             *) die 'Use role a (Kharej) or b (Iran).' ;;
         esac
         printf '\nConfigure %s -> %s (tunnel #%s)\n' "$local_name" "$peer_name" "$peer_number"
-        if ! ui_arrow_select 'Choose tunnel architecture' 0             'Kernel Tunnel  - GRE / XGRE / FOU-GRE / GUE-IPIP / VXLAN / IPIP / SIT / ERSPAN'             'Reverse Tunnel - TCP / Mux / Stealth / PCK / UDP / KCP+FEC / QUIC / WS / WSS'; then
-            return 0
-        fi
-        if (( ui_selected_index == 1 )); then
-            configure_reverse "$role"
-            return $?
-        fi
         case ${saved_type,,} in
             gre) default_type_idx=0 ;;
             xgre) default_type_idx=1 ;;
             fou-gre) default_type_idx=2 ;;
             gue-ipip) default_type_idx=3 ;;
             vxlan) default_type_idx=4 ;;
-            ipip) default_type_idx=5 ;;
-            sit) default_type_idx=6 ;;
-            erspan) default_type_idx=7 ;;
+            geneve) default_type_idx=5 ;;
+            gretap) default_type_idx=6 ;;
+            l2tp) default_type_idx=7 ;;
+            ipip) default_type_idx=8 ;;
+            sit) default_type_idx=9 ;;
+            isatap) default_type_idx=10 ;;
+            erspan) default_type_idx=11 ;;
         esac
         if ! ui_arrow_select 'Choose tunnel mode' "$default_type_idx" "${type_labels[@]}"; then
             return 0
         fi
         type=${type_keys[ui_selected_index]}
         case $type in
-            gre|xgre|ipip|sit|erspan) ;;
-            fou-gre|gue-ipip)
+            gre|xgre|gretap|ipip|sit|isatap|erspan) ;;
+            fou-gre|gue-ipip|l2tp)
                 local def_p=$default_fou_port
-                if [[ $type == gue-ipip ]]; then def_p=$default_gue_port; fi
+                if [[ $type == gue-ipip ]]; then def_p=$default_gue_port
+                elif [[ $type == l2tp ]]; then def_p=$default_l2tp_port; fi
                 saved_port=${saved_port:-$def_p}
                 read -r -p "${type^^} UDP port [$saved_port] (or 'r' for random): " port
                 if [[ ${port,,} == r || ${port,,} == random ]]; then
@@ -4937,17 +4240,19 @@ configure() {
                 fi
                 port_number "$port" || die 'Enter a UDP port from 1 to 65535.'
                 ;;
-            vxlan)
-                saved_vni=${saved_vni:-$default_vni}
-                saved_port=${saved_port:-$default_vxlan_port}
-                read -r -p "VXLAN VNI [$saved_vni] (or 'r' for clean random VNI + port): " vni
+            vxlan|geneve)
+                local def_v=$default_vni def_p=$default_vxlan_port
+                if [[ $type == geneve ]]; then def_v=$default_geneve_vni def_p=$default_geneve_port; fi
+                saved_vni=${saved_vni:-$def_v}
+                saved_port=${saved_port:-$def_p}
+                read -r -p "${type^^} VNI [$saved_vni] (or 'r' for clean random VNI + port): " vni
                 if [[ ${vni,,} == r || ${vni,,} == random ]]; then
                     vni=$(random_vxlan_vni)
                     port=$(random_vxlan_port)
-                    printf 'Selected clean random VXLAN: VNI %s, UDP port %s (use these on the peer).\n' "$vni" "$port"
+                    printf 'Selected clean random %s: VNI %s, UDP port %s (use these on the peer).\n' "${type^^}" "$vni" "$port"
                 else
                     vni=${vni:-$saved_vni}
-                    read -r -p "VXLAN UDP port [$saved_port] (or 'r' for random): " port
+                    read -r -p "${type^^} UDP port [$saved_port] (or 'r' for random): " port
                     if [[ ${port,,} == r || ${port,,} == random ]]; then
                         port=$(random_vxlan_port)
                         printf 'Selected clean random UDP port: %s\n' "$port"
@@ -4972,7 +4277,7 @@ configure() {
         fi
         read -r -p "$peer_name endpoint IPv4 or IPv6: " peer_endpoint
         family=$(endpoint_family "$peer_endpoint") || die 'Enter the peer endpoint as an IPv4 or IPv6 address.'
-        if [[ ( $type == sit || $type == fou-gre || $type == gue-ipip ) && $family != -4 ]]; then
+        if [[ ( $type == sit || $type == isatap || $type == fou-gre || $type == gue-ipip ) && $family != -4 ]]; then
             die "${type^^} requires IPv4 server endpoints."
         fi
         if detected=$(detect_endpoint "$family" "$peer_endpoint"); then
@@ -4986,7 +4291,7 @@ configure() {
         fi
         read -r -p "Inner IPv4 for Kharej [$saved_a]: " a_ipv4
         read -r -p "Inner IPv4 for Iran [$saved_b]: " b_ipv4
-        if [[ $type == sit ]]; then
+        if [[ $type == sit || $type == isatap ]]; then
             use_ipv6=y
         elif [[ ( $type == ipip || $type == gue-ipip ) && $family == -4 ]]; then
             use_ipv6=n
@@ -5008,11 +4313,11 @@ configure() {
                 die 'Enter two different valid IPv6 addresses without a prefix.'
         fi
         set -- "$role" "$local_endpoint" "$peer_endpoint" "${a_ipv4:-$saved_a}" "${b_ipv4:-$saved_b}" "$saved_mtu"
-        if [[ $type == vxlan ]]; then
-            set -- "$@" vxlan "$vni" "$port"
-        elif [[ $type == fou-gre || $type == gue-ipip ]]; then
+        if [[ $type == vxlan || $type == geneve ]]; then
+            set -- "$@" "$type" "$vni" "$port"
+        elif [[ $type == fou-gre || $type == gue-ipip || $type == l2tp ]]; then
             set -- "$@" "$type" "$port"
-        elif [[ $type == xgre || $type == ipip || $type == sit || $type == erspan ]]; then
+        elif [[ $type == xgre || $type == gretap || $type == ipip || $type == sit || $type == isatap || $type == erspan ]]; then
             set -- "$@" "$type"
         fi
         if [[ -n $a_ipv6 && -n $b_ipv6 ]]; then
@@ -5030,27 +4335,7 @@ tunnel_info() {
     local boot_state='Manual' tunnel_state=Disconnected has_saved=false
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec=''
-    local rev_role='' rev_transport='' rev_endpoint='' rev_port='' rev_token='' rev_preset='' rev_udp='' rev_ports='' rev_extra=''
-    if read_saved_reverse "$unit_file"; then
-        boot_state=$(systemctl is-enabled "$service" 2>/dev/null) || boot_state=${boot_state:-Unknown}
-        if systemctl is-active --quiet "$service" 2>/dev/null; then
-            tunnel_state=Connected
-        fi
-        tunnel_mode=$(reverse_transport_label "$rev_transport")
-        if [[ $rev_role == b ]]; then
-            tunnel_local="0.0.0.0:$rev_port"
-            tunnel_remote="Iran-Server"
-            tunnel_ipv4="Ports:${rev_ports:-none}"
-            tunnel_peer_ipv4="Preset:$rev_preset"
-        else
-            tunnel_local="Kharej-Client"
-            tunnel_remote="${rev_endpoint}:${rev_port}"
-            tunnel_ipv4="Reverse"
-            tunnel_peer_ipv4="Preset:$rev_preset"
-        fi
-        printf '%s %s %s %s %s %s %s %s\n' "$peer_number" "$tunnel_state" "$boot_state" "$tunnel_local" "$tunnel_remote" "$tunnel_ipv4" "$tunnel_peer_ipv4" "$tunnel_mode"
-        return 0
-    fi
+
     if read_saved_tunnel "$unit_file"; then
         has_saved=true
         boot_state=$(systemctl is-enabled "$service" 2>/dev/null) || boot_state=${boot_state:-Unknown}
@@ -5072,11 +4357,15 @@ tunnel_info() {
     fi
     case $tunnel_mode in
         vxlan) tunnel_mode=VXLAN ;;
+        geneve) tunnel_mode=GENEVE ;;
+        gretap|ip6gretap) tunnel_mode=GRETAP ;;
+        l2tp) tunnel_mode=L2TP ;;
         xgre|ip6xgre) tunnel_mode=XGRE ;;
         fou-gre) tunnel_mode=FOU-GRE ;;
         gue-ipip) tunnel_mode=GUE-IPIP ;;
         ipip|ip6tnl) tunnel_mode=IPIP ;;
         sit) tunnel_mode=SIT ;;
+        isatap) tunnel_mode=ISATAP ;;
         erspan|ip6erspan) tunnel_mode=ERSPAN ;;
         *) tunnel_mode=GRE ;;
     esac
@@ -5613,10 +4902,13 @@ ui_text() {
             mode:FOU-GRE|mode:FOU-GRE+*) color=$'\e[1;35m' ;;
             mode:GUE-IPIP|mode:GUE-IPIP+*) color=$'\e[1;36m' ;;
             mode:VXLAN|mode:VXLAN+*) color=$'\e[1;35m' ;;
+            mode:GENEVE|mode:GENEVE+*) color=$'\e[1;35m' ;;
+            mode:GRETAP|mode:GRETAP+*) color=$'\e[1;32m' ;;
+            mode:L2TP|mode:L2TP+*) color=$'\e[1;36m' ;;
             mode:IPIP|mode:IPIP+*) color=$'\e[1;36m' ;;
             mode:SIT|mode:SIT+*) color=$'\e[1;33m' ;;
+            mode:ISATAP|mode:ISATAP+*) color=$'\e[1;33m' ;;
             mode:ERSPAN|mode:ERSPAN+*) color=$'\e[1;32m' ;;
-            mode:REV-*) color=$'\e[1;35m' ;;
         esac
     fi
     if [[ -n $color ]]; then
@@ -6131,7 +5423,7 @@ dashboard() {
         read -r label state _ _ _ _ inside_peer mode <<< "$data"
         if [[ $state == Connected ]]; then
             ((up += 1))
-            if [[ -n ${ping_dir:-} && $mode != REV-* ]]; then
+            if [[ -n ${ping_dir:-} ]]; then
                 device=gre-tunnel
                 if [[ $label != legacy ]]; then device=gre-iran$label; fi
                 sample_dashboard_ping "$device" "$inside_peer" "$mode" > "$ping_dir/$device" &
@@ -6181,28 +5473,16 @@ dashboard() {
         esac
         name=$(tunnel_name "$device")
         quota=$(traffic_limit_summary "$device")
-        if [[ $mode == REV-* ]]; then
-            card=$(
-                printf '%s   %s   %s%s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
-                    "$(ui_text status "$state")" "${up_dur:+ $(ui_text muted "($up_dur)")}"
-                if [[ $remote_address == Iran-Server ]]; then
-                    printf '  %-9s %s\n  %-9s %s\n  %-9s %s\n'                         'Listen' "$local_address" 'Ports' "${inside_local#Ports:}" 'Preset' "${inside_peer#Preset:}"
-                else
-                    printf '  %-9s %s\n  %-9s %s\n'                         'Server' "$remote_address" 'Preset' "${inside_peer#Preset:}"
-                fi
-            )
-        else
-            card=$(
-                printf '%s   %s   %s%s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
-                    "$(ui_text status "$state")" "${up_dur:+ $(ui_text muted "($up_dur)")}"
-                printf '  %-9s %s\n  %-9s %s -> %s\n' \
-                    'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
-                dashboard_tunnel_activity "$device" "$result" "${ping_dir:+$ping_dir/$device.history}"
-                dashboard_live_throughput "$device" "$state"
-                dashboard_traffic "$device"
-                if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
-            )
-        fi
+        card=$(
+            printf '%s   %s   %s%s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
+                "$(ui_text status "$state")" "${up_dur:+ $(ui_text muted "($up_dur)")}"
+            printf '  %-9s %s\n  %-9s %s -> %s\n' \
+                'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
+            dashboard_tunnel_activity "$device" "$result" "${ping_dir:+$ping_dir/$device.history}"
+            dashboard_live_throughput "$device" "$state"
+            dashboard_traffic "$device"
+            if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
+        )
         if [[ -z $left_card ]]; then
             left_card=$card
         else
@@ -6937,11 +6217,11 @@ fix_ip_one() (
     read_saved_tunnel "$unit_file" || die "Could not read saved tunnel $service."
     [[ $saved_local == "$old_local" ]] || die "Saved local IP for $service changed; retry."
     args=("$saved_role" "$new_local" "$saved_remote" "$saved_a" "$saved_b" "$saved_mtu")
-    if [[ $saved_type == vxlan ]]; then
-        args+=(vxlan "$saved_vni" "$saved_port")
-    elif [[ $saved_type == fou-gre || $saved_type == gue-ipip ]]; then
+    if [[ $saved_type == vxlan || $saved_type == geneve ]]; then
+        args+=("$saved_type" "$saved_vni" "$saved_port")
+    elif [[ $saved_type == fou-gre || $saved_type == gue-ipip || $saved_type == l2tp ]]; then
         args+=("$saved_type" "$saved_port")
-    elif [[ $saved_type == xgre || $saved_type == ipip || $saved_type == sit || $saved_type == erspan ]]; then
+    elif [[ $saved_type == xgre || $saved_type == gretap || $saved_type == ipip || $saved_type == sit || $saved_type == isatap || $saved_type == erspan ]]; then
         args+=("$saved_type")
     fi
     if [[ -n $saved_a6 && -n $saved_b6 ]]; then
@@ -7360,7 +6640,7 @@ dashboard_menu() (
             add-kharej) args=(install a) ;;
             add-iran) args=(install b) ;;
             controls)
-                if ! ui_menu_select 'Tunnel controls'                     '1:Start'                     '2:Stop'                     '3:Restart'                     '4:Details'                     '5:Logs'                     '6:Ping peer'                     '7:Ping history'                     '8:Jitter & burst test'                     '9:Bidirectional speed test'                     '10:Edit tunnel'                     '11:Switch mode (GRE/XGRE/FOU/GUE/VXLAN/IPIP/SIT/ERSPAN)'                     '12:Rename tunnel'                     '13:Traffic limit'                     '14:Peer setup preview'                     '15:Benchmark all protocols'                     '0:Back'; then
+                if ! ui_menu_select 'Tunnel controls'                     '1:Start'                     '2:Stop'                     '3:Restart'                     '4:Details'                     '5:Logs'                     '6:Ping peer'                     '7:Ping history'                     '8:Jitter & burst test'                     '9:Bidirectional speed test'                     '10:Edit tunnel'                     '11:Switch mode (all 12 kernel / Azumi protocols)'                     '12:Rename tunnel'                     '13:Traffic limit'                     '14:Peer setup preview'                     '15:Benchmark all protocols'                     '0:Back'; then
                     continue
                 fi
                 action=$ui_selected_key
@@ -7513,7 +6793,6 @@ case ${1-} in
     test) test_tunnel ;;
     jitter-test) jitter_test ;;
     bench-protocols) shift; bench_protocols "$@" ;;
-    reverse-install) shift; reverse_install_service "$@" ;;
     speed-listen) speed_test listen ;;
     speed-test) speed_test "${2-send}" "${3-}" ;;
     mtu-test) test_mtu ;;
