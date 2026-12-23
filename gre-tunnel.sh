@@ -6284,20 +6284,43 @@ telegram_checkup_report() {
     fi
 }
 
+tg_list_tunnels_tsv() {
+    local number data label state boot local_ep remote_ep in_loc in_peer mode device name_str
+    for number in $(list_tunnels); do
+        data=$(
+            if [[ $number != legacy ]]; then select_peer "$number"; fi
+            tunnel_info
+        ) || continue
+        read -r label state boot local_ep remote_ep in_loc in_peer mode <<< "$data"
+        device=gre-tunnel
+        if [[ $label != legacy ]]; then device=gre-iran$label; fi
+        name_str=$(tunnel_name "$device")
+        printf '%s|%s|%s|%s|%s|%s|%s\n' "$label" "$state" "$mode" "$remote_ep" "$in_loc" "$in_peer" "$name_str"
+    done
+}
+
 telegram_bot_loop() {
     tg_load_config
     [[ -n ${tg_bot_token:-} && -n ${tg_chat_id:-} ]] || die 'Telegram bot token or chat ID is not configured.'
     command -v python3 >/dev/null 2>&1 || die 'Python 3 is required for the Telegram command listener.'
     install -d -m 0755 -- "${tg_state_file%/*}" || true
-    local self_script
+    local self_script main_script=''
     self_script=$(realpath -e -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "$script_dir/monitor.sh")
-    exec python3 - "$tg_bot_token" "$tg_chat_id" "$tg_state_file" "$self_script" <<'PY'
-import sys, os, time, json, random, socket, urllib.request, urllib.parse, subprocess
+    if [[ -r /etc/gre-tunnel/script-path ]]; then
+        IFS= read -r main_script < /etc/gre-tunnel/script-path || main_script=''
+    fi
+    if [[ -z $main_script || ! -r $main_script ]]; then
+        main_script=$self_script
+    fi
+    exec python3 - "$tg_bot_token" "$tg_chat_id" "$tg_state_file" "$self_script" "$main_script" <<'PY'
+import sys, os, re, time, json, random, socket, urllib.request, urllib.parse, subprocess
 
-token, chat_id_str, state_file, script_path = sys.argv[1:5]
+token, chat_id_str, state_file, script_path, main_script = sys.argv[1:6]
 allowed_chat = str(chat_id_str).strip()
 hostname = socket.gethostname()
+server_id = re.sub(r"[^a-zA-Z0-9._-]", "", hostname)[:14] or "srv"
 api_base = f"https://api.telegram.org/bot{token}"
+
 _orig_getaddrinfo = socket.getaddrinfo
 def _ipv4_first_getaddrinfo(host, port, family=0, *args, **kwargs):
     if family == 0:
@@ -6310,6 +6333,18 @@ def _ipv4_first_getaddrinfo(host, port, family=0, *args, **kwargs):
     return _orig_getaddrinfo(host, port, family, *args, **kwargs)
 socket.getaddrinfo = _ipv4_first_getaddrinfo
 
+VALID_MODES = (
+    "gre", "xgre", "fou-gre", "gue-ipip", "vxlan", "geneve",
+    "gretap", "l2tp", "ipip", "sit", "isatap", "erspan",
+)
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+
+def strip_ansi(s):
+    return ANSI_RE.sub("", s or "")
+
+def html_esc(s):
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
 def api_call(method, params=None, timeout=12):
     url = f"{api_base}/{method}"
     data = urllib.parse.urlencode(params or {}).encode("utf-8")
@@ -6317,18 +6352,29 @@ def api_call(method, params=None, timeout=12):
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
-def send_msg(text):
-    chunks = [text[i:i+3900] for i in range(0, len(text), 3900)] or [""]
-    for ch in chunks:
+def send_msg(text, reply_markup=None):
+    chunks = [text[i:i+3800] for i in range(0, len(text), 3800)] or [""]
+    for idx, ch in enumerate(chunks):
+        params = {
+            "chat_id": allowed_chat,
+            "text": ch,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": "true",
+        }
+        if reply_markup and idx == len(chunks) - 1:
+            params["reply_markup"] = json.dumps(reply_markup)
         try:
-            api_call("sendMessage", {
-                "chat_id": allowed_chat,
-                "text": ch,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": "true",
-            })
+            api_call("sendMessage", params)
         except Exception:
             pass
+
+def answer_cb(cb_id, text=""):
+    if not cb_id:
+        return
+    try:
+        api_call("answerCallbackQuery", {"callback_query_id": cb_id, "text": text[:180]}, timeout=6)
+    except Exception:
+        pass
 
 def load_last_id():
     try:
@@ -6353,28 +6399,442 @@ def get_local_ips():
     except Exception:
         return []
 
+def primary_ip():
+    ips = [ip for ip in get_local_ips() if ":" not in ip]
+    return ips[0] if ips else (get_local_ips()[0] if get_local_ips() else "N/A")
+
 def matches_target(arg):
     if not arg:
         return True
     a = arg.lower()
     if a in ("all", "*"):
         return True
-    if a in hostname.lower():
+    if a == server_id.lower() or a in hostname.lower():
         return True
     for ip in get_local_ips():
         if a == ip.lower():
             return True
     return False
 
-def run_cmd(args, timeout=45):
+def run_cmd(args, timeout=60, use_main=False):
+    target_sh = main_script if (use_main and os.path.isfile(main_script)) else script_path
     try:
-        res = subprocess.run(["bash", script_path] + args, capture_output=True, text=True, timeout=timeout)
-        return (res.stdout or res.stderr or "").strip()
+        res = subprocess.run(
+            ["bash", target_sh] + args,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env={**os.environ, "NO_COLOR": "1"},
+        )
+        out = strip_ansi((res.stdout or "") + ("\n" + res.stderr if res.stderr else "")).strip()
+        return res.returncode, out
+    except subprocess.TimeoutExpired:
+        return 124, f"Timed out after {timeout}s."
     except Exception as e:
-        return f"Command failed: {e}"
+        return 1, f"Command error: {e}"
 
-def html_esc(s):
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def list_tunnels():
+    rc, out = run_cmd(["_tg-tunnels"], timeout=15)
+    tunnels = []
+    if rc == 0 and out:
+        for line in out.splitlines():
+            parts = line.split("|")
+            if len(parts) >= 7:
+                tunnels.append({
+                    "num": parts[0],
+                    "state": parts[1],
+                    "mode": parts[2],
+                    "remote": parts[3],
+                    "local_in": parts[4],
+                    "peer_in": parts[5],
+                    "name": parts[6],
+                })
+    return tunnels
+
+def valid_peer_tok(p):
+    return p == "legacy" or (p.isdigit() and 1 <= int(p) <= 16384)
+
+def peer_prefix(p):
+    return [] if p == "legacy" else ["--peer", p]
+
+def cb_data(scope, action, arg1="", arg2=""):
+    # Telegram callback_data max 64 bytes
+    parts = [scope, action]
+    if arg1:
+        parts.append(str(arg1))
+    if arg2:
+        parts.append(str(arg2))
+    return ":".join(parts)[:64]
+
+def build_main_menu():
+    tunnels = list_tunnels()
+    up_cnt = sum(1 for t in tunnels if t["state"] == "Connected")
+    ip = primary_ip()
+    text = (
+        f"🎛 <b>Control Panel — {html_esc(hostname)}</b>\n"
+        f"IP: <code>{html_esc(ip)}</code> | Tunnels: <b>{up_cnt}/{len(tunnels)}</b>\n"
+        f"Target ID: <code>{html_esc(server_id)}</code>\n\n"
+        f"<b>Single-Server</b> buttons affect only this server.\n"
+        f"<b>ALL Servers</b> buttons run across every connected server."
+    )
+    s = f"s:{server_id}"
+    kb = [
+        [
+            {"text": f"📋 Tunnels ({len(tunnels)})", "callback_data": cb_data(s, "tlist")},
+            {"text": "📊 Status", "callback_data": cb_data(s, "status")},
+            {"text": "🩺 Doctor", "callback_data": cb_data(s, "doctor")},
+        ],
+        [
+            {"text": "🔄 Restart Tunnels", "callback_data": cb_data(s, "rall")},
+            {"text": "📡 Checkup", "callback_data": cb_data(s, "checkup")},
+            {"text": "🔧 Auto-MTU", "callback_data": cb_data(s, "automtu")},
+        ],
+        [
+            {"text": "🌐 Fix-IP", "callback_data": cb_data(s, "fixip")},
+            {"text": "⬆️ Update Script", "callback_data": cb_data(s, "update")},
+            {"text": "🧹 Clean Disk", "callback_data": cb_data(s, "clean")},
+        ],
+        [
+            {"text": "🔁 Reboot (Confirm)", "callback_data": cb_data(s, "reboot_ask")},
+        ],
+        [
+            {"text": "━━━ 🌐 MULTI-SERVER (ALL) ━━━", "callback_data": "noop"},
+        ],
+        [
+            {"text": "📊 Status ALL", "callback_data": "a:status"},
+            {"text": "📡 Checkup ALL", "callback_data": "a:checkup"},
+            {"text": "🩺 Doctor ALL", "callback_data": "a:doctor"},
+        ],
+        [
+            {"text": "🔄 Restart ALL", "callback_data": "a:rall_ask"},
+            {"text": "🔧 Auto-MTU ALL", "callback_data": "a:automtu"},
+            {"text": "🌐 Fix-IP ALL", "callback_data": "a:fixip"},
+        ],
+        [
+            {"text": "⬆️ Update ALL", "callback_data": "a:update"},
+            {"text": "🧹 Clean Disk ALL", "callback_data": "a:clean"},
+        ],
+    ]
+    return text, {"inline_keyboard": kb}
+
+def send_tunnels_menu():
+    tunnels = list_tunnels()
+    s = f"s:{server_id}"
+    if not tunnels:
+        send_msg(f"📋 <b>{html_esc(hostname)}</b>: No tunnels configured.")
+        return
+    lines = [f"📋 <b>Tunnels on {html_esc(hostname)}</b> (<code>{html_esc(primary_ip())}</code>)"]
+    kb = []
+    for t in tunnels:
+        icon = "🟢" if t["state"] == "Connected" else "🔴"
+        nm = f" {t['name']}" if t["name"] else ""
+        lines.append(f"{icon} <b>#{t['num']}{html_esc(nm)}</b> [<code>{html_esc(t['mode'])}</code>] → <code>{html_esc(t['remote'])}</code>")
+        kb.append([
+            {"text": f"{icon} Manage #{t['num']}{nm} ({t['mode']})", "callback_data": cb_data(s, "tctl", t["num"])}
+        ])
+    kb.append([
+        {"text": "▶️ Start All", "callback_data": cb_data(s, "sall")},
+        {"text": "🔄 Restart All", "callback_data": cb_data(s, "rall")},
+        {"text": "⏹ Stop All", "callback_data": cb_data(s, "dall_ask")},
+    ])
+    kb.append([{"text": "⬅️ Server Menu", "callback_data": cb_data(s, "menu")}])
+    send_msg("\n".join(lines), {"inline_keyboard": kb})
+
+def send_tunnel_controls(peer):
+    s = f"s:{server_id}"
+    tunnels = {t["num"]: t for t in list_tunnels()}
+    t = tunnels.get(peer)
+    if not t:
+        send_msg(f"❌ Tunnel <code>#{html_esc(peer)}</code> not found on <b>{html_esc(hostname)}</b>.")
+        return
+    icon = "🟢" if t["state"] == "Connected" else "🔴"
+    nm = f" ({t['name']})" if t["name"] else ""
+    text = (
+        f"{icon} <b>Tunnel #{peer}{html_esc(nm)}</b> — <b>{html_esc(hostname)}</b>\n"
+        f"Mode: <code>{html_esc(t['mode'])}</code> | State: <b>{html_esc(t['state'])}</b>\n"
+        f"Peer: <code>{html_esc(t['remote'])}</code>\n"
+        f"Inner: <code>{html_esc(t['local_in'])}</code> → <code>{html_esc(t['peer_in'])}</code>"
+    )
+    kb = [
+        [
+            {"text": "▶️ Start", "callback_data": cb_data(s, "tstart", peer)},
+            {"text": "🔄 Restart", "callback_data": cb_data(s, "trestart", peer)},
+            {"text": "⏹ Stop", "callback_data": cb_data(s, "tstop", peer)},
+        ],
+        [
+            {"text": "🏓 Ping", "callback_data": cb_data(s, "tping", peer)},
+            {"text": "📈 Jitter", "callback_data": cb_data(s, "tjitter", peer)},
+            {"text": "📏 MTU Test", "callback_data": cb_data(s, "tmtu", peer)},
+        ],
+        [
+            {"text": "🔁 Switch Mode", "callback_data": cb_data(s, "tswmenu", peer)},
+            {"text": "🚪 Ports", "callback_data": cb_data(s, "tports", peer)},
+            {"text": "📜 Logs", "callback_data": cb_data(s, "tlogs", peer)},
+        ],
+        [
+            {"text": "🔗 Peer Setup Cmd", "callback_data": cb_data(s, "tpeer", peer)},
+            {"text": "⬅️ Tunnels", "callback_data": cb_data(s, "tlist")},
+        ],
+    ]
+    send_msg(text, {"inline_keyboard": kb})
+
+def send_switch_mode_menu(peer):
+    s = f"s:{server_id}"
+    kb = []
+    row = []
+    for m in VALID_MODES:
+        row.append({"text": m.upper(), "callback_data": cb_data(s, "tsw", peer, m)})
+        if len(row) == 3:
+            kb.append(row)
+            row = []
+    if row:
+        kb.append(row)
+    kb.append([{"text": f"⬅️ Back to #{peer}", "callback_data": cb_data(s, "tctl", peer)}])
+    send_msg(
+        f"🔁 <b>Switch Mode — #{html_esc(peer)} on {html_esc(hostname)}</b>\n"
+        f"Select new protocol (remember to switch the peer server too):",
+        {"inline_keyboard": kb},
+    )
+
+def do_all_tunnels(subcmd, label):
+    tunnels = list_tunnels()
+    if not tunnels:
+        send_msg(f"ℹ️ <b>{html_esc(hostname)}</b>: No tunnels configured.")
+        return
+    results = []
+    for t in tunnels:
+        rc, out = run_cmd(peer_prefix(t["num"]) + [subcmd], timeout=35)
+        icon = "✅" if rc == 0 else "❌"
+        first_line = (out.splitlines()[-1] if out else ("OK" if rc == 0 else f"exit {rc}"))[:120]
+        results.append(f"{icon} <b>#{t['num']}</b>: {html_esc(first_line)}")
+    send_msg(f"⚙️ <b>{label} — {html_esc(hostname)}</b>\n" + "\n".join(results))
+
+def run_and_reply(title, cmd_args, timeout=60, use_main=False):
+    rc, out = run_cmd(cmd_args, timeout=timeout, use_main=use_main)
+    icon = "✅" if rc == 0 else "❌"
+    body = html_esc((out or ("Done." if rc == 0 else f"Failed (exit {rc})."))[:3400])
+    send_msg(f"{icon} <b>{html_esc(title)} — {html_esc(hostname)}</b>\n<pre>{body}</pre>")
+
+def execute_action(action, arg1="", arg2=""):
+    s = f"s:{server_id}"
+    if action == "menu":
+        text, mk = build_main_menu()
+        send_msg(text, mk)
+    elif action == "tlist":
+        send_tunnels_menu()
+    elif action == "tctl" and valid_peer_tok(arg1):
+        send_tunnel_controls(arg1)
+    elif action == "status":
+        rc, out = run_cmd(["_tg-status"], timeout=30)
+        if out:
+            send_msg(out)
+    elif action == "checkup":
+        run_cmd(["telegram-report"], timeout=60)
+    elif action == "doctor":
+        run_and_reply("Doctor", ["doctor", "--plain"], timeout=45)
+    elif action == "automtu":
+        run_and_reply("Auto-MTU", ["auto-mtu"], timeout=60)
+    elif action == "fixip":
+        run_and_reply("Fix-IP", ["fix-ip", "--yes"], timeout=60)
+    elif action == "clean":
+        run_and_reply("Clean Disk", ["clean-disk"], timeout=90)
+    elif action == "update":
+        run_and_reply("Update Script", ["update-script"], timeout=90, use_main=True)
+    elif action == "sall":
+        do_all_tunnels("start", "Start All Tunnels")
+    elif action == "rall":
+        do_all_tunnels("restart", "Restart All Tunnels")
+    elif action == "dall":
+        do_all_tunnels("down", "Stop All Tunnels")
+    elif action == "rall_ask":
+        send_msg(
+            f"⚠️ Confirm restarting <b>ALL tunnels</b> on <b>{html_esc(hostname)}</b>?",
+            {"inline_keyboard": [[
+                {"text": "✅ Yes, Restart All", "callback_data": cb_data(s, "rall")},
+                {"text": "❌ Cancel", "callback_data": "noop"},
+            ]]},
+        )
+    elif action == "dall_ask":
+        send_msg(
+            f"⚠️ Confirm stopping <b>ALL tunnels</b> on <b>{html_esc(hostname)}</b>?",
+            {"inline_keyboard": [[
+                {"text": "⏹ Yes, Stop All", "callback_data": cb_data(s, "dall")},
+                {"text": "❌ Cancel", "callback_data": "noop"},
+            ]]},
+        )
+    elif action == "reboot_ask":
+        send_msg(
+            f"⚠️ Confirm <b>SAFE REBOOT</b> of server <b>{html_esc(hostname)}</b> (<code>{html_esc(primary_ip())}</code>)?",
+            {"inline_keyboard": [[
+                {"text": "🔁 Yes, Reboot Now", "callback_data": cb_data(s, "reboot_go")},
+                {"text": "❌ Cancel", "callback_data": "noop"},
+            ]]},
+        )
+    elif action == "reboot_go":
+        send_msg(f"🔁 Rebooting <b>{html_esc(hostname)}</b> now...")
+        run_cmd(["reboot", "--yes"], timeout=20)
+    elif action == "tstart" and valid_peer_tok(arg1):
+        run_and_reply(f"Start #{arg1}", peer_prefix(arg1) + ["start"], timeout=35)
+    elif action == "tstop" and valid_peer_tok(arg1):
+        run_and_reply(f"Stop #{arg1}", peer_prefix(arg1) + ["down"], timeout=35)
+    elif action == "trestart" and valid_peer_tok(arg1):
+        run_and_reply(f"Restart #{arg1}", peer_prefix(arg1) + ["restart"], timeout=35)
+    elif action == "tping" and valid_peer_tok(arg1):
+        run_and_reply(f"Ping #{arg1}", peer_prefix(arg1) + ["test"], timeout=20)
+    elif action == "tjitter" and valid_peer_tok(arg1):
+        run_and_reply(f"Jitter #{arg1}", peer_prefix(arg1) + ["jitter-test"], timeout=25)
+    elif action == "tmtu" and valid_peer_tok(arg1):
+        run_and_reply(f"MTU Test #{arg1}", peer_prefix(arg1) + ["mtu-test"], timeout=25)
+    elif action == "tports" and valid_peer_tok(arg1):
+        run_and_reply(f"Ports #{arg1}", peer_prefix(arg1) + ["ports"], timeout=15)
+    elif action == "tlogs" and valid_peer_tok(arg1):
+        run_and_reply(f"Logs #{arg1}", peer_prefix(arg1) + ["logs"], timeout=15)
+    elif action == "tpeer" and valid_peer_tok(arg1):
+        run_and_reply(f"Peer Setup #{arg1}", peer_prefix(arg1) + ["peer-preview"], timeout=15)
+    elif action == "tswmenu" and valid_peer_tok(arg1):
+        send_switch_mode_menu(arg1)
+    elif action == "tsw" and valid_peer_tok(arg1) and arg2 in VALID_MODES:
+        run_and_reply(f"Switch #{arg1} -> {arg2.upper()}", peer_prefix(arg1) + ["switch-mode", "--yes", arg2], timeout=45)
+
+def handle_message(text):
+    parts = text.split()
+    cmd = parts[0].split("@")[0].lower()
+    args = parts[1:]
+
+    if cmd in ("/start", "/menu"):
+        target = args[0] if args else ""
+        if matches_target(target):
+            execute_action("menu")
+        return
+
+    if cmd == "/help":
+        target = args[0] if args else ""
+        if not matches_target(target):
+            return
+        send_msg(
+            f"🤖 <b>GRE Tunnel Control ({html_esc(hostname)} | <code>{html_esc(server_id)}</code>)</b>\n\n"
+            "<b>Interactive Panel:</b>\n"
+            "• <code>/menu</code> [host|ip] — Full single &amp; multi-server button panel\n"
+            "• <code>/tunnels</code> [host|ip] — Per-tunnel control buttons\n\n"
+            "<b>Monitoring (all servers or single):</b>\n"
+            "• <code>/status</code> [host|ip|all] — Live tunnel status\n"
+            "• <code>/checkup</code> [host|ip|all] — Ping / Jitter / Loss report\n"
+            "• <code>/doctor</code> [host|ip|all] — Full diagnostics\n\n"
+            "<b>Single &amp; Multi Tunnel Control:</b>\n"
+            "• <code>/start_tunnel</code> &lt;host|all&gt; &lt;peer#|all&gt;\n"
+            "• <code>/stop_tunnel</code> &lt;host|all&gt; &lt;peer#|all&gt;\n"
+            "• <code>/restart</code> &lt;host|all&gt; [peer#|all]\n"
+            "• <code>/ping</code> &lt;host|all&gt; &lt;peer#&gt;\n"
+            "• <code>/jitter</code> &lt;host|all&gt; &lt;peer#&gt;\n"
+            "• <code>/mtu</code> &lt;host|all&gt; &lt;peer#&gt;\n"
+            "• <code>/switch</code> &lt;host|all&gt; &lt;peer#&gt; &lt;mode&gt;\n"
+            "• <code>/logs</code> &lt;host&gt; &lt;peer#&gt; | <code>/peer</code> &lt;host&gt; &lt;peer#&gt;\n\n"
+            "<b>Port Forwarding:</b>\n"
+            "• <code>/ports</code> &lt;host&gt; &lt;peer#&gt;\n"
+            "• <code>/portadd</code> &lt;host&gt; &lt;peer#&gt; &lt;tcp|udp|both&gt; &lt;ip&gt; &lt;port|range&gt; [peer_port]\n"
+            "• <code>/portdel</code> &lt;host&gt; &lt;peer#&gt; &lt;tcp|udp|both&gt; &lt;ip&gt; &lt;port|range&gt;\n\n"
+            "<b>Server Maintenance:</b>\n"
+            "• <code>/automtu</code> [host|all] | <code>/fixip</code> [host|all]\n"
+            "• <code>/update</code> [host|all] | <code>/cleandisk</code> [host|all]\n"
+            "• <code>/reboot</code> &lt;host&gt; confirm"
+        )
+        return
+
+    # Commands with optional [target] defaulting to ALL
+    simple_map = {
+        "/status": "status",
+        "/all": "status",
+        "/checkup": "checkup",
+        "/doctor": "doctor",
+        "/tunnels": "tlist",
+        "/automtu": "automtu",
+        "/fixip": "fixip",
+        "/update": "update",
+        "/cleandisk": "clean",
+    }
+    if cmd in simple_map:
+        target = args[0] if args else ""
+        if matches_target(target):
+            execute_action(simple_map[cmd])
+        return
+
+    # Commands requiring target (and peer)
+    if cmd in ("/start_tunnel", "/stop_tunnel", "/restart"):
+        if not args:
+            return
+        target = args[0]
+        peer = args[1] if len(args) > 1 else "all"
+        if not matches_target(target):
+            return
+        if peer.lower() == "all":
+            act = {"/start_tunnel": "sall", "/stop_tunnel": "dall", "/restart": "rall"}[cmd]
+            execute_action(act)
+        elif valid_peer_tok(peer):
+            act = {"/start_tunnel": "tstart", "/stop_tunnel": "tstop", "/restart": "trestart"}[cmd]
+            execute_action(act, peer)
+        return
+
+    if cmd in ("/ping", "/jitter", "/mtu", "/logs", "/peer", "/ports"):
+        if len(args) < 2:
+            return
+        target, peer = args[0], args[1]
+        if matches_target(target) and valid_peer_tok(peer):
+            act = {
+                "/ping": "tping", "/jitter": "tjitter", "/mtu": "tmtu",
+                "/logs": "tlogs", "/peer": "tpeer", "/ports": "tports",
+            }[cmd]
+            execute_action(act, peer)
+        return
+
+    if cmd == "/switch":
+        if len(args) < 3:
+            return
+        target, peer, mode = args[0], args[1], args[2].lower()
+        if matches_target(target) and valid_peer_tok(peer) and mode in VALID_MODES:
+            execute_action("tsw", peer, mode)
+        return
+
+    if cmd in ("/portadd", "/portdel"):
+        if len(args) < 5:
+            return
+        target, peer, proto, ip_addr, ports = args[0], args[1], args[2].lower(), args[3], args[4]
+        if not (matches_target(target) and valid_peer_tok(peer)):
+            return
+        sub = "port-add" if cmd == "/portadd" else "port-remove"
+        cmd_args = peer_prefix(peer) + [sub, proto, ip_addr, ports]
+        if cmd == "/portadd" and len(args) >= 6:
+            cmd_args.append(args[5])
+        run_and_reply(f"{sub} #{peer}", cmd_args, timeout=30)
+        return
+
+    if cmd == "/reboot":
+        if len(args) >= 2 and args[1].lower() == "confirm" and matches_target(args[0]) and args[0].lower() not in ("all", "*"):
+            execute_action("reboot_go")
+        elif len(args) >= 1 and matches_target(args[0]) and args[0].lower() not in ("all", "*"):
+            execute_action("reboot_ask")
+        return
+
+def handle_callback(cb):
+    cid = str(((cb.get("message") or {}).get("chat") or {}).get("id", ""))
+    if cid != allowed_chat:
+        return
+    data = (cb.get("data") or "").strip()
+    cb_id = cb.get("id", "")
+    if not data or data == "noop":
+        answer_cb(cb_id)
+        return
+    parts = data.split(":")
+    if parts[0] == "a" and len(parts) >= 2:
+        # Multi-server action: every server executes
+        answer_cb(cb_id, f"Running {parts[1]} on ALL servers...")
+        execute_action(parts[1], parts[2] if len(parts) > 2 else "", parts[3] if len(parts) > 3 else "")
+    elif parts[0] == "s" and len(parts) >= 3:
+        # Single-server action: only the matching server executes
+        if parts[1] != server_id:
+            return
+        answer_cb(cb_id, f"{hostname}: {parts[2]}")
+        execute_action(parts[2], parts[3] if len(parts) > 3 else "", parts[4] if len(parts) > 4 else "")
 
 last_id = load_last_id()
 if last_id == 0:
@@ -6404,42 +6864,21 @@ while True:
                 continue
             last_id = uid
             save_last_id(last_id)
+            if "callback_query" in u:
+                handle_callback(u["callback_query"])
+                continue
             msg = u.get("message") or u.get("channel_post") or {}
             cid = str((msg.get("chat") or {}).get("id", ""))
             if cid != allowed_chat:
                 continue
             text = (msg.get("text") or "").strip()
-            if not text.startswith("/"):
-                continue
-            parts = text.split()
-            cmd = parts[0].split("@")[0].lower()
-            target = parts[1] if len(parts) > 1 else ""
-            if not matches_target(target):
-                continue
-            if cmd in ("/status", "/all", "/tunnels"):
-                out = run_cmd(["_tg-status"], timeout=30)
-                if out:
-                    send_msg(out)
-            elif cmd == "/checkup":
-                run_cmd(["telegram-report"], timeout=90)
-            elif cmd == "/doctor":
-                out = run_cmd(["doctor", "--plain"], timeout=45)
-                if out:
-                    send_msg(f"🩺 <b>Doctor — {html_esc(hostname)}</b>\n<pre>{html_esc(out[:3500])}</pre>")
-            elif cmd == "/help":
-                send_msg(
-                    f"🤖 <b>GRE Tunnel Bot ({html_esc(hostname)})</b>\n"
-                    "• <code>/status</code> — All tunnels status (ping, loss, uptime)\n"
-                    "• <code>/status &lt;host|ip&gt;</code> — Specific server status\n"
-                    "• <code>/checkup</code> — Run Ping/Jitter/Loss connection checkup now\n"
-                    "• <code>/doctor</code> — Run full server &amp; tunnel diagnostics"
-                )
+            if text.startswith("/"):
+                handle_message(text)
     except Exception:
         pass
-    time.sleep(random.uniform(5.0, 8.0))
+    time.sleep(random.uniform(3.5, 5.5))
 PY
 }
-
 install_monitoring_services() (
     (( EUID == 0 )) || die 'Run with sudo to install monitoring & Telegram services.'
     require_systemd
@@ -6462,7 +6901,12 @@ install_monitoring_services() (
         rm -f -- "$helper_stage"
         if [[ -n $stage ]]; then rm -rf -- "$stage"; fi
     ' EXIT
-    install -d -m 0755 -- "$script_dir" "$watchdog_dir" || return 1
+    install -d -m 0755 -- "$script_dir" "$watchdog_dir" /etc/gre-tunnel || return 1
+    local main_src
+    main_src=$(realpath -e -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
+    if [[ -n $main_src && $main_src != "$script_dir"/* ]]; then
+        printf '%s\n' "$main_src" > /etc/gre-tunnel/script-path 2>/dev/null || true
+    fi
     stage=$(mktemp -d -- "$unit_dir/.monitor.XXXXXX") || return 1
     helper_stage=$(mktemp -- "$helper.XXXXXX") || return 1
     install -m 0644 -- "${BASH_SOURCE[0]}" "$helper_stage" || return 1
@@ -7544,6 +7988,7 @@ case ${1-} in
     _watchdog) watchdog_check_all ;;
     _telegram-bot) telegram_bot_loop ;;
     _tg-status) tg_build_status_text ;;
+    _tg-tunnels) tg_list_tunnels_tsv ;;
     speed-listen) speed_test listen ;;
     speed-test) speed_test "${2-send}" "${3-}" ;;
     mtu-test) test_mtu ;;
