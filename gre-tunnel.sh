@@ -663,7 +663,7 @@ bench_proto_cleanup() {
     for pid in "${bench_pids[@]:-}"; do
         [[ -n $pid ]] && wait "$pid" 2>/dev/null || true
     done
-    for dev in "${bench_created_devs[@]:-}"; do
+    for dev in "${bench_created_devs[@]:-}" gre-b-gue-ipip gre-b-ipip; do
         if [[ -n $dev ]]; then
             mss_clamp_remove "$dev"
             ip link delete dev "$dev" 2>/dev/null || true
@@ -676,6 +676,9 @@ bench_proto_cleanup() {
             ip fou del port "$fport" local "$flocal" 2>/dev/null || true
         fi
     done
+    if [[ -n ${local_ep:-} ]]; then
+        ip fou del port 5592 local "$local_ep" 2>/dev/null || true
+    fi
     if [[ -n ${bench_tmp:-} && -d $bench_tmp ]]; then
         rm -rf -- "$bench_tmp" 2>/dev/null || true
     fi
@@ -700,43 +703,141 @@ bench_rev_ports_for() {
     esac
 }
 
-bench_rev_start_echo_server() {
+bench_rev_start_bench_servers() {
+    # Starts concurrent TCP bulk+echo server on 127.0.0.1:5299 and UDP echo server on 127.0.0.1:5298.
+    # Avoids iperf3 single-session "server busy" deadlocks across multiple reverse transports.
     command -v python3 >/dev/null 2>&1 || return 1
     python3 -c '
 import socket, threading
-def handle(c):
+
+CHUNK = b"\x00" * 65536
+
+def handle_tcp(conn):
     try:
-        while True:
-            d = c.recv(64)
-            if not d: break
-            c.sendall(d)
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        conn.settimeout(12.0)
+        mode = conn.recv(1)
+        if not mode:
+            return
+        if mode == b"E":
+            while True:
+                d = conn.recv(64)
+                if not d:
+                    break
+                conn.sendall(d)
+        elif mode == b"D":
+            while True:
+                conn.sendall(CHUNK)
+        elif mode == b"U":
+            while True:
+                d = conn.recv(65536)
+                if not d:
+                    break
     except Exception:
         pass
     finally:
-        try: c.close()
-        except Exception: pass
-s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", 5298))
-s.listen(64)
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+def udp_loop():
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    u.bind(("127.0.0.1", 5298))
+    while True:
+        try:
+            data, addr = u.recvfrom(2048)
+            if data:
+                u.sendto(data, addr)
+        except Exception:
+            pass
+
+threading.Thread(target=udp_loop, daemon=True).start()
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 5299))
+srv.listen(256)
 while True:
-    c, _ = s.accept()
-    threading.Thread(target=handle, args=(c,), daemon=True).start()
+    c, _ = srv.accept()
+    threading.Thread(target=handle_tcp, args=(c,), daemon=True).start()
 ' </dev/null >/dev/null 2>&1 &
     bench_pids+=($!)
     return 0
 }
 
-bench_rev_tcp_probe() {
-    # Probes end-to-end RTT, jitter (mdev), and loss through a forwarded echo port.
-    # Prints: "<avg_ms> <jitter_ms> <loss_pct>" or returns 1 if unreachable.
-    local port=$1
+bench_rev_run_test() {
+    # Fast, deadlock-free end-to-end RTT + jitter + loss + DL/UL throughput test for one reverse transport.
+    # Args: proto fwd_port
+    # Prints: "<avg_ms> <jit_ms> <loss_pct> <dl_mbps> <ul_mbps>" or returns 1 if unreachable.
+    local proto=$1 port=$2
     command -v python3 >/dev/null 2>&1 || return 1
-    python3 - "$port" <<'PY'
-import sys, socket, time, math
-port = int(sys.argv[1])
-rtts = []
-total = 10
+    python3 - "$proto" "$port" <<'PY'
+import sys, socket, time, math, threading
+
+proto = sys.argv[1].lower()
+port = int(sys.argv[2])
+
+if proto == "udp":
+    # UDP reverse transport carries UDP datagrams
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    u.settimeout(0.8)
+    rtts = []
+    up = False
+    deadline = time.monotonic() + 4.5
+    while time.monotonic() < deadline:
+        try:
+            u.sendto(b"HI", ("127.0.0.1", port))
+            data, _ = u.recvfrom(64)
+            if data:
+                up = True
+                break
+        except Exception:
+            time.sleep(0.25)
+    if not up:
+        u.close()
+        sys.exit(1)
+    total = 6
+    for i in range(total):
+        try:
+            t0 = time.monotonic()
+            u.sendto(f"P{i}".encode(), ("127.0.0.1", port))
+            data, _ = u.recvfrom(64)
+            if data:
+                rtts.append((time.monotonic() - t0) * 1000.0)
+        except Exception:
+            pass
+        time.sleep(0.08)
+    payload = b"X" * 1100
+    rx_bytes = 0
+    u.settimeout(0.05)
+    t_start = time.monotonic()
+    t_end = t_start + 2.5
+    while time.monotonic() < t_end:
+        for _ in range(8):
+            try:
+                u.sendto(payload, ("127.0.0.1", port))
+            except Exception:
+                break
+        while True:
+            try:
+                d, _ = u.recvfrom(2048)
+                rx_bytes += len(d)
+            except Exception:
+                break
+    elapsed = max(0.1, time.monotonic() - t_start)
+    u.close()
+    if not rtts:
+        sys.exit(1)
+    avg = sum(rtts) / len(rtts)
+    mdev = math.sqrt(sum((x - avg) ** 2 for x in rtts) / len(rtts))
+    loss = (total - len(rtts)) * 100.0 / total
+    mbps = (rx_bytes * 8.0) / elapsed / 1_000_000.0
+    print(f"{avg:.2f} {mdev:.2f} {loss:.1f} {mbps:.2f} {mbps:.2f}")
+    sys.exit(0)
+
+# TCP-carrying reverse transports: connect + 6 RTT probes + 3s DL (4 streams) + 3s UL (4 streams)
 s = None
 deadline = time.monotonic() + 5.0
 while time.monotonic() < deadline:
@@ -744,16 +845,21 @@ while time.monotonic() < deadline:
         c = socket.create_connection(("127.0.0.1", port), timeout=1.2)
         c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         c.settimeout(1.5)
-        c.sendall(b"P\n")
+        c.sendall(b"EP\n")
         resp = c.recv(8)
         if resp:
             s = c
             break
         c.close()
     except Exception:
-        time.sleep(0.3)
+        time.sleep(0.25)
+
 if s is None:
     sys.exit(1)
+
+rtts = []
+total = 6
+s.settimeout(1.5)
 for _ in range(total):
     try:
         t0 = time.monotonic()
@@ -763,19 +869,164 @@ for _ in range(total):
             rtts.append((time.monotonic() - t0) * 1000.0)
     except Exception:
         pass
-    time.sleep(0.12)
+    time.sleep(0.06)
 try:
     s.close()
 except Exception:
     pass
+
 if not rtts:
     sys.exit(1)
+
 avg = sum(rtts) / len(rtts)
-var = sum((x - avg) ** 2 for x in rtts) / len(rtts)
-mdev = math.sqrt(var)
+mdev = math.sqrt(sum((x - avg) ** 2 for x in rtts) / len(rtts))
 loss = (total - len(rtts)) * 100.0 / total
-print(f"{avg:.3f} {mdev:.3f} {loss:g}")
+
+def run_bulk(direction, streams=4, duration=3.0):
+    totals = [0] * streams
+    stop_at = time.monotonic() + duration
+    ready = threading.Barrier(streams + 1)
+    chunk = b"\x00" * 65536
+
+    def worker(idx):
+        sock = None
+        try:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+            sock.settimeout(1.5)
+            sock.sendall(b"D" if direction == "dl" else b"U")
+        except Exception:
+            try:
+                ready.wait(timeout=2.5)
+            except Exception:
+                pass
+            if sock:
+                try: sock.close()
+                except Exception: pass
+            return
+        try:
+            ready.wait(timeout=2.5)
+        except Exception:
+            pass
+        count = 0
+        try:
+            if direction == "dl":
+                while time.monotonic() < stop_at:
+                    d = sock.recv(65536)
+                    if not d:
+                        break
+                    count += len(d)
+            else:
+                while time.monotonic() < stop_at:
+                    n = sock.send(chunk)
+                    if n <= 0:
+                        break
+                    count += n
+        except Exception:
+            pass
+        finally:
+            totals[idx] = count
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+    threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(streams)]
+    for t in threads:
+        t.start()
+    try:
+        ready.wait(timeout=2.5)
+    except Exception:
+        pass
+    t0 = time.monotonic()
+    stop_at = t0 + duration
+    for t in threads:
+        t.join(timeout=duration + 2.0)
+    elapsed = max(0.2, min(duration + 0.5, time.monotonic() - t0))
+    return (sum(totals) * 8.0) / elapsed / 1_000_000.0
+
+dl_mbps = run_bulk("dl", streams=4, duration=3.0)
+ul_mbps = run_bulk("ul", streams=4, duration=3.0)
+print(f"{avg:.2f} {mdev:.2f} {loss:.1f} {dl_mbps:.2f} {ul_mbps:.2f}")
 PY
+}
+
+bench_start_swap_listener() {
+    # Tiny TCP control listener on port 5310 (accepts only remote_ep) so the responder can
+    # swap gre-b-ipip -> gre-b-gue-ipip on demand (Linux ipip allows only one tunnel per IP pair).
+    local role=$1 local_ep=$2 remote_ep=$3 family=$4 underlay=$5
+    command -v python3 >/dev/null 2>&1 || return 0
+    if ufw_is_active; then
+        ufw allow in proto tcp from "$remote_ep" to any port 5310 comment 'gre-tunnel-bench' >/dev/null 2>&1 || true
+    fi
+    local ip_local=198.18.250.29 ip_peer=198.18.250.30
+    if [[ ${role,,} == b || ${role,,} == iran ]]; then
+        ip_local=198.18.250.30 ip_peer=198.18.250.29
+    fi
+    python3 -c '
+import sys, socket, subprocess
+
+local_ep, remote_ep, ip_local, ip_peer, underlay = sys.argv[1:6]
+fam = socket.AF_INET6 if ":" in local_ep else socket.AF_INET
+s = socket.socket(fam, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((local_ep, 5310))
+s.listen(8)
+iperf_proc = None
+
+while True:
+    try:
+        c, addr = s.accept()
+        if addr[0] != remote_ep:
+            c.close()
+            continue
+        c.settimeout(2.0)
+        cmd = c.recv(64).decode("utf-8", errors="ignore").strip()
+        if cmd == "SWAP_GUE_IPIP":
+            subprocess.run(["ip", "link", "delete", "dev", "gre-b-ipip"], stderr=subprocess.DEVNULL)
+            subprocess.run(["ip", "link", "delete", "dev", "gre-b-gue-ipip"], stderr=subprocess.DEVNULL)
+            subprocess.run(["modprobe", "fou"], stderr=subprocess.DEVNULL)
+            subprocess.run(["modprobe", "ipip"], stderr=subprocess.DEVNULL)
+            subprocess.run(["ip", "fou", "del", "port", "5592", "local", local_ep], stderr=subprocess.DEVNULL)
+            r1 = subprocess.run(["ip", "fou", "add", "port", "5592", "gue", "local", local_ep], stderr=subprocess.DEVNULL)
+            r2 = subprocess.run(["ip", "link", "add", "gre-b-gue-ipip", "type", "ipip", "local", local_ep, "remote", remote_ep, "ttl", "255", "encap", "gue", "encap-sport", "auto", "encap-dport", "5592"], stderr=subprocess.DEVNULL)
+            if r1.returncode == 0 and r2.returncode == 0:
+                subprocess.run(["ip", "link", "set", "dev", "gre-b-gue-ipip", "mtu", "1360"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "-4", "address", "replace", f"{ip_local}/30", "dev", "gre-b-gue-ipip"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "link", "set", "dev", "gre-b-gue-ipip", "up"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ip", "-4", "route", "replace", f"{ip_peer}/32", "dev", "gre-b-gue-ipip"], stderr=subprocess.DEVNULL)
+                subprocess.run(["sysctl", "-q", "-w", "net/ipv4/conf/gre-b-gue-ipip/rp_filter=0"], stderr=subprocess.DEVNULL)
+                subprocess.run(["ufw", "allow", "in", "proto", "udp", "from", remote_ep, "to", "any", "port", "5592", "comment", "gre-tunnel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run(["ufw", "allow", "in", "on", "gre-b-gue-ipip", "comment", "gre-tunnel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if iperf_proc is not None:
+                    try: iperf_proc.terminate()
+                    except Exception: pass
+                iperf_proc = subprocess.Popen(["iperf3", "-s", "-B", ip_local, "-p", "5218"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                c.sendall(b"OK\n")
+            else:
+                c.sendall(b"ERR\n")
+        c.close()
+    except Exception:
+        pass
+' "$local_ep" "$remote_ep" "$ip_local" "$ip_peer" "$underlay" </dev/null >/dev/null 2>&1 &
+    bench_pids+=($!)
+}
+
+bench_request_swap() {
+    local remote_ep=$1 cmd=$2
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 -c '
+import sys, socket
+host, cmd = sys.argv[1], sys.argv[2]
+try:
+    s = socket.create_connection((host, 5310), timeout=2.5)
+    s.settimeout(3.0)
+    s.sendall((cmd + "\n").encode())
+    resp = s.recv(16).decode("utf-8", errors="ignore").strip()
+    s.close()
+    sys.exit(0 if resp == "OK" else 1)
+except Exception:
+    sys.exit(1)
+' "$remote_ep" "$cmd" 2>/dev/null
 }
 
 bench_proto_setup_one() {
@@ -1153,7 +1404,7 @@ bench_protocols() (
     local ui_color='' ui_selected_index=0
     local saved_role='' saved_local='' saved_remote='' saved_a='' saved_b='' saved_mtu='' saved_type='' saved_vni='' saved_port='' saved_a6='' saved_b6='' saved_ipsec=''
     local -a bench_created_devs=() bench_pids=() bench_fou_ports=()
-    local -a kernel_protos=(gre xgre fou-gre gue-ipip vxlan ipip sit erspan)
+    local -a kernel_protos=(gre xgre fou-gre vxlan ipip sit erspan gue-ipip)
     local -a rev_protos=(tcp tcpmux stealth pck udp kcp quic ws wsmux wss wssmux)
     local proto bench_dev='' bench_local_ip='' bench_peer_ip='' bench_port='' bench_err=''
     local bench_tmp='' bench_rev_pid='' bench_rev_token='gre-bench-token-2026-v1'
@@ -1239,7 +1490,18 @@ bench_protocols() (
         printf 'Setting up temporary test tunnels (%s <-> %s)...\n' "$local_ep" "$remote_ep"
         local ready_count=0
         if [[ $suite == kernel || $suite == both ]]; then
+            if [[ $family == -4 ]]; then
+                bench_start_swap_listener "$role" "$local_ep" "$remote_ep" "$family" "$underlay"
+            fi
             for proto in "${kernel_protos[@]}"; do
+                if [[ $proto == gue-ipip ]]; then
+                    if [[ $family == -4 ]]; then
+                        printf '  %-11s %s  (swaps with IPIP on demand via :5310)\n' 'GUE-IPIP' "$(ui_text good 'Standby')"
+                    else
+                        printf '  %-11s %s  (IPv4 endpoints only)\n' 'GUE-IPIP' "$(ui_text down 'Skipped')"
+                    fi
+                    continue
+                fi
                 if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
                     local -a resp_bind=()
                     if iperf3 --help 2>&1 | grep -q -- '--bind-dev'; then resp_bind=(--bind-dev "$bench_dev"); fi
@@ -1253,9 +1515,7 @@ bench_protocols() (
             done
         fi
         if [[ $suite == reverse || $suite == both ]]; then
-            iperf3 -s -B 127.0.0.1 -p 5299 </dev/null >/dev/null 2>&1 &
-            bench_pids+=($!)
-            bench_rev_start_echo_server || true
+            bench_rev_start_bench_servers || die 'Python 3 is required to benchmark reverse transports.'
             for proto in "${rev_protos[@]}"; do
                 bench_rev_ports_for "$proto" || continue
                 local cfile="$bench_tmp/rev-cli-$proto.toml"
@@ -1294,21 +1554,29 @@ bench_protocols() (
     local iperf_help=''
     iperf_help=$(iperf3 --help 2>&1) || iperf_help=''
     if [[ $iperf_help == *--omit* || $iperf_help == *"-O,"* ]]; then
-        bench_omit=(-O 2)
+        bench_omit=(-O 1)
     fi
 
     # --- Part 1: Kernel tunnels ---
     if [[ $suite == kernel || $suite == both ]]; then
         for proto in "${kernel_protos[@]}"; do
             printf '\nTesting %s...\n' "$(ui_text mode "${proto^^}")"
+            if [[ $proto == gue-ipip ]]; then
+                mss_clamp_remove gre-b-ipip
+                ip link delete dev gre-b-ipip 2>/dev/null || true
+                bench_request_swap "$remote_ep" SWAP_GUE_IPIP || true
+                sleep 0.25
+            fi
             if ! bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
                 printf '  Skipped: %s\n' "$bench_err"
                 res_proto+=("${proto^^}") res_status+=("Skipped") res_ping+=("-") res_jit+=("-") res_loss+=("-") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
                 continue
             fi
             p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
-            p_out=$(LC_ALL=C timeout -k 1s 8s ping -n -q -4 -I "$bench_dev" -i 0.2 -c 15 -W 1 "$bench_peer_ip" 2>&1) || true
-            if [[ $p_out =~ $loss_pat ]]; then p_loss=${BASH_REMATCH[1]}; fi
+            p_out=$(LC_ALL=C timeout -k 1s 5s ping -n -q -4 -I "$bench_dev" -i 0.15 -c 8 -W 1 "$bench_peer_ip" 2>&1) || true
+            if [[ $p_out =~ $loss_pat ]]; then
+                p_loss=$(LC_ALL=C awk -v v="${BASH_REMATCH[1]}" 'BEGIN { if (v == int(v)) printf "%d", v; else printf "%.1f", v }')
+            fi
             if [[ $p_out =~ $rtt_pat ]]; then
                 p_avg=${BASH_REMATCH[2]}
                 p_jit=${BASH_REMATCH[4]}
@@ -1324,10 +1592,10 @@ bench_protocols() (
             if [[ $iperf_help == *--bind-dev* ]]; then
                 bench_bind=(--bind-dev "$bench_dev")
             fi
-            dl_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m -R 2>&1) || dl_out=''
+            dl_out=$(timeout -k 2 12 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2000 -P 16 "${bench_omit[@]}" -t 4 -f m -R 2>&1) || dl_out=''
             dl_val=$(speed_test_parse_mbps "$dl_out")
             dl_val=${dl_val:-0}
-            ul_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m 2>&1) || ul_out=''
+            ul_out=$(timeout -k 2 12 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2000 -P 16 "${bench_omit[@]}" -t 4 -f m 2>&1) || ul_out=''
             ul_val=$(speed_test_parse_mbps "$ul_out")
             ul_val=${ul_val:-0}
             printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
@@ -1352,47 +1620,39 @@ bench_protocols() (
             rlabel=$(reverse_transport_label "$proto")
             printf '\nTesting %s...\n' "$(ui_text mode "$rlabel")"
             bench_rev_ports_for "$proto" || continue
-            local sfile="$bench_tmp/rev-srv-$proto.toml"
-            local fports="127.0.0.1:${bench_rev_fwd}=127.0.0.1:5299,127.0.0.1:${bench_rev_echo}=127.0.0.1:5298"
-            reverse_write_toml "$sfile" b "$proto" 0.0.0.0 "$bench_rev_ctrl" "$bench_rev_token" turbo false "$fports" none
+            local sfile="$bench_tmp/rev-srv-$proto.toml" fports rev_udp_flag=false
+            if [[ $proto == udp ]]; then
+                fports="127.0.0.1:${bench_rev_fwd}=127.0.0.1:5298"
+                rev_udp_flag=true
+            else
+                fports="127.0.0.1:${bench_rev_fwd}=127.0.0.1:5299"
+            fi
+            reverse_write_toml "$sfile" b "$proto" 0.0.0.0 "$bench_rev_ctrl" "$bench_rev_token" turbo "$rev_udp_flag" "$fports" none
             "$reverse_engine_bin" -c "$sfile" </dev/null >/dev/null 2>&1 &
             bench_rev_pid=$!
 
             p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
-            local probe_ok=false probe_out=''
-            if probe_out=$(bench_rev_tcp_probe "$bench_rev_echo"); then
-                read -r p_avg p_jit p_loss <<< "$probe_out"
-                probe_ok=true
-                printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
-            else
-                sleep 1.5
-            fi
-
-            dl_out=$(timeout -k 2 18 iperf3 -c 127.0.0.1 -p "$bench_rev_fwd" --connect-timeout 2500 -P 16 "${bench_omit[@]}" -t 6 -f m -R 2>&1) || dl_out=''
-            dl_val=$(speed_test_parse_mbps "$dl_out")
-            dl_val=${dl_val:-0}
-            ul_out=$(timeout -k 2 18 iperf3 -c 127.0.0.1 -p "$bench_rev_fwd" --connect-timeout 2500 -P 16 "${bench_omit[@]}" -t 6 -f m 2>&1) || ul_out=''
-            ul_val=$(speed_test_parse_mbps "$ul_out")
-            ul_val=${ul_val:-0}
-
-            kill "$bench_rev_pid" 2>/dev/null || true
-            wait "$bench_rev_pid" 2>/dev/null || true
-            bench_rev_pid=''
-
-            if [[ $probe_ok == false && $dl_val == 0 && $ul_val == 0 ]]; then
+            local rev_out=''
+            if ! rev_out=$(timeout -k 2 18 bench_rev_run_test "$proto" "$bench_rev_fwd"); then
+                kill "$bench_rev_pid" 2>/dev/null || true
+                wait "$bench_rev_pid" 2>/dev/null || true
+                bench_rev_pid=''
                 printf '  No reply (blocked or peer responder not running)\n'
                 res_proto+=("$rlabel") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
                 continue
             fi
+            kill "$bench_rev_pid" 2>/dev/null || true
+            wait "$bench_rev_pid" 2>/dev/null || true
+            bench_rev_pid=''
+
+            read -r p_avg p_jit p_loss dl_val ul_val <<< "$rev_out"
+            p_loss=$(LC_ALL=C awk -v v="${p_loss:-0}" 'BEGIN { if (v == int(v)) printf "%d", v; else printf "%.1f", v }')
+            printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
             printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
 
-            local s_avg=$p_avg s_jit=$p_jit s_loss=$p_loss
-            if [[ $s_avg == '-' ]]; then s_avg=0 s_jit=0 s_loss=0; fi
-            sc=$(bench_score_protocol "$s_loss" "$s_avg" "$s_jit" "$dl_val" "$ul_val")
+            sc=$(bench_score_protocol "$p_loss" "$p_avg" "$p_jit" "$dl_val" "$ul_val")
             res_proto+=("$rlabel") res_status+=("OK")
-            res_ping+=("$([[ $p_avg == '-' ]] && printf '-' || printf '%s ms' "$p_avg")")
-            res_jit+=("$([[ $p_jit == '-' ]] && printf '-' || printf '%s ms' "$p_jit")")
-            res_loss+=("$([[ $p_avg == '-' ]] && printf '-' || printf '%s%%' "$p_loss")")
+            res_ping+=("${p_avg} ms") res_jit+=("${p_jit} ms") res_loss+=("${p_loss}%")
             res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
             if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
                 best_score=$sc
