@@ -7950,11 +7950,11 @@ auto_connect_panel() {
 
     local tmp_inst='' rc=1
     tmp_inst=$(mktemp /tmp/gre-install-node.XXXXXX) || return 1
-    if curl -4 -fsSL --connect-timeout 5 --max-time 15 "$clean_url/dl/install-node.sh" -o "$tmp_inst" 2>/dev/null &&
+    if curl -4 -fsSL --connect-timeout 4 --max-time 10 "$clean_url/dl/install-node.sh" -o "$tmp_inst" 2>/dev/null &&
        [[ -s $tmp_inst ]]; then
         local dname=''
         dname=$(server_display_name 2>/dev/null || hostname 2>/dev/null || printf 'server')
-        if bash "$tmp_inst" --panel "$clean_url" --token "$panel_join_token" --role "$role" --name "$dname" >/dev/null 2>&1; then
+        if timeout -k 3s 25s bash "$tmp_inst" --panel "$clean_url" --token "$panel_join_token" --role "$role" --name "$dname" >/dev/null 2>&1; then
             systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
             rc=0
         fi
