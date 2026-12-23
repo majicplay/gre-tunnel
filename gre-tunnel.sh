@@ -7437,7 +7437,8 @@ install_monitoring_services() (
     if cmp -s -- "${BASH_SOURCE[0]}" "$helper" &&
        managed_file "$unit_dir/$watchdog_timer" && systemctl is-active --quiet "$watchdog_timer" 2>/dev/null &&
        managed_file "$unit_dir/$report_timer" && systemctl is-active --quiet "$report_timer" 2>/dev/null &&
-       managed_file "$unit_dir/$tgbot_unit" && systemctl is-active --quiet "$tgbot_unit" 2>/dev/null; then
+       managed_file "$unit_dir/$tgbot_unit" &&
+       { systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null || systemctl is-active --quiet gre-panel.service 2>/dev/null || systemctl is-active --quiet "$tgbot_unit" 2>/dev/null; }; then
         return 0
     fi
 
@@ -7499,7 +7500,7 @@ $unit_marker
 Description=Send GRE Tunnel Telegram checkup every 6 hours (Tehran time)
 
 [Timer]
-OnCalendar=*-*-* 02:30,08:30,14:30,20:30:00 UTC
+OnCalendar=*-*-* 02,08,14,20:30:00 UTC
 RandomizedDelaySec=20s
 Persistent=true
 
@@ -7532,7 +7533,7 @@ EOF
         mv -fT -- "$stage/$report_timer" "$unit_dir/$report_timer" &&
         mv -fT -- "$stage/$tgbot_unit" "$unit_dir/$tgbot_unit" &&
         systemctl daemon-reload &&
-        systemctl enable --now "$watchdog_timer" "$report_timer" >/dev/null 2>&1 &&
+        systemctl enable --now "$watchdog_timer" "$report_timer" >/dev/null &&
         if systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null || systemctl is-active --quiet gre-panel.service 2>/dev/null; then
             systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
         else
