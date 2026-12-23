@@ -54,6 +54,7 @@ Usage:
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
   bash gre-tunnel.sh jitter-test
+  sudo bash gre-tunnel.sh bench-protocols [--peer-side] [ROLE LOCAL_EP PEER_EP]
   sudo bash gre-tunnel.sh speed-listen
   sudo bash gre-tunnel.sh speed-test [send|receive|bidir] [STREAMS]
   sudo bash gre-tunnel.sh mtu-test
@@ -517,12 +518,12 @@ speed_test() {
 
     if [[ -z $streams ]]; then
         if [[ -t 0 && $direction == bidir ]]; then
-            read -r -p 'Parallel streams (1-32) [8]: ' streams || return 0
+            read -r -p 'Parallel streams (1-128) [32]: ' streams || return 0
         fi
-        streams=${streams:-8}
+        streams=${streams:-32}
     fi
-    [[ $streams =~ ^[1-9][0-9]?$ ]] && (( streams >= 1 && streams <= 32 )) ||
-        die 'Enter a stream count from 1 to 32.'
+    [[ $streams =~ ^[1-9][0-9]{0,2}$ ]] && (( streams >= 1 && streams <= 128 )) ||
+        die 'Enter a stream count from 1 to 128.'
 
     if [[ $direction == bidir ]]; then
         printf '\nSpeed test | Download + Upload (%s parallel streams) | peer %s\n' "$streams" "$tunnel_peer_ipv4"
@@ -559,6 +560,307 @@ speed_test() {
         return 1
     fi
 }
+
+
+bench_proto_cleanup() {
+    local dev pid
+    for pid in "${bench_pids[@]:-}"; do
+        [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
+    done
+    for dev in "${bench_created_devs[@]:-}"; do
+        [[ -n $dev ]] && ip link delete dev "$dev" 2>/dev/null || true
+    done
+}
+
+bench_proto_setup_one() {
+    # Sets up a temporary benchmark interface for one protocol.
+    # Args: proto role local_ep remote_ep family underlay
+    # Sets: bench_dev bench_local_ip bench_peer_ip bench_port bench_err
+    local proto=$1 role=$2 local_ep=$3 remote_ep=$4 family=$5 underlay=$6
+    local a4 b4 a6='fd00:250:fa::1' b6='fd00:250:fa::2' sit_dev='gre-b-sit0'
+    local mtu=1380 mode_create=''
+    bench_dev="gre-b-$proto"
+    bench_err=''
+    case $proto in
+        gre)    a4=10.250.250.1;  b4=10.250.250.2;  bench_port=5211 ;;
+        vxlan)  a4=10.250.250.5;  b4=10.250.250.6;  bench_port=5212 ;;
+        ipip)   a4=10.250.250.9;  b4=10.250.250.10; bench_port=5213 ;;
+        sit)    a4=10.250.250.13; b4=10.250.250.14; bench_port=5214 ;;
+        erspan) a4=10.250.250.17; b4=10.250.250.18; bench_port=5215 ;;
+        *) bench_err='Unknown protocol'; return 1 ;;
+    esac
+    case ${role,,} in
+        a|kharej) bench_local_ip=$a4; bench_peer_ip=$b4 ;;
+        b|iran)   bench_local_ip=$b4; bench_peer_ip=$a4; local tmp6=$a6; a6=$b6; b6=$tmp6 ;;
+        *) bench_err='Invalid role'; return 1 ;;
+    esac
+
+    # Remove any leftover benchmark interface from a previous interrupted run
+    ip link delete dev "$bench_dev" 2>/dev/null || true
+    if [[ $proto == sit ]]; then
+        ip link delete dev "$sit_dev" 2>/dev/null || true
+    fi
+
+    case $proto in
+        gre)
+            if [[ $family == -6 ]]; then
+                ip -6 tunnel add "$bench_dev" mode ip6gre local "$local_ep" remote "$remote_ep" key 250 2>/dev/null ||
+                    ip -6 tunnel add "$bench_dev" mode ip6gre local "$local_ep" remote "$remote_ep" 2>/dev/null ||
+                    { bench_err='Create failed (in use or unsupported)'; return 1; }
+            else
+                ip -4 tunnel add "$bench_dev" mode gre local "$local_ep" remote "$remote_ep" key 250 2>/dev/null ||
+                    ip -4 tunnel add "$bench_dev" mode gre local "$local_ep" remote "$remote_ep" 2>/dev/null ||
+                    { bench_err='Create failed (in use or unsupported)'; return 1; }
+            fi
+            ;;
+        vxlan)
+            if command -v modprobe >/dev/null; then modprobe vxlan 2>/dev/null || true; fi
+            ip link add "$bench_dev" type vxlan id 16000250 local "$local_ep" remote "$remote_ep" \
+                dev "$underlay" dstport 4799 nolearning 2>/dev/null ||
+                { bench_err='Create failed (vxlan unsupported)'; return 1; }
+            ;;
+        ipip)
+            if [[ $family == -6 ]]; then
+                if command -v modprobe >/dev/null; then modprobe ip6_tunnel 2>/dev/null || true; fi
+                ip -6 tunnel add "$bench_dev" mode any local "$local_ep" remote "$remote_ep" ttl 255 2>/dev/null ||
+                    { bench_err='Create failed (in use or unsupported)'; return 1; }
+            else
+                if command -v modprobe >/dev/null; then modprobe ipip 2>/dev/null || true; fi
+                ip -4 tunnel add "$bench_dev" mode ipip local "$local_ep" remote "$remote_ep" ttl 255 2>/dev/null ||
+                    { bench_err='Create failed (in use or unsupported)'; return 1; }
+            fi
+            ;;
+        sit)
+            if [[ $family != -4 ]]; then
+                bench_err='IPv4 endpoints only'
+                return 1
+            fi
+            if command -v sysctl >/dev/null && [[ $(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || true) == 1 ]]; then
+                bench_err='IPv6 disabled'
+                return 1
+            fi
+            if command -v modprobe >/dev/null; then
+                modprobe sit 2>/dev/null || true
+                modprobe ip6_tunnel 2>/dev/null || true
+            fi
+            ip -4 tunnel add "$sit_dev" mode sit local "$local_ep" remote "$remote_ep" ttl 255 2>/dev/null ||
+                { bench_err='Create failed (in use or unsupported)'; return 1; }
+            bench_created_devs+=("$sit_dev")
+            ip link set dev "$sit_dev" mtu 1420 &&
+                ip link set dev "$sit_dev" up &&
+                ip -6 address replace "$a6/64" dev "$sit_dev" &&
+                ip -6 route replace "$b6/128" dev "$sit_dev" ||
+                { bench_err='SIT underlay config failed'; return 1; }
+            ip -6 tunnel add "$bench_dev" mode ipip6 remote "$b6" local "$a6" dev "$sit_dev" hoplimit 255 encaplimit none 2>/dev/null ||
+                { bench_err='ipip6 layer failed'; return 1; }
+            ;;
+        erspan)
+            if [[ $family == -6 ]]; then
+                if command -v modprobe >/dev/null; then modprobe ip6_gre 2>/dev/null || true; fi
+                ip link add dev "$bench_dev" type ip6erspan local "$local_ep" remote "$remote_ep" \
+                    seq key 250 erspan_ver 1 erspan 1 2>/dev/null ||
+                    { bench_err='Create failed (ip6erspan unsupported)'; return 1; }
+            else
+                if command -v modprobe >/dev/null; then modprobe ip_gre 2>/dev/null || true; fi
+                ip link add dev "$bench_dev" type erspan local "$local_ep" remote "$remote_ep" \
+                    seq key 250 erspan_ver 1 erspan 1 ttl 255 2>/dev/null ||
+                    { bench_err='Create failed (erspan unsupported)'; return 1; }
+            fi
+            ;;
+    esac
+
+    bench_created_devs+=("$bench_dev")
+    if ! ip link set dev "$bench_dev" mtu "$mtu" ||
+       ! ip -4 address replace "$bench_local_ip" peer "$bench_peer_ip/32" dev "$bench_dev" ||
+       ! ip link set dev "$bench_dev" up; then
+        bench_err='Interface up failed'
+        return 1
+    fi
+    ip -4 route replace "$bench_peer_ip/32" dev "$bench_dev" 2>/dev/null || true
+    if command -v sysctl >/dev/null; then
+        sysctl -q -w "net/ipv4/conf/$bench_dev/rp_filter=0" 2>/dev/null || true
+    fi
+    return 0
+}
+
+bench_score_protocol() {
+    # Args: loss_pct avg_ms jitter_ms dl_mbps ul_mbps
+    LC_ALL=C awk -v loss="$1" -v avg="$2" -v jit="$3" -v dl="$4" -v ul="$5" 'BEGIN {
+        l = loss + 0; a = avg + 0; j = jit + 0; d = dl + 0; u = ul + 0
+        if (l >= 100) { printf "0.0"; exit }
+        # Higher throughput is better; lower loss, jitter, and latency are better.
+        score = (d + u) * 0.5 + 100.0 - (l * 8.0) - (j * 1.5) - (a * 0.2)
+        if (score < 0) score = 0
+        printf "%.1f", score
+    }'
+}
+
+bench_protocols() (
+    (( EUID == 0 )) || die 'Run this command with sudo to benchmark tunnel protocols.'
+    command -v ping >/dev/null || die 'Install iputils-ping to run the protocol benchmark.'
+    ensure_iperf3
+
+    local peer_side=false role='' local_ep='' remote_ep='' peer_role=''
+    local family underlay peer_route device_pattern='[[:space:]]dev[[:space:]]+([^[:space:]]+)'
+    local ui_color='' ui_selected_index=0
+    local saved_role='' saved_local='' saved_remote='' saved_a='' saved_b='' saved_mtu='' saved_type='' saved_vni='' saved_port='' saved_a6='' saved_b6='' saved_ipsec=''
+    local -a bench_created_devs=() bench_pids=()
+    local -a protos=(gre vxlan ipip sit erspan)
+    local proto bench_dev='' bench_local_ip='' bench_peer_ip='' bench_port='' bench_err=''
+
+    ui_terminal_style
+    if [[ ${1-} == --peer-side ]]; then
+        peer_side=true
+        shift
+    fi
+    if (( $# >= 3 )); then
+        role=$1 local_ep=$2 remote_ep=$3
+    elif read_saved_tunnel "$unit_file"; then
+        role=$saved_role local_ep=$saved_local remote_ep=$saved_remote
+    else
+        [[ -t 0 ]] || die 'Usage: sudo bash gre-tunnel.sh bench-protocols [--peer-side] ROLE LOCAL_EP PEER_EP'
+        if ! ui_arrow_select 'Select this server role for protocol benchmark' 0 'Kharej (Role A)' 'Iran (Role B)'; then
+            return 0
+        fi
+        if (( ui_selected_index == 0 )); then role=a; else role=b; fi
+        read -r -p 'Peer server endpoint IPv4 or IPv6: ' remote_ep || return 0
+        family=$(endpoint_family "$remote_ep") || die 'Enter a valid peer IPv4 or IPv6 address.'
+        if local_ep=$(detect_endpoint "$family" "$remote_ep"); then
+            read -r -p "Local server endpoint IP [$local_ep]: " bench_err || return 0
+            local_ep=${bench_err:-$local_ep}
+        else
+            read -r -p 'Local server endpoint IP: ' local_ep || return 0
+        fi
+    fi
+
+    case ${role,,} in
+        a|kharej) role=a; peer_role=b ;;
+        b|iran)   role=b; peer_role=a ;;
+        *) die 'Use role a (Kharej) or b (Iran).' ;;
+    esac
+    family=$(endpoint_family "$local_ep") || die 'Invalid local endpoint IP.'
+    [[ $family == "$(endpoint_family "$remote_ep")" ]] || die 'Both endpoints must be IPv4 or both IPv6.'
+    peer_route=$(ip -o "$family" route get "$remote_ep" from "$local_ep") || die 'No route to peer endpoint.'
+    [[ $peer_route =~ $device_pattern ]] || die 'Could not detect underlay interface.'
+    underlay=${BASH_REMATCH[1]}
+
+    trap bench_proto_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    if [[ $peer_side == true ]]; then
+        printf '\n%s\n' "$(ui_text heading 'Protocol Benchmark Responder (Peer Side)')"
+        printf 'Setting up temporary test tunnels (%s <-> %s)...\n' "$local_ep" "$remote_ep"
+        local ready_count=0
+        for proto in "${protos[@]}"; do
+            if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
+                iperf3 -s -B "$bench_local_ip" -p "$bench_port" >/dev/null 2>&1 &
+                bench_pids+=($!)
+                printf '  %-7s %s  (%s:%s)\n' "${proto^^}" "$(ui_text good 'Ready')" "$bench_local_ip" "$bench_port"
+                ((ready_count += 1))
+            else
+                printf '  %-7s %s  (%s)\n' "${proto^^}" "$(ui_text down 'Skipped')" "$bench_err"
+            fi
+        done
+        (( ready_count > 0 )) || die 'No benchmark protocols could be initialized.'
+        printf '\nResponder is active for up to 5 minutes. Press Enter or Ctrl+C when the test finishes.\n'
+        read -r -t 300 _ || true
+        printf 'Cleaning up temporary benchmark tunnels...\n'
+        return 0
+    fi
+
+    # Initiator side: print peer-preview style command first!
+    local peer_cmd
+    printf -v peer_cmd 'sudo bash gre-tunnel.sh bench-protocols --peer-side %s %q %q' "$peer_role" "$remote_ep" "$local_ep"
+    printf '\n%s\n' "$(ui_text heading 'All-Protocol Tunnel Benchmark (GRE / VXLAN / IPIP / SIT / ERSPAN)')"
+    printf '  Endpoints: %s <-> %s\n' "$local_ep" "$remote_ep"
+    printf '\n  %s %s\n' "$(ui_text heading 'Step 1 — Run on the OTHER server')" "$(ui_text muted '(peer-preview):')"
+    printf '  %s\n\n' "$(ui_text good "$peer_cmd")"
+    if [[ -t 0 ]]; then
+        read -r -p 'Step 2 — Press Enter once the peer responder is ready (or Ctrl+C to cancel)... ' _ || return 0
+    fi
+
+    local -a res_proto=() res_status=() res_ping=() res_jit=() res_loss=() res_dl=() res_ul=() res_score=()
+    local best_idx=-1 best_score='-1'
+    local loss_pat='([0-9]+(\.[0-9]+)?)%[[:space:]]+packet[[:space:]]+loss'
+    local rtt_pat='=[[:space:]]*([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+)[[:space:]]*ms'
+    local p_out p_loss p_avg p_jit dl_out ul_out dl_val ul_val sc i
+
+    for proto in "${protos[@]}"; do
+        printf '\nTesting %s...\n' "$(ui_text mode "${proto^^}")"
+        if ! bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
+            printf '  Skipped: %s\n' "$bench_err"
+            res_proto+=("${proto^^}") res_status+=("Skipped") res_ping+=("-") res_jit+=("-") res_loss+=("-") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
+            continue
+        fi
+        # 1. Stability & latency test (15 packets, 0.2s interval = ~3s)
+        p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
+        p_out=$(LC_ALL=C timeout -k 1s 8s ping -n -q -4 -I "$bench_dev" -i 0.2 -c 15 -W 1 "$bench_peer_ip" 2>&1) || true
+        if [[ $p_out =~ $loss_pat ]]; then p_loss=${BASH_REMATCH[1]}; fi
+        if [[ $p_out =~ $rtt_pat ]]; then
+            p_avg=${BASH_REMATCH[2]}
+            p_jit=${BASH_REMATCH[4]}
+        fi
+        if [[ $p_avg == '-' ]]; then
+            printf '  No reply (blocked or peer responder not running)\n'
+            res_proto+=("${proto^^}") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
+            continue
+        fi
+        printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
+
+        # 2. Bidirectional speed test (32 parallel streams, 8 seconds each for max tunnel throughput)
+        local -a bench_omit=()
+        local iperf_help=''
+        iperf_help=$(iperf3 --help 2>&1) || iperf_help=''
+        if [[ $iperf_help == *--omit* || $iperf_help == *"-O,"* ]]; then
+            bench_omit=(-O 2)
+        fi
+        dl_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m -R 2>&1) || dl_out=''
+        dl_val=$(speed_test_parse_mbps "$dl_out")
+        dl_val=${dl_val:-0}
+        ul_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m 2>&1) || ul_out=''
+        ul_val=$(speed_test_parse_mbps "$ul_out")
+        ul_val=${ul_val:-0}
+        printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
+
+        sc=$(bench_score_protocol "$p_loss" "$p_avg" "$p_jit" "$dl_val" "$ul_val")
+        res_proto+=("${proto^^}") res_status+=("OK") res_ping+=("${p_avg} ms") res_jit+=("${p_jit} ms") res_loss+=("${p_loss}%") res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
+        if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
+            best_score=$sc
+            best_idx=$(( ${#res_proto[@]} - 1 ))
+        fi
+    done
+
+    printf '\n%s\n' "$(ui_text heading '=== Protocol Benchmark Results ===')"
+    printf '  %-8s %-9s %-11s %-11s %-8s %-12s %-12s %s\n' 'Protocol' 'Status' 'Ping avg' 'Jitter' 'Loss' 'Download' 'Upload' 'Score'
+    printf '  %-8s %-9s %-11s %-11s %-8s %-12s %-12s %s\n' '--------' '---------' '-----------' '-----------' '--------' '------------' '------------' '-----'
+    for i in "${!res_proto[@]}"; do
+        local mark=''
+        if (( i == best_idx )); then mark='  <-- BEST'; fi
+        printf '  %-8s %-9s %-11s %-11s %-8s %-12s %-12s %s%s\n' \
+            "${res_proto[i]}" "${res_status[i]}" "${res_ping[i]}" "${res_jit[i]}" "${res_loss[i]}" "${res_dl[i]}" "${res_ul[i]}" "${res_score[i]}" \
+            "$(if [[ -n $mark ]]; then ui_text good "$mark"; fi)"
+    done
+
+    if (( best_idx >= 0 )); then
+        local win_proto=${res_proto[best_idx],,} win_extra=''
+        if [[ $win_proto == vxlan ]]; then
+            win_extra=" vxlan $default_vni $default_vxlan_port"
+        elif [[ $win_proto != gre ]]; then
+            win_extra=" $win_proto"
+        fi
+        printf '\n  %s %s (Score %s | Ping %s | Jitter %s | Loss %s | DL %s | UL %s)\n' \
+            "$(ui_text good 'Best protocol:')" "$(ui_text mode "${res_proto[best_idx]}")" \
+            "${res_score[best_idx]}" "${res_ping[best_idx]}" "${res_jit[best_idx]}" "${res_loss[best_idx]}" "${res_dl[best_idx]}" "${res_ul[best_idx]}"
+        printf '\n  %s\n' "$(ui_text heading 'Ready-to-use setup commands for the winner:')"
+        printf '  This server : sudo bash gre-tunnel.sh install %s %s %s %s %s auto%s\n' \
+            "$role" "$local_ep" "$remote_ep" "$default_a" "$default_b" "$win_extra"
+        printf '  Peer server : sudo bash gre-tunnel.sh install %s %s %s %s %s auto%s\n' \
+            "$peer_role" "$remote_ep" "$local_ep" "$default_a" "$default_b" "$win_extra"
+    else
+        printf '\n  %s\n' "$(ui_text down 'No protocol received replies. Verify the peer responder command is running and firewall allows traffic.')"
+    fi
+)
 
 test_mtu() {
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
@@ -5252,7 +5554,7 @@ dashboard_menu() (
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
     local dashboard_refresh=10 frame refresh_started remaining redraw=false columns traffic_job='' defaults_job=''
     local action_idx=0 ui_selected_key='' key='' seq='' idx match_idx act_count
-    local -a action_keys=(1 2 3 4 5 6 7 M 0)
+    local -a action_keys=(1 2 3 4 5 6 7 8 M 0)
     local -a action_labels=(
         'Add on Kharej'
         'Add on Iran'
@@ -5261,6 +5563,7 @@ dashboard_menu() (
         'Remove tunnel'
         'Update script'
         'Optimize server'
+        'Benchmark all protocols'
         'More actions'
         'Exit'
     )
@@ -5306,7 +5609,7 @@ dashboard_menu() (
         frame=$(dashboard "$network_info" "$columns" "${tunnels[@]}")
         if [[ $redraw == true ]]; then printf '\e[H\e[2J'; fi
         printf '%s\n' "$frame"
-        printf '\n%s %s\n' "$(ui_text heading Actions)" "$(ui_text muted '(Up/Down + Enter | type 1-7 / M / 0 | R: Refresh | Q: Exit)')"
+        printf '\n%s %s\n' "$(ui_text heading Actions)" "$(ui_text muted '(Up/Down + Enter | type 1-8 / M / 0 | R: Refresh | Q: Exit)')"
         if [[ $redraw == true ]]; then
             for ((idx=0; idx<act_count; idx++)); do
                 if (( idx == action_idx )); then
@@ -5443,8 +5746,9 @@ dashboard_menu() (
             5) choice=remove ;;
             6) choice=update-script ;;
             7) choice=optimize-server ;;
+            8) choice=bench-protocols ;;
             m)
-                if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '0:Back'; then
+                if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '10:Benchmark all protocols'                     '0:Back'; then
                     continue
                 fi
                 choice=$ui_selected_key
@@ -5458,6 +5762,7 @@ dashboard_menu() (
                     7) choice=cf-warp ;;
                     8) choice=lightknight-bbr ;;
                     9) choice=media-ip-check ;;
+                    10) choice=bench-protocols ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -5470,7 +5775,7 @@ dashboard_menu() (
             add-kharej) args=(install a) ;;
             add-iran) args=(install b) ;;
             controls)
-                if ! ui_menu_select 'Tunnel controls'                     '1:Start'                     '2:Stop'                     '3:Restart'                     '4:Details'                     '5:Logs'                     '6:Ping peer'                     '7:Ping history'                     '8:Jitter & burst test'                     '9:Bidirectional speed test'                     '10:Edit tunnel'                     '11:Switch mode (GRE/VXLAN/IPIP/SIT/ERSPAN)'                     '12:Rename tunnel'                     '13:Traffic limit'                     '14:Peer setup preview'                     '0:Back'; then
+                if ! ui_menu_select 'Tunnel controls'                     '1:Start'                     '2:Stop'                     '3:Restart'                     '4:Details'                     '5:Logs'                     '6:Ping peer'                     '7:Ping history'                     '8:Jitter & burst test'                     '9:Bidirectional speed test'                     '10:Edit tunnel'                     '11:Switch mode (GRE/VXLAN/IPIP/SIT/ERSPAN)'                     '12:Rename tunnel'                     '13:Traffic limit'                     '14:Peer setup preview'                     '15:Benchmark all protocols'                     '0:Back'; then
                     continue
                 fi
                 action=$ui_selected_key
@@ -5489,6 +5794,7 @@ dashboard_menu() (
                     12) args=(rename) ;;
                     13) args=(traffic-limit) ;;
                     14) args=(peer-preview) ;;
+                    15) args=(bench-protocols) ;;
                     *) continue ;;
                 esac
                 ;;
@@ -5511,7 +5817,7 @@ dashboard_menu() (
                     *) continue ;;
                 esac
                 ;;
-            benchmark|cf-warp|media-ip-check) args=("$choice") ;;
+            benchmark|cf-warp|media-ip-check|bench-protocols) args=("$choice") ;;
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             ipv6) args=(ipv6-menu) ;;
@@ -5538,7 +5844,7 @@ dashboard_menu() (
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != bench-protocols ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -5617,6 +5923,7 @@ case ${1-} in
     status) status "${2-}" ;;
     test) test_tunnel ;;
     jitter-test) jitter_test ;;
+    bench-protocols) shift; bench_protocols "$@" ;;
     speed-listen) speed_test listen ;;
     speed-test) speed_test "${2-send}" "${3-}" ;;
     mtu-test) test_mtu ;;
