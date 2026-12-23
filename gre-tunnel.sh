@@ -7948,13 +7948,19 @@ auto_connect_panel() {
         fi
     fi
 
-    local tmp_inst='' rc=1
+    local tmp_inst='' rc=1 self_src=''
+    self_src=$(realpath -e -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
     tmp_inst=$(mktemp /tmp/gre-install-node.XXXXXX) || return 1
-    if curl -4 -fsSL --connect-timeout 4 --max-time 10 "$clean_url/dl/install-node.sh" -o "$tmp_inst" 2>/dev/null &&
+    if curl -4 -fsSL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 "$clean_url/dl/install-node.sh" -o "$tmp_inst" 2>/dev/null &&
        [[ -s $tmp_inst ]]; then
         local dname=''
+        local -a inst_args=(--panel "$clean_url" --token "$panel_join_token" --role "$role")
         dname=$(server_display_name 2>/dev/null || hostname 2>/dev/null || printf 'server')
-        if timeout -k 3s 25s bash "$tmp_inst" --panel "$clean_url" --token "$panel_join_token" --role "$role" --name "$dname" >/dev/null 2>&1; then
+        inst_args+=(--name "$dname")
+        if [[ -n $self_src && -f $self_src && -s $self_src ]]; then
+            inst_args+=(--local-script "$self_src")
+        fi
+        if timeout -k 5s 90s bash "$tmp_inst" "${inst_args[@]}" >/dev/null 2>&1; then
             systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
             rc=0
         fi
