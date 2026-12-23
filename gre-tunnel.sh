@@ -773,7 +773,7 @@ bench_rev_run_test() {
     # Prints: "<avg_ms> <jit_ms> <loss_pct> <dl_mbps> <ul_mbps>" or returns 1 if unreachable.
     local proto=$1 port=$2
     command -v python3 >/dev/null 2>&1 || return 1
-    python3 - "$proto" "$port" <<'PY'
+    timeout -k 2 18 python3 - "$proto" "$port" <<'PY'
 import sys, socket, time, math, threading
 
 proto = sys.argv[1].lower()
@@ -1633,7 +1633,7 @@ bench_protocols() (
 
             p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
             local rev_out=''
-            if ! rev_out=$(timeout -k 2 18 bench_rev_run_test "$proto" "$bench_rev_fwd"); then
+            if ! rev_out=$(bench_rev_run_test "$proto" "$bench_rev_fwd"); then
                 kill "$bench_rev_pid" 2>/dev/null || true
                 wait "$bench_rev_pid" 2>/dev/null || true
                 bench_rev_pid=''
