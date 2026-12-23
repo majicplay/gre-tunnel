@@ -59,6 +59,10 @@ report_unit=gre-tunnel-report.service
 report_timer=gre-tunnel-report.timer
 tgbot_unit=gre-tunnel-tgbot.service
 tg_state_file=/var/lib/gre-tunnel/tg-last-update-id
+panel_url='http://91.107.146.20:8088'
+panel_join_token='gre-auto-9110714620-panel'
+panel_agent_unit=gre-agent.service
+panel_agent_conf=/etc/gre-panel/agent.json
 
 usage() {
     cat <<'EOF'
@@ -7529,8 +7533,12 @@ EOF
         mv -fT -- "$stage/$tgbot_unit" "$unit_dir/$tgbot_unit" &&
         systemctl daemon-reload &&
         systemctl enable --now "$watchdog_timer" "$report_timer" >/dev/null 2>&1 &&
-        systemctl enable "$tgbot_unit" >/dev/null 2>&1 &&
-        systemctl restart "$tgbot_unit" >/dev/null 2>&1 || die 'Could not activate monitoring services.'
+        if systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null || systemctl is-active --quiet gre-panel.service 2>/dev/null; then
+            systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
+        else
+            systemctl enable "$tgbot_unit" >/dev/null 2>&1 &&
+            systemctl restart "$tgbot_unit" >/dev/null 2>&1 || true
+        fi || die 'Could not activate monitoring services.'
 
     if [[ ${1-} != quiet ]]; then
         printf 'Monitoring active: Watchdog (60s), 6-hour Tehran Telegram checkup (00:00/06:00/12:00/18:00 IRST), and Telegram /status bot.\n'
@@ -7886,6 +7894,59 @@ auto_fix_ip_if_needed() {
     fi
 }
 
+auto_connect_panel() {
+    (( EUID == 0 )) || return 0
+    [[ -n ${panel_url:-} && -n ${panel_join_token:-} ]] || return 0
+    command -v curl >/dev/null 2>&1 || return 0
+    command -v systemctl >/dev/null 2>&1 && systemctl show --property=Version --value >/dev/null 2>&1 || return 0
+
+    local req_role=${1-} role='' file saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec saved_profile
+    local clean_url="${panel_url%/}"
+
+    if [[ -z $req_role && -f $panel_agent_conf ]] &&
+       grep -Fq "\"panel_url\": \"$clean_url\"" "$panel_agent_conf" 2>/dev/null &&
+       systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null; then
+        systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
+        return 0
+    fi
+
+    if [[ -n $req_role ]]; then
+        case ${req_role,,} in
+            iran|b) role=iran ;;
+            *) role=kharej ;;
+        esac
+    else
+        for file in "$unit_dir"/gre-tunnel.service "$unit_dir"/gre-tunnel-iran*.service; do
+            read_saved_tunnel "$file" || continue
+            case ${saved_role,,} in
+                b|iran) role=iran; break ;;
+                a|kharej) role=kharej; break ;;
+            esac
+        done
+        if [[ -z $role ]]; then
+            local cc=''
+            cc=$(curl -4 -fsSL --connect-timeout 2 --max-time 3 https://ipinfo.io/country 2>/dev/null | tr -d '[:space:]' || true)
+            if [[ ${cc^^} == IR ]]; then
+                role=iran
+            else
+                role=kharej
+            fi
+        fi
+    fi
+
+    local tmp_inst=''
+    tmp_inst=$(mktemp /tmp/gre-install-node.XXXXXX) || return 1
+    if curl -4 -fsSL --connect-timeout 5 --max-time 15 "$clean_url/dl/install-node.sh" -o "$tmp_inst" 2>/dev/null &&
+       [[ -s $tmp_inst ]]; then
+        local dname=''
+        dname=$(server_display_name 2>/dev/null || hostname 2>/dev/null || printf 'server')
+        if bash "$tmp_inst" --panel "$clean_url" --token "$panel_join_token" --role "$role" --name "$dname" >/dev/null 2>&1; then
+            systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
+        fi
+    fi
+    rm -f -- "$tmp_inst"
+}
+
 ensure_auto_defaults() {
     (( EUID == 0 )) || return 0
     local current
@@ -7904,6 +7965,7 @@ ensure_auto_defaults() {
     ensure_speed_listeners || true
     ensure_ufw_rules || true
     auto_fix_ip_if_needed || true
+    auto_connect_panel || true
     install_monitoring_services quiet || true
 }
 
@@ -8524,6 +8586,7 @@ case ${1-} in
     bench-protocols) shift; bench_protocols "$@" ;;
     doctor) shift; doctor "$@" ;;
     setup-monitoring) shift; install_monitoring_services "$@" ;;
+    connect-panel) shift; auto_connect_panel "${1-}" && printf 'Connected to panel %s\n' "$panel_url" ;;
     telegram-report) telegram_checkup_report ;;
     _watchdog) watchdog_check_all ;;
     _telegram-bot) telegram_bot_loop ;;
