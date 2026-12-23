@@ -6051,16 +6051,32 @@ tg_html_escape() {
 }
 
 tg_send_message() {
-    local text=$1
+    local text=$1 resp='' rc=0
+    local -a ip_flag=()
     tg_load_config
-    [[ -n ${tg_bot_token:-} && -n ${tg_chat_id:-} ]] || return 1
-    command -v curl >/dev/null 2>&1 || return 1
-    curl --fail --silent --show-error --connect-timeout 8 --max-time 15 \
+    tg_last_error=''
+    [[ -n ${tg_bot_token:-} && -n ${tg_chat_id:-} ]] || { tg_last_error='Missing bot token or chat ID'; return 1; }
+    command -v curl >/dev/null 2>&1 || { tg_last_error='curl is not installed'; return 1; }
+    if [[ -n $(host_addresses -4 2>/dev/null || true) ]]; then
+        ip_flag=(-4)
+    fi
+    resp=$(curl "${ip_flag[@]}" --silent --show-error --connect-timeout 6 --max-time 12 \
         -X POST "https://api.telegram.org/bot${tg_bot_token}/sendMessage" \
         --data-urlencode "chat_id=${tg_chat_id}" \
         --data-urlencode "text=${text}" \
         --data-urlencode "parse_mode=HTML" \
-        --data-urlencode "disable_web_page_preview=true" >/dev/null 2>&1
+        --data-urlencode "disable_web_page_preview=true" 2>&1) || rc=$?
+    if (( rc == 0 )) && [[ $resp == *'"ok":true'* ]]; then
+        return 0
+    fi
+    if [[ $resp =~ \"description\":\"([^\"]+)\" ]]; then
+        tg_last_error="Telegram API: ${BASH_REMATCH[1]}"
+    elif [[ -n $resp ]]; then
+        tg_last_error=${resp%%$'\n'*}
+    else
+        tg_last_error="HTTP/network error (exit $rc)"
+    fi
+    return 1
 }
 
 tg_tehran_now() {
@@ -6198,20 +6214,14 @@ tg_build_status_text() {
 
 telegram_checkup_report() {
     local host_hdr now_ir number data label state boot local_ep remote_ep in_loc in_peer mode
-    local device name_str p_out p_avg p_jit p_loss dl_out ul_out dl_val ul_val
+    local device svc_name up_dur name_str p_out p_avg p_jit p_loss tg_last_error=''
     local rtt_pat='=[[:space:]]*[0-9.]+/([0-9.]+)/[0-9.]+/([0-9.]+)[[:space:]]*ms'
     local loss_pat='([0-9]+(\.[0-9]+)?)%[[:space:]]+packet[[:space:]]+loss'
-    local iperf_help='' body='' count=0 up_cnt=0
-    local -a omit_flags=()
+    local body='' count=0 up_cnt=0
 
     host_hdr=$(tg_server_header)
     now_ir=$(tg_tehran_now)
-    if command -v iperf3 >/dev/null 2>&1; then
-        iperf_help=$(iperf3 --help 2>&1) || iperf_help=''
-        if [[ $iperf_help == *--omit* || $iperf_help == *"-O,"* ]]; then
-            omit_flags=(-O 1)
-        fi
-    fi
+    printf '\nRunning Telegram connection checkup (%s)...\n' "$now_ir"
 
     for number in $(list_tunnels); do
         data=$(
@@ -6220,56 +6230,56 @@ telegram_checkup_report() {
         ) || continue
         ((count += 1))
         read -r label state boot local_ep remote_ep in_loc in_peer mode <<< "$data"
-        device=gre-tunnel
-        if [[ $label != legacy ]]; then device=gre-iran$label; fi
+        device=gre-tunnel; svc_name=gre-tunnel.service
+        if [[ $label != legacy ]]; then device=gre-iran$label; svc_name=gre-tunnel-iran$label.service; fi
         name_str=$(tunnel_name "$device")
         name_str=${name_str:+ $name_str}
 
         if [[ $state != Connected ]]; then
+            printf '  #%s [%s] — DOWN\n' "$label" "$mode"
             body+=$'\n\n'"🔴 <b>#${label}$(tg_html_escape "$name_str")</b> [<code>${mode}</code>] — <b>DOWN</b>"
             body+=$'\n'"   Peer: <code>${remote_ep}</code>"
             continue
         fi
         ((up_cnt += 1))
-        p_avg='-'; p_jit='-'; p_loss='100%'; dl_val='N/A'; ul_val='N/A'
-        p_out=$(LC_ALL=C timeout -k 1s 6s ping -4 -n -q -I "$device" -i 0.15 -c 10 -W 1 "$in_peer" 2>&1) || true
+        up_dur=$(tunnel_uptime "$svc_name")
+        p_avg='-'; p_jit='-'; p_loss='100%'
+        printf '  #%s [%s] Checking connection (%s)... ' "$label" "$mode" "$in_peer"
+        p_out=$(LC_ALL=C timeout -k 1s 5s ping -4 -n -q -I "$device" -i 0.15 -c 10 -W 1 "$in_peer" 2>&1) || true
         if [[ $p_out =~ $loss_pat ]]; then p_loss="${BASH_REMATCH[1]}%"; fi
         if [[ $p_out =~ $rtt_pat ]]; then
             p_avg="${BASH_REMATCH[1]} ms"
             p_jit="${BASH_REMATCH[2]} ms"
-            if command -v iperf3 >/dev/null 2>&1; then
-                local -a bind_flag=()
-                if [[ $iperf_help == *--bind-dev* ]]; then bind_flag=(--bind-dev "$device"); fi
-                dl_out=$(timeout -k 2 10 iperf3 -c "$in_peer" -B "$in_loc" "${bind_flag[@]}" -p "$speed_port" --connect-timeout 2500 -P 8 "${omit_flags[@]}" -t 3 -f m -R 2>&1) || dl_out=''
-                dl_val=$(speed_test_parse_mbps "$dl_out")
-                dl_val=${dl_val:+${dl_val} Mbps}
-                dl_val=${dl_val:-N/A}
-                ul_out=$(timeout -k 2 10 iperf3 -c "$in_peer" -B "$in_loc" "${bind_flag[@]}" -p "$speed_port" --connect-timeout 2500 -P 8 "${omit_flags[@]}" -t 3 -f m 2>&1) || ul_out=''
-                ul_val=$(speed_test_parse_mbps "$ul_out")
-                ul_val=${ul_val:+${ul_val} Mbps}
-                ul_val=${ul_val:-N/A}
-            fi
-            body+=$'\n\n'"🟢 <b>#${label}$(tg_html_escape "$name_str")</b> [<code>${mode}</code>]"
+            printf 'OK (%s, jitter %s, loss %s)\n' "$p_avg" "$p_jit" "$p_loss"
+            body+=$'\n\n'"🟢 <b>#${label}$(tg_html_escape "$name_str")</b> [<code>${mode}</code>]${up_dur:+ (${up_dur})}"
             body+=$'\n'"   Peer: <code>${remote_ep}</code>"
             body+=$'\n'"   Ping: <b>${p_avg}</b> | Jitter: <b>${p_jit}</b> | Loss: <b>${p_loss}</b>"
-            body+=$'\n'"   DL: <b>${dl_val}</b> | UL: <b>${ul_val}</b>"
         else
+            printf 'No reply (loss %s)\n' "$p_loss"
             body+=$'\n\n'"🟡 <b>#${label}$(tg_html_escape "$name_str")</b> [<code>${mode}</code>] — <b>No Reply</b>"
             body+=$'\n'"   Peer: <code>${remote_ep}</code> | Loss: <b>${p_loss}</b>"
         fi
     done
 
     if (( count == 0 )); then
+        printf 'No tunnels configured on this server.\n'
         return 0
     fi
 
     local msg
     msg=$(printf '📊 <b>6-Hour Tunnel Checkup</b>\nServer: %s\nTunnels Up: <b>%s/%s</b>\nTehran Time: <code>%s</code>%s' \
         "$host_hdr" "$up_cnt" "$count" "$now_ir" "$body")
+    printf 'Sending report to Telegram... '
     if tg_send_message "$msg"; then
-        printf 'Telegram 6-hour checkup report sent (%s tunnel(s)).\n' "$count"
+        printf 'Sent (%s tunnel(s)).\n' "$count"
     else
-        printf 'Failed to send Telegram report (check internet/bot token).\n' >&2
+        printf 'Failed.\n'
+        printf 'Error: %s\n' "${tg_last_error:-unknown error}" >&2
+        if [[ ${tg_last_error:-} == *"chat not found"* || ${tg_last_error:-} == *"can't initiate"* ]]; then
+            printf 'Hint: Open your Telegram bot and press /start once, then retry.\n' >&2
+        elif [[ ${tg_last_error:-} == *"timed out"* || ${tg_last_error:-} == *"Could not resolve"* ]]; then
+            printf 'Hint: api.telegram.org is unreachable from this server (normal on filtered Iran servers; Kharej servers will send reports directly).\n' >&2
+        fi
         return 1
     fi
 }
@@ -6288,6 +6298,17 @@ token, chat_id_str, state_file, script_path = sys.argv[1:5]
 allowed_chat = str(chat_id_str).strip()
 hostname = socket.gethostname()
 api_base = f"https://api.telegram.org/bot{token}"
+_orig_getaddrinfo = socket.getaddrinfo
+def _ipv4_first_getaddrinfo(host, port, family=0, *args, **kwargs):
+    if family == 0:
+        try:
+            res = _orig_getaddrinfo(host, port, socket.AF_INET, *args, **kwargs)
+            if res:
+                return res
+        except Exception:
+            pass
+    return _orig_getaddrinfo(host, port, family, *args, **kwargs)
+socket.getaddrinfo = _ipv4_first_getaddrinfo
 
 def api_call(method, params=None, timeout=12):
     url = f"{api_base}/{method}"
@@ -6399,7 +6420,7 @@ while True:
                 out = run_cmd(["_tg-status"], timeout=30)
                 if out:
                     send_msg(out)
-            elif cmd in ("/checkup", "/speed"):
+            elif cmd == "/checkup":
                 run_cmd(["telegram-report"], timeout=90)
             elif cmd == "/doctor":
                 out = run_cmd(["doctor", "--plain"], timeout=45)
@@ -6410,7 +6431,7 @@ while True:
                     f"🤖 <b>GRE Tunnel Bot ({html_esc(hostname)})</b>\n"
                     "• <code>/status</code> — All tunnels status (ping, loss, uptime)\n"
                     "• <code>/status &lt;host|ip&gt;</code> — Specific server status\n"
-                    "• <code>/checkup</code> — Run full Ping/Jitter/Loss/DL/UL checkup now\n"
+                    "• <code>/checkup</code> — Run Ping/Jitter/Loss connection checkup now\n"
                     "• <code>/doctor</code> — Run full server &amp; tunnel diagnostics"
                 )
     except Exception:
