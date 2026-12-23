@@ -7630,7 +7630,7 @@ doctor() {
 }
 
 update_script() (
-    local current download='' backup='' ref_data commit url
+    local current download='' backup='' ref_data commit url downloaded=false
     local ref_url="https://api.github.com/repos/majicplay/gre-tunnel/git/ref/heads/main?update=$(date +%s)-$RANDOM"
     (( EUID == 0 )) || die 'Run the dashboard with sudo to update the script.'
     command -v curl >/dev/null || die 'Install curl to download script updates.'
@@ -7639,14 +7639,25 @@ update_script() (
     lock_changes /run/gre-tunnel-update.lock || die 'Could not lock the script update.'
     trap 'rm -f -- "$download" "$backup"' EXIT
     download=$(mktemp -- "$current.update.XXXXXX") || die 'Could not stage the download.'
-    printf 'Downloading gre-tunnel.sh from majicplay/gre-tunnel...\n'
-    ref_data=$(curl --fail --silent --show-error --proto '=https' --header 'Cache-Control: no-cache' \
-        --connect-timeout 10 --max-time 15 "$ref_url") || die 'Could not look up the latest GitHub commit.'
-    commit=$(sed -nE 's/^[[:blank:]]*"sha"[[:blank:]]*:[[:blank:]]*"([a-f0-9]{40})",?[[:space:]]*$/\1/p' <<< "$ref_data")
-    [[ $commit =~ ^[a-f0-9]{40}$ ]] || die 'GitHub did not return a valid commit ID.'
-    url=https://raw.githubusercontent.com/majicplay/gre-tunnel/$commit/gre-tunnel.sh
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --header 'Cache-Control: no-cache' \
-        --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
+    if [[ -n ${panel_url:-} ]]; then
+        local clean_panel="${panel_url%/}"
+        printf 'Downloading gre-tunnel.sh from panel (%s)...\n' "$clean_panel"
+        if curl -4 --fail --silent --show-error --header 'Cache-Control: no-cache' \
+            --connect-timeout 6 --max-time 25 --output "$download" "$clean_panel/dl/gre-tunnel.sh" 2>/dev/null &&
+            [[ -s $download ]]; then
+            downloaded=true
+        fi
+    fi
+    if [[ $downloaded == false ]]; then
+        printf 'Downloading gre-tunnel.sh from majicplay/gre-tunnel...\n'
+        ref_data=$(curl --fail --silent --show-error --proto '=https' --header 'Cache-Control: no-cache' \
+            --connect-timeout 10 --max-time 15 "$ref_url") || die 'Could not look up the latest GitHub commit.'
+        commit=$(sed -nE 's/^[[:blank:]]*"sha"[[:blank:]]*:[[:blank:]]*"([a-f0-9]{40})",?[[:space:]]*$/\1/p' <<< "$ref_data")
+        [[ $commit =~ ^[a-f0-9]{40}$ ]] || die 'GitHub did not return a valid commit ID.'
+        url=https://raw.githubusercontent.com/majicplay/gre-tunnel/$commit/gre-tunnel.sh
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --header 'Cache-Control: no-cache' \
+            --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
+    fi
     if ! grep -Fxq '#!/usr/bin/env bash' "$download" || ! grep -Fxq 'owner=gre-tunnel.sh' "$download" ||
        ! grep -Eq '^menu[[:blank:]]*\([[:blank:]]*\)[[:blank:]]*[{(]' "$download"; then
         die 'The download is missing the expected gre-tunnel.sh markers.'
@@ -7654,6 +7665,7 @@ update_script() (
     "$BASH" -n "$download" || die 'The downloaded script contains a Bash syntax error.'
     if cmp -s -- "$current" "$download"; then
         printf 'The script is already up to date.\n'
+        "$BASH" "$current" connect-panel >/dev/null 2>&1 || true
         "$BASH" "$current" setup-monitoring >/dev/null 2>&1 || true
         return 0
     fi
@@ -7664,6 +7676,7 @@ update_script() (
     mv -fT -- "$backup" "$current.previous" || die 'Could not save the backup.'
     mv -fT -- "$download" "$current" || die 'Could not replace the script.'
     printf 'Updated %s\nBackup saved to %s.previous\n' "$current" "$current"
+    "$BASH" "$current" connect-panel || true
     "$BASH" "$current" setup-monitoring || true
 )
 
@@ -7934,7 +7947,7 @@ auto_connect_panel() {
         fi
     fi
 
-    local tmp_inst=''
+    local tmp_inst='' rc=1
     tmp_inst=$(mktemp /tmp/gre-install-node.XXXXXX) || return 1
     if curl -4 -fsSL --connect-timeout 5 --max-time 15 "$clean_url/dl/install-node.sh" -o "$tmp_inst" 2>/dev/null &&
        [[ -s $tmp_inst ]]; then
@@ -7942,9 +7955,11 @@ auto_connect_panel() {
         dname=$(server_display_name 2>/dev/null || hostname 2>/dev/null || printf 'server')
         if bash "$tmp_inst" --panel "$clean_url" --token "$panel_join_token" --role "$role" --name "$dname" >/dev/null 2>&1; then
             systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
+            rc=0
         fi
     fi
     rm -f -- "$tmp_inst"
+    return "$rc"
 }
 
 ensure_auto_defaults() {
