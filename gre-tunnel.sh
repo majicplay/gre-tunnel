@@ -45,9 +45,9 @@ default_vni=88
 default_vxlan_port=4789
 default_fou_port=5555
 default_gue_port=5556
-backpack_bin=/usr/local/bin/backpack
-backpack_config_dir=/etc/backpack
-backpack_install_url=https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh
+reverse_dir=/etc/gre-tunnel/reverse
+reverse_engine_bin=/usr/local/bin/backpack
+reverse_engine_install_url=https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh
 
 usage() {
     cat <<'EOF'
@@ -60,7 +60,7 @@ Usage:
   bash gre-tunnel.sh test
   bash gre-tunnel.sh jitter-test
   sudo bash gre-tunnel.sh bench-protocols [--peer-side] [ROLE LOCAL_EP PEER_EP]
-  sudo bash gre-tunnel.sh backpack [menu|open|install|install-helpers|list|status|apply-link|start|stop|restart|logs|tune-hc|tune-restore]
+  sudo bash gre-tunnel.sh reverse-install ROLE TRANSPORT ENDPOINT TUNNEL_PORT TOKEN [PRESET [UDP_FWD [PORTS [EXTRA]]]]
   sudo bash gre-tunnel.sh speed-listen
   sudo bash gre-tunnel.sh speed-test [send|receive|bidir] [STREAMS]
   sudo bash gre-tunnel.sh mtu-test
@@ -1927,6 +1927,28 @@ set_auto_mtu() {
 status() {
     local data label state boot local_address remote_address inside_local inside_peer mode
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port
+    local rev_role='' rev_transport='' rev_endpoint='' rev_port='' rev_token='' rev_preset='' rev_udp='' rev_ports='' rev_extra=''
+    if read_saved_reverse "$unit_file"; then
+        boot=$(systemctl is-enabled "$service" 2>/dev/null) || boot=${boot:-Unknown}
+        if systemctl is-active --quiet "$service" 2>/dev/null; then state=Connected; else state=Disconnected; fi
+        mode=$(reverse_transport_label "$rev_transport")
+        printf '
+Connection %s (Reverse Tunnel)
+ %-13s %s
+ %-13s %s
+ %-13s %s
+ %-13s %s
+ %-13s %s
+ %-13s %s
+'             "$peer_number" 'Transport' "$mode" 'Role' "$([[ $rev_role == b ]] && printf 'Iran (Server)' || printf 'Kharej (Client)')"             'State' "$state" 'Start on boot' "$boot" 'Endpoint' "${rev_endpoint}:${rev_port}" 'Preset' "$rev_preset"
+        if [[ $rev_role == b ]]; then
+            printf ' %-13s %s (UDP: %s)
+' 'Forward ports' "$rev_ports" "$rev_udp"
+        fi
+        printf ' %-13s %s
+' 'Config file' "$(reverse_config_path)"
+        return 0
+    fi
     data=$(tunnel_info) || die 'The selected tunnel is no longer configured.'
     read -r label state boot local_address remote_address inside_local inside_peer mode <<< "$data"
     printf '\nConnection %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n' \
@@ -3402,6 +3424,10 @@ peer_setup_preview() {
     local ui_color='' cmd_str=''
     local -a command=(sudo bash gre-tunnel.sh)
     ui_terminal_style
+    if read_saved_reverse "$unit_file"; then
+        reverse_peer_preview
+        return $?
+    fi
     read_saved_tunnel "$unit_file" || die 'Install the tunnel as a boot service to preview the other end.'
     case ${saved_role,,} in
         a|kharej) peer_role=b ;;
@@ -3783,7 +3809,7 @@ uninstall_service() {
     systemctl disable --now "$service"
     remove_interface
     remove_ipsec_tunnel >/dev/null 2>&1 || true
-    rm -f -- "$unit_file" "$installed_script" "$names_dir/$interface.name" "$ports_dir/$interface.undo"
+    rm -f -- "$unit_file" "$installed_script" "$(reverse_config_path)" "$names_dir/$interface.name" "$ports_dir/$interface.undo"
     clear_tunnel_traffic || printf 'Could not clear saved traffic totals.\n' >&2
     remove_traffic_limit_guard || printf 'Could not remove the traffic limit startup check.\n' >&2
     systemctl daemon-reload
@@ -3827,6 +3853,536 @@ upgrade_saved_tunnels() {
     return "$result"
 }
 
+
+valid_reverse_transport() {
+    case ${1,,} in
+        tcp|tcpmux|stealth|pck|udp|kcp|quic|ws|wsmux|wss|wssmux) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+reverse_transport_label() {
+    case ${1,,} in
+        tcp)     printf 'REV-TCP' ;;
+        tcpmux)  printf 'REV-TCPMUX' ;;
+        stealth) printf 'REV-STEALTH' ;;
+        pck)     printf 'REV-PCK' ;;
+        udp)     printf 'REV-UDP' ;;
+        kcp)     printf 'REV-KCP+FEC' ;;
+        quic)    printf 'REV-QUIC' ;;
+        ws)      printf 'REV-WS' ;;
+        wsmux)   printf 'REV-WSMUX' ;;
+        wss)     printf 'REV-WSS' ;;
+        wssmux)  printf 'REV-WSSMUX' ;;
+        *)       printf 'REV-%s' "${1^^}" ;;
+    esac
+}
+
+reverse_is_udp_carrier() {
+    case ${1,,} in
+        udp|kcp|quic) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+reverse_is_mux() {
+    case ${1,,} in
+        tcpmux|wsmux|wssmux) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+reverse_is_plain_engine() {
+    case ${1,,} in
+        tcp|tcpmux|ws|wss|wsmux|wssmux) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+reverse_config_path() {
+    printf '%s/%s.toml\n' "$reverse_dir" "$interface"
+}
+
+read_saved_reverse() {
+    local file=${1:-$unit_file} line kv k v
+    managed_file "$file" || return 1
+    rev_role='' rev_transport='' rev_endpoint='' rev_port='' rev_token='' rev_preset='turbo'
+    rev_udp='false' rev_ports='' rev_extra=''
+    while IFS= read -r line; do
+        if [[ $line == '# Reverse-Meta: '* ]]; then
+            for kv in ${line#\# Reverse-Meta: }; do
+                k=${kv%%=*}
+                v=${kv#*=}
+                case $k in
+                    role)      rev_role=$v ;;
+                    transport) rev_transport=$v ;;
+                    endpoint)  rev_endpoint=$v ;;
+                    port)      rev_port=$v ;;
+                    token)     rev_token=$v ;;
+                    preset)    rev_preset=$v ;;
+                    udp)       rev_udp=$v ;;
+                    ports)     rev_ports=$v ;;
+                    extra)     rev_extra=$v ;;
+                esac
+            done
+            [[ -n $rev_role && -n $rev_transport && -n $rev_port ]] && return 0
+        fi
+    done < "$file"
+    return 1
+}
+
+ensure_reverse_engine() {
+    if [[ -x $reverse_engine_bin ]]; then
+        return 0
+    fi
+    if command -v backpack >/dev/null 2>&1; then
+        reverse_engine_bin=$(command -v backpack)
+        return 0
+    fi
+    (( EUID == 0 )) || die 'Run with sudo to install the reverse tunnel engine.'
+    command -v curl >/dev/null || die 'Install curl to download the reverse tunnel engine.'
+    local installer
+    installer=$(mktemp /tmp/gre-rev-engine.XXXXXX.sh) || die 'Could not stage engine installer.'
+    printf 'Installing reverse tunnel engine (/usr/local/bin/backpack)...\n'
+    if ! curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 15 --max-time 60 --output "$installer" "$reverse_engine_install_url"; then
+        rm -f -- "$installer"
+        die 'Could not download the reverse tunnel engine. Check GitHub connectivity.'
+    fi
+    if ! "$BASH" -n "$installer" || ! "$BASH" "$installer" </dev/null; then
+        rm -f -- "$installer"
+        die 'Reverse tunnel engine installation failed.'
+    fi
+    rm -f -- "$installer"
+    if [[ ! -x $reverse_engine_bin ]] && command -v backpack >/dev/null 2>&1; then
+        reverse_engine_bin=$(command -v backpack)
+    fi
+    [[ -x $reverse_engine_bin ]] || die 'Engine installer finished, but /usr/local/bin/backpack was not found.'
+}
+
+reverse_format_host_port() {
+    local host=$1 port=$2
+    if [[ $host == *:* && $host != \[*\] ]]; then
+        printf '[%s]:%s\n' "$host" "$port"
+    else
+        printf '%s:%s\n' "$host" "$port"
+    fi
+}
+
+reverse_write_toml() {
+    local out_file=$1 role=$2 tr=$3 endpoint=$4 tport=$5 token=$6 preset=$7 udp_fwd=$8 ports_csv=$9 extra=${10-}
+    local keepalive=75 heartbeat=40 channel_size=2048 conn_pool=8 agg_pool=false
+    local so_buf=0 mux_con=8 mux_ver=2 mux_frame=32768 mux_rcv=4194304 mux_stream=65536
+    local kcp_mtu=1250 kcp_interval=10 kcp_resend=2 kcp_nodelay=1 kcp_nocong=1 kcp_acknodelay=true
+    local kcp_sndwnd=1024 kcp_rcvwnd=1024 kcp_dshards=10 kcp_pshards=3
+    local bind_addr remote_addr port_item ports_toml='' sep=''
+
+    # Match exact preset tables (Balance / Turbo / Aggressive / Throughput)
+    case ${preset,,} in
+        balance)
+            preset=balance
+            keepalive=75 heartbeat=40 channel_size=2048 conn_pool=4 agg_pool=false
+            so_buf=4194304 mux_con=4 mux_ver=2 mux_frame=32768 mux_rcv=4194304 mux_stream=262144
+            kcp_sndwnd=512 kcp_rcvwnd=512 kcp_dshards=10 kcp_pshards=2
+            ;;
+        aggressive)
+            preset=aggressive
+            keepalive=60 heartbeat=25 channel_size=8192 conn_pool=16 agg_pool=true
+            so_buf=33554432 mux_con=16 mux_ver=2 mux_frame=65535 mux_rcv=33554432 mux_stream=16777216
+            kcp_sndwnd=2048 kcp_rcvwnd=2048 kcp_dshards=10 kcp_pshards=4
+            ;;
+        throughput)
+            if [[ $tr == kcp ]]; then
+                preset=throughput
+                keepalive=75 heartbeat=40 channel_size=8192 conn_pool=16 agg_pool=false
+                so_buf=33554432 mux_con=8 mux_ver=2 mux_frame=65535 mux_rcv=67108864 mux_stream=33554432
+                kcp_interval=20 kcp_acknodelay=false kcp_sndwnd=4096 kcp_rcvwnd=4096 kcp_dshards=10 kcp_pshards=1
+            else
+                preset=turbo
+            fi
+            ;;
+        *)
+            preset=turbo
+            keepalive=75 heartbeat=40 channel_size=4096 conn_pool=8 agg_pool=false
+            so_buf=8388608 mux_con=8 mux_ver=2 mux_frame=32768 mux_rcv=16777216 mux_stream=2097152
+            kcp_sndwnd=1024 kcp_rcvwnd=1024 kcp_dshards=10 kcp_pshards=3
+            ;;
+    esac
+
+    if ! reverse_is_mux "$tr"; then
+        if [[ $preset == turbo ]]; then conn_pool=16
+        elif [[ $preset == aggressive ]]; then conn_pool=32; fi
+    fi
+
+    if reverse_is_plain_engine "$tr"; then
+        so_buf=0 mux_ver=1 mux_frame=32768 mux_rcv=4194304 mux_stream=65536
+        case $preset in
+            balance)
+                keepalive=75 heartbeat=40 channel_size=1024 agg_pool=false mux_con=8
+                if ! reverse_is_mux "$tr"; then conn_pool=4; else conn_pool=8; fi
+                ;;
+            aggressive)
+                keepalive=75 heartbeat=20 channel_size=4096 conn_pool=32 agg_pool=true mux_con=4
+                ;;
+            *)
+                keepalive=75 heartbeat=40 channel_size=2048 conn_pool=8 agg_pool=false mux_con=8
+                ;;
+        esac
+    fi
+
+    # Build TOML ports array for server (Iran)
+    if [[ -n $ports_csv && $ports_csv != none ]]; then
+        local -a plist=()
+        IFS=, read -r -a plist <<< "$ports_csv"
+        for port_item in "${plist[@]}"; do
+            [[ -n $port_item ]] || continue
+            ports_toml+="${sep}\"${port_item}\""
+            sep=', '
+        done
+    fi
+
+    {
+        printf '%s\n' "$unit_marker"
+        if [[ $role == b ]]; then
+            # Iran = Server (listens on bind_addr and exposes forwarded ports)
+            if [[ $endpoint == 0.0.0.0 || $endpoint == :: ]]; then
+                bind_addr=$(reverse_format_host_port "$endpoint" "$tport")
+            else
+                bind_addr="0.0.0.0:$tport"
+            fi
+            printf '[server]\n'
+            printf 'bind_addr = "%s"\n' "$bind_addr"
+            printf 'transport = "%s"\n' "$tr"
+            printf 'token = "%s"\n' "$token"
+            printf 'preset = "%s"\n' "$preset"
+            printf 'nodelay = true\n'
+            printf 'keepalive_period = %s\n' "$keepalive"
+            printf 'heartbeat = %s\n' "$heartbeat"
+            printf 'channel_size = %s\n' "$channel_size"
+            printf 'peer_auth = "required"\n'
+            printf 'log_level = "info"\n'
+            printf 'ports = [%s]\n' "$ports_toml"
+            if [[ $udp_fwd == true ]]; then
+                printf 'accept_udp = true\n'
+                printf 'port_protocol = "both"\n'
+            else
+                printf 'accept_udp = false\n'
+                printf 'port_protocol = "tcp"\n'
+            fi
+            if [[ $tr == wss || $tr == wssmux ]] && [[ -n $extra && $extra != none ]]; then
+                if [[ $extra == *:* ]]; then
+                    printf 'tls_cert = "%s"\n' "${extra%%:*}"
+                    printf 'tls_key = "%s"\n' "${extra#*:}"
+                else
+                    printf 'acme_domain = "%s"\n' "$extra"
+                fi
+            fi
+        else
+            # Kharej = Client (dials Iran's remote_addr)
+            remote_addr=$(reverse_format_host_port "$endpoint" "$tport")
+            printf '[client]\n'
+            printf 'remote_addr = "%s"\n' "$remote_addr"
+            printf 'transport = "%s"\n' "$tr"
+            printf 'token = "%s"\n' "$token"
+            printf 'preset = "%s"\n' "$preset"
+            printf 'connection_pool = %s\n' "$conn_pool"
+            printf 'aggressive_pool = %s\n' "$agg_pool"
+            printf 'retry_interval = 3\n'
+            printf 'dial_timeout = 10\n'
+            printf 'nodelay = true\n'
+            printf 'keepalive_period = %s\n' "$keepalive"
+            printf 'peer_auth = "required"\n'
+            printf 'log_level = "info"\n'
+            if [[ ( $tr == ws || $tr == wsmux || $tr == wss || $tr == wssmux ) && -n $extra && $extra != none ]]; then
+                printf 'edge_ip = "%s"\n' "$extra"
+            fi
+        fi
+
+        if (( so_buf > 0 )); then
+            printf 'so_rcvbuf = %s\n' "$so_buf"
+            printf 'so_sndbuf = %s\n' "$so_buf"
+        fi
+        if reverse_is_mux "$tr"; then
+            printf 'mux_session = 1\n'
+            printf 'mux_con = %s\n' "$mux_con"
+            printf 'mux_version = %s\n' "$mux_ver"
+            printf 'mux_framesize = %s\n' "$mux_frame"
+            printf 'mux_recievebuffer = %s\n' "$mux_rcv"
+            printf 'mux_streambuffer = %s\n' "$mux_stream"
+        fi
+        if [[ $tr == kcp || $tr == pck ]]; then
+            printf 'kcp_mtu = %s\n' "$kcp_mtu"
+            printf 'kcp_interval = %s\n' "$kcp_interval"
+            printf 'kcp_resend = %s\n' "$kcp_resend"
+            printf 'kcp_nodelay = %s\n' "$kcp_nodelay"
+            printf 'kcp_nocongestion = %s\n' "$kcp_nocong"
+            printf 'kcp_acknodelay = %s\n' "$kcp_acknodelay"
+            printf 'kcp_sndwnd = %s\n' "$kcp_sndwnd"
+            printf 'kcp_rcvwnd = %s\n' "$kcp_rcvwnd"
+            printf 'kcp_datashards = %s\n' "$kcp_dshards"
+            printf 'kcp_parityshards = %s\n' "$kcp_pshards"
+        fi
+        if [[ $tr == pck ]]; then
+            local pflags=${extra:-PA}
+            if [[ $pflags == none || -z $pflags ]]; then pflags=PA; fi
+            local -a pf_arr=()
+            local pf_item pf_toml='' pf_sep=''
+            IFS=, read -r -a pf_arr <<< "$pflags"
+            for pf_item in "${pf_arr[@]}"; do
+                [[ -n $pf_item ]] || continue
+                pf_toml+="${pf_sep}\"${pf_item^^}\""
+                pf_sep=', '
+            done
+            printf 'pck_flags = [%s]\n' "${pf_toml:-\"PA\"}"
+        fi
+    } > "$out_file"
+}
+
+reverse_allow_ufw() {
+    local role=$1 tr=$2 tport=$3 udp_fwd=$4 ports_csv=$5
+    local proto=tcp p_item
+    (( EUID == 0 )) || return 0
+    ufw_is_active || return 0
+    if [[ $role == b ]]; then
+        if reverse_is_udp_carrier "$tr"; then proto=udp; fi
+        ufw allow in proto "$proto" to any port "$tport" comment 'gre-tunnel-reverse' >/dev/null 2>&1 || true
+        if [[ -n $ports_csv && $ports_csv != none ]]; then
+            local -a plist=()
+            IFS=, read -r -a plist <<< "$ports_csv"
+            for p_item in "${plist[@]}"; do
+                p_item=${p_item%%=*}
+                p_item=${p_item##*:}
+                if [[ $p_item =~ ^[0-9]+(-[0-9]+)?$ ]]; then
+                    local ufw_p=${p_item//-/:}
+                    ufw allow in proto tcp to any port "$ufw_p" comment 'gre-tunnel-reverse' >/dev/null 2>&1 || true
+                    if [[ $udp_fwd == true ]]; then
+                        ufw allow in proto udp to any port "$ufw_p" comment 'gre-tunnel-reverse' >/dev/null 2>&1 || true
+                    fi
+                fi
+            done
+        fi
+    fi
+}
+
+reverse_peer_preview() {
+    local rev_role rev_transport rev_endpoint rev_port rev_token rev_preset rev_udp rev_ports rev_extra
+    local peer_role peer_ep peer_ports peer_extra='' ui_color='' cmd_str=''
+    local -a command=(sudo bash gre-tunnel.sh)
+    ui_terminal_style
+    read_saved_reverse "$unit_file" || die 'No saved reverse tunnel found.'
+    if [[ $peer_number != legacy ]]; then command+=(--peer "$peer_number"); fi
+    if [[ $rev_role == b ]]; then
+        peer_role=a
+        peer_ep=$rev_endpoint
+        if [[ -z $peer_ep || $peer_ep == 0.0.0.0 || $peer_ep == :: ]]; then
+            peer_ep=$(host_addresses -4 | awk -F', ' '{ print $1 }')
+            peer_ep=${peer_ep:-IRAN_SERVER_IP}
+        fi
+        peer_ports=none
+        if [[ $rev_transport == pck && -n $rev_extra ]]; then peer_extra=$rev_extra; fi
+    else
+        peer_role=b
+        peer_ep=$rev_endpoint
+        peer_ports=${rev_ports:-443}
+        if [[ $rev_transport == pck && -n $rev_extra ]]; then peer_extra=$rev_extra; fi
+    fi
+    command+=(reverse-install "$peer_role" "$rev_transport" "$peer_ep" "$rev_port" "$rev_token" "$rev_preset" "$rev_udp" "$peer_ports")
+    if [[ -n $peer_extra && $peer_extra != none ]]; then
+        command+=("$peer_extra")
+    fi
+    printf -v cmd_str '%q ' "${command[@]}"
+    cmd_str=${cmd_str% }
+    printf '\n  %s %s\n' "$(ui_text heading 'Peer setup command')" "$(ui_text muted '(run on the other server):')"
+    printf '  %s\n\n' "$(ui_text good "$cmd_str")"
+}
+
+reverse_install_service() (
+    (( $# >= 5 && $# <= 9 )) || die 'Usage: reverse-install ROLE TRANSPORT ENDPOINT TUNNEL_PORT TOKEN [PRESET [UDP_FWD [PORTS [EXTRA]]]]'
+    local role=${1,,} tr=${2,,} endpoint=$3 tport=$4 token=$5
+    local preset=${6:-turbo} udp_fwd=${7:-false} ports_csv=${8:-none} extra=${9:-none}
+    local cfg_file cfg_tmp='' unit_tmp='' fragment ui_color='' edge mode_lbl svc_state='Active'
+    case $role in
+        a|kharej) role=a ;;
+        b|iran)   role=b ;;
+        *) die 'Use role a (Kharej) or b (Iran).' ;;
+    esac
+    valid_reverse_transport "$tr" || die "Unknown reverse transport '$tr'."
+    port_number "$tport" || die 'Enter a tunnel port from 1 to 65535.'
+    [[ ${#token} -ge 8 ]] || die 'Token must be at least 8 characters.'
+    case ${preset,,} in
+        balance|turbo|aggressive|throughput) preset=${preset,,} ;;
+        *) die 'Preset must be balance, turbo, aggressive, or throughput.' ;;
+    esac
+    if [[ $preset == throughput && $tr != kcp ]]; then preset=turbo; fi
+    case ${udp_fwd,,} in
+        true|yes|y|1) udp_fwd=true ;;
+        *) udp_fwd=false ;;
+    esac
+
+    lock_changes /run/gre-tunnel-service.lock
+    require_systemd
+    ensure_reverse_engine
+    ui_terminal_style
+
+    fragment=$(systemctl show --property=FragmentPath --value "$service" 2>/dev/null) || fragment=''
+    if [[ -e $unit_file || -L $unit_file || -n $fragment ]]; then
+        [[ -z $fragment || $fragment == "$unit_file" ]] && managed_file || die "$service is managed outside this script."
+    fi
+
+    cfg_file=$(reverse_config_path)
+    install -d -m 0755 -- "$reverse_dir" || die "Could not create $reverse_dir."
+    trap 'rm -f -- "$cfg_tmp" "$unit_tmp"' EXIT
+    cfg_tmp=$(mktemp "${cfg_file}.XXXXXX") || die 'Could not stage reverse tunnel config.'
+    reverse_write_toml "$cfg_tmp" "$role" "$tr" "$endpoint" "$tport" "$token" "$preset" "$udp_fwd" "$ports_csv" "$extra"
+    chmod 0600 "$cfg_tmp"
+
+    # Validate config with the engine before installing
+    if ! "$reverse_engine_bin" check -c "$cfg_tmp" >/dev/null 2>&1; then
+        "$reverse_engine_bin" check -c "$cfg_tmp" || die 'Reverse tunnel configuration failed validation.'
+    fi
+
+    unit_tmp=$(mktemp "${unit_file}.XXXXXX") || die 'Could not stage reverse tunnel service.'
+    cat > "$unit_tmp" <<EOF
+$unit_marker
+# Reverse-Meta: role=$role transport=$tr endpoint=$endpoint port=$tport token=$token preset=$preset udp=$udp_fwd ports=$ports_csv extra=$extra
+[Unit]
+Description=Reverse tunnel ($interface / ${tr^^})
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=$reverse_engine_bin -c $cfg_file
+Restart=always
+RestartSec=3s
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    chmod 0644 "$unit_tmp"
+    mv -fT -- "$cfg_tmp" "$cfg_file"
+    mv -fT -- "$unit_tmp" "$unit_file"
+    systemctl daemon-reload
+    systemctl enable --now "$service" >/dev/null 2>&1 || die "Could not start $service."
+    reverse_allow_ufw "$role" "$tr" "$tport" "$udp_fwd" "$ports_csv"
+    ensure_auto_defaults >/dev/null 2>&1 || true
+
+    sleep 1
+    if ! systemctl is-active --quiet "$service"; then
+        svc_state='Needs attention (check logs)'
+    fi
+
+    mode_lbl=$(reverse_transport_label "$tr")
+    edge=$(ui_text heading '|')
+    printf '\n  %s\n' "$(ui_text heading "+-- Reverse Tunnel #$peer_number Setup Complete ------------")"
+    printf '  %s  %-13s %s  %s\n' "$edge" 'Transport' "$(ui_text mode "$mode_lbl")" "$(ui_text muted "(Preset: $preset)")"
+    if [[ $role == b ]]; then
+        printf '  %s  %-13s %s\n' "$edge" 'Role' 'Iran (Server / Listener)'
+        printf '  %s  %-13s 0.0.0.0:%s\n' "$edge" 'Listen port' "$tport"
+        printf '  %s  %-13s %s  (UDP: %s)\n' "$edge" 'Forward ports' "$ports_csv" "$udp_fwd"
+    else
+        printf '  %s  %-13s %s\n' "$edge" 'Role' 'Kharej (Client / Dialer)'
+        printf '  %s  %-13s %s:%s\n' "$edge" 'Iran server' "$endpoint" "$tport"
+    fi
+    printf '  %s  %-13s %s\n' "$edge" 'Config' "$cfg_file"
+    printf '  %s  %-13s %s %s\n' "$edge" 'Boot service' "$(ui_text good "$svc_state")" "$(ui_text muted "($service)")"
+    printf '  %s\n' "$(ui_text heading '+---------------------------------------------------')"
+
+    reverse_peer_preview || true
+)
+
+configure_reverse() {
+    local role=$1 local_name peer_name tr tport token preset udp_fwd=false ports_csv=none extra=none endpoint=''
+    local ui_selected_index=0 def_ip=''
+    local -a rev_keys=(tcp tcpmux stealth pck udp kcp quic ws wsmux wss wssmux)
+    local -a rev_labels=(
+        'TCP            - Simple & fast reverse TCP tunnel'
+        'TCP Mux        - Multiplexed TCP (smux, fewer handshakes)'
+        'TCP + Stealth  - Noise-encrypted random-looking TCP (anti-DPI)'
+        'TCP + PCK      - Raw-packet TCP + KCP (bypasses TCP resets/throttling)'
+        'UDP            - Direct reverse UDP tunnel'
+        'UDP + KCP + FEC- Low-latency KCP with forward error correction'
+        'UDP + QUIC     - Built-in TLS 1.3 + QUIC stream multiplexing'
+        'WS             - WebSocket over HTTP (CDN compatible)'
+        'WS Mux         - Multiplexed WebSocket over HTTP'
+        'WSS            - WebSocket over TLS (self-signed, cert, or ACME)'
+        'WSS Mux        - Multiplexed WebSocket over TLS'
+    )
+    case ${role,,} in
+        a|kharej) role=a; local_name=Kharej; peer_name=Iran ;;
+        b|iran)   role=b; local_name=Iran; peer_name=Kharej ;;
+        *) die 'Use role a (Kharej) or b (Iran).' ;;
+    esac
+
+    if ! ui_arrow_select "Choose Reverse transport ($local_name, tunnel #$peer_number)" 0 "${rev_labels[@]}"; then
+        return 0
+    fi
+    tr=${rev_keys[ui_selected_index]}
+
+    if [[ $role == b ]]; then
+        def_ip=$(host_addresses -4 | awk -F', ' '{ print $1 }')
+        read -r -p "Iran public IP or domain (for Kharej setup command) [${def_ip:-0.0.0.0}]: " endpoint || return 0
+        endpoint=${endpoint:-${def_ip:-0.0.0.0}}
+        read -r -p 'Tunnel control port (1-65535) [443]: ' tport || return 0
+        tport=${tport:-443}
+        port_number "$tport" || die 'Enter a tunnel port from 1 to 65535.'
+        read -r -p 'Forwarded ports (comma-separated, e.g. 8443,2053 or 8080=127.0.0.1:80): ' ports_csv || return 0
+        ports_csv=${ports_csv// /}
+        [[ -n $ports_csv ]] || die 'Enter at least one port to forward.'
+        if ! ui_arrow_select 'Forward UDP as well as TCP on these ports?' 0 \
+            'TCP only' \
+            'Both TCP and UDP'; then
+            return 0
+        fi
+        if (( ui_selected_index == 1 )); then udp_fwd=true; else udp_fwd=false; fi
+        local def_tok
+        def_tok=$(generate_ipsec_psk)
+        read -r -p "Security token (same on both servers) [$def_tok]: " token || return 0
+        token=${token:-$def_tok}
+        if [[ $tr == wss || $tr == wssmux ]]; then
+            read -r -p 'ACME domain or cert:key path (Enter for auto self-signed TLS): ' extra || return 0
+            extra=${extra:-none}
+        elif [[ $tr == pck ]]; then
+            read -r -p 'PCK TCP flags cycle (e.g. PA or PA,A) [PA]: ' extra || return 0
+            extra=${extra:-PA}
+        fi
+    else
+        read -r -p 'Iran server IP or domain: ' endpoint || return 0
+        [[ -n $endpoint ]] || die 'Enter the Iran server IP or domain.'
+        read -r -p 'Tunnel control port (same as Iran) [443]: ' tport || return 0
+        tport=${tport:-443}
+        port_number "$tport" || die 'Enter a tunnel port from 1 to 65535.'
+        read -r -p 'Security token (same as Iran): ' token || return 0
+        [[ -n $token ]] || die 'Enter the security token from the Iran server.'
+        if [[ $tr == ws || $tr == wsmux || $tr == wss || $tr == wssmux ]]; then
+            read -r -p 'CDN Edge IP (Enter to connect directly): ' extra || return 0
+            extra=${extra:-none}
+        elif [[ $tr == pck ]]; then
+            read -r -p 'PCK TCP flags cycle (e.g. PA or PA,A) [PA]: ' extra || return 0
+            extra=${extra:-PA}
+        fi
+    fi
+
+    local -a preset_keys=(turbo balance aggressive)
+    local -a preset_labels=(
+        'Turbo       - Recommended balanced speed & low ping (default)'
+        'Balance     - Light on CPU & RAM (small/shared VPS)'
+        'Aggressive  - Maximum gaming headroom & lowest connect latency'
+    )
+    if [[ $tr == kcp ]]; then
+        preset_keys+=(throughput)
+        preset_labels+=('Throughput  - Maximum bulk download/upload speed (KCP only)')
+    fi
+    if ! ui_arrow_select 'Select performance preset' 0 "${preset_labels[@]}"; then
+        return 0
+    fi
+    preset=${preset_keys[ui_selected_index]}
+
+    reverse_install_service "$role" "$tr" "$endpoint" "$tport" "$token" "$preset" "$udp_fwd" "$ports_csv" "$extra"
+}
+
 configure() {
     local action=$1
     shift
@@ -3862,6 +4418,13 @@ configure() {
             *) die 'Use role a (Kharej) or b (Iran).' ;;
         esac
         printf '\nConfigure %s -> %s (tunnel #%s)\n' "$local_name" "$peer_name" "$peer_number"
+        if ! ui_arrow_select 'Choose tunnel architecture' 0             'Kernel Tunnel  - GRE / XGRE / FOU-GRE / GUE-IPIP / VXLAN / IPIP / SIT / ERSPAN'             'Reverse Tunnel - TCP / Mux / Stealth / PCK / UDP / KCP+FEC / QUIC / WS / WSS'; then
+            return 0
+        fi
+        if (( ui_selected_index == 1 )); then
+            configure_reverse "$role"
+            return $?
+        fi
         case ${saved_type,,} in
             gre) default_type_idx=0 ;;
             xgre) default_type_idx=1 ;;
@@ -3984,6 +4547,28 @@ tunnel_info() {
     local boot_state='Manual' tunnel_state=Disconnected has_saved=false
     local tunnel_mode tunnel_local tunnel_remote tunnel_ipv4 tunnel_peer_ipv4
     local saved_role saved_local saved_remote saved_a saved_b saved_mtu saved_type saved_vni saved_port saved_a6 saved_b6 saved_ipsec=''
+    local rev_role='' rev_transport='' rev_endpoint='' rev_port='' rev_token='' rev_preset='' rev_udp='' rev_ports='' rev_extra=''
+    if read_saved_reverse "$unit_file"; then
+        boot_state=$(systemctl is-enabled "$service" 2>/dev/null) || boot_state=${boot_state:-Unknown}
+        if systemctl is-active --quiet "$service" 2>/dev/null; then
+            tunnel_state=Connected
+        fi
+        tunnel_mode=$(reverse_transport_label "$rev_transport")
+        if [[ $rev_role == b ]]; then
+            tunnel_local="0.0.0.0:$rev_port"
+            tunnel_remote="Iran-Server"
+            tunnel_ipv4="Ports:${rev_ports:-none}"
+            tunnel_peer_ipv4="Preset:$rev_preset"
+        else
+            tunnel_local="Kharej-Client"
+            tunnel_remote="${rev_endpoint}:${rev_port}"
+            tunnel_ipv4="Reverse"
+            tunnel_peer_ipv4="Preset:$rev_preset"
+        fi
+        printf '%s %s %s %s %s %s %s %s
+' "$peer_number" "$tunnel_state" "$boot_state" "$tunnel_local" "$tunnel_remote" "$tunnel_ipv4" "$tunnel_peer_ipv4" "$tunnel_mode"
+        return 0
+    fi
     if read_saved_tunnel "$unit_file"; then
         has_saved=true
         boot_state=$(systemctl is-enabled "$service" 2>/dev/null) || boot_state=${boot_state:-Unknown}
@@ -4549,6 +5134,7 @@ ui_text() {
             mode:IPIP|mode:IPIP+*) color=$'\e[1;36m' ;;
             mode:SIT|mode:SIT+*) color=$'\e[1;33m' ;;
             mode:ERSPAN|mode:ERSPAN+*) color=$'\e[1;32m' ;;
+            mode:REV-*) color=$'\e[1;35m' ;;
         esac
     fi
     if [[ -n $color ]]; then
@@ -5063,7 +5649,7 @@ dashboard() {
         read -r label state _ _ _ _ inside_peer mode <<< "$data"
         if [[ $state == Connected ]]; then
             ((up += 1))
-            if [[ -n ${ping_dir:-} ]]; then
+            if [[ -n ${ping_dir:-} && $mode != REV-* ]]; then
                 device=gre-tunnel
                 if [[ $label != legacy ]]; then device=gre-iran$label; fi
                 sample_dashboard_ping "$device" "$inside_peer" "$mode" > "$ping_dir/$device" &
@@ -5113,16 +5699,28 @@ dashboard() {
         esac
         name=$(tunnel_name "$device")
         quota=$(traffic_limit_summary "$device")
-        card=$(
-            printf '%s   %s   %s%s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
-                "$(ui_text status "$state")" "${up_dur:+ $(ui_text muted "($up_dur)")}"
-            printf '  %-9s %s\n  %-9s %s -> %s\n' \
-                'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
-            dashboard_tunnel_activity "$device" "$result" "${ping_dir:+$ping_dir/$device.history}"
-            dashboard_live_throughput "$device" "$state"
-            dashboard_traffic "$device"
-            if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
-        )
+        if [[ $mode == REV-* ]]; then
+            card=$(
+                printf '%s   %s   %s%s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
+                    "$(ui_text status "$state")" "${up_dur:+ $(ui_text muted "($up_dur)")}"
+                if [[ $remote_address == Iran-Server ]]; then
+                    printf '  %-9s %s\n  %-9s %s\n  %-9s %s\n'                         'Listen' "$local_address" 'Ports' "${inside_local#Ports:}" 'Preset' "${inside_peer#Preset:}"
+                else
+                    printf '  %-9s %s\n  %-9s %s\n'                         'Server' "$remote_address" 'Preset' "${inside_peer#Preset:}"
+                fi
+            )
+        else
+            card=$(
+                printf '%s   %s   %s%s\n' "$(ui_text heading "#$label${name:+ $name}")" "$(ui_text mode "$mode")" \
+                    "$(ui_text status "$state")" "${up_dur:+ $(ui_text muted "($up_dur)")}"
+                printf '  %-9s %s\n  %-9s %s -> %s\n' \
+                    'Peer' "$remote_address" 'Tunnel IP' "$inside_local" "$inside_peer"
+                dashboard_tunnel_activity "$device" "$result" "${ping_dir:+$ping_dir/$device.history}"
+                dashboard_live_throughput "$device" "$state"
+                dashboard_traffic "$device"
+                if [[ -n $quota ]]; then printf '  %-9s %s\n' 'Limit' "$(ui_text status "$quota")"; fi
+            )
+        fi
         if [[ -z $left_card ]]; then
             left_card=$card
         else
@@ -5131,7 +5729,6 @@ dashboard() {
         fi
     done
     if [[ -n $left_card ]]; then print_dashboard_cards "$columns" "$left_card" ''; fi
-    dashboard_backpack_tunnels
 }
 
 next_peer_number() {
@@ -6041,373 +6638,6 @@ fix_ip_change() (
 )
 
 
-backpack_bin_path() {
-    if [[ -x $backpack_bin ]]; then
-        printf '%s\n' "$backpack_bin"
-        return 0
-    fi
-    command -v backpack 2>/dev/null || return 1
-}
-
-backpack_installed() {
-    backpack_bin_path >/dev/null 2>&1
-}
-
-backpack_install() (
-    local with_helpers=false installer=''
-    if [[ ${1-} == --helpers ]]; then with_helpers=true; fi
-    (( EUID == 0 )) || die 'Run this command with sudo to install or update BackPack.'
-    command -v curl >/dev/null || die 'Install curl to download BackPack.'
-    installer=$(mktemp /tmp/backpack-install.XXXXXX.sh) || die 'Could not stage the BackPack installer.'
-    trap 'rm -f -- "$installer"' EXIT
-    printf '\nDownloading official BackPack installer (AminMGMT/BackPack)...\n'
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-        --connect-timeout 15 --max-time 60 --output "$installer" "$backpack_install_url" ||
-        die 'Could not download BackPack installer. Check GitHub connectivity or install offline in /root/BackPack.'
-    "$BASH" -n "$installer" || die 'Downloaded BackPack installer failed Bash syntax check.'
-    if [[ $with_helpers == true ]]; then
-        printf 'Installing BackPack engine + HTTPS helpers (naive, xray)...\n'
-        BP_HELPERS=naive,xray "$BASH" "$installer" </dev/null || die 'BackPack installation failed.'
-    else
-        printf 'Installing BackPack engine...\n'
-        "$BASH" "$installer" </dev/null || die 'BackPack installation failed.'
-    fi
-    backpack_installed || die 'BackPack installer finished, but the backpack binary was not found.'
-    printf 'BackPack ready: %s\n' "$("$(backpack_bin_path)" version 2>/dev/null || printf 'installed')"
-)
-
-backpack_ensure_installed() {
-    if backpack_installed; then
-        return 0
-    fi
-    if [[ ! -t 0 ]]; then
-        die 'BackPack is not installed. Run: sudo bash gre-tunnel.sh backpack install'
-    fi
-    local answer
-    printf '\nBackPack engine is not installed yet (/usr/local/bin/backpack).\n'
-    printf 'Installing it unlocks all BackPack tunnels & settings:\n'
-    printf '  - Reverse: TCP, TCP Mux, Stealth, PCK, UDP, KCP+FEC, QUIC, WS/WSS, HTTPS (Native/XHTTP/Vision), ICMP/Spoof\n'
-    printf '  - Direct L3: Noise/xDi, Direct PCK, IP Spoofing, MASQUE, Kernel GRE/FOU/GUE\n'
-    printf '  - AmneziaWG (awg), Presets (Balance/Turbo/Aggressive/Throughput), Web Panel, Health Check, Setup Links\n'
-    read -r -p 'Install BackPack engine now? [Y/n] ' answer || return 1
-    [[ -z $answer || ${answer,,} == y || ${answer,,} == yes ]] || return 1
-    backpack_install
-}
-
-backpack_list_names() {
-    local file name
-    [[ -d $backpack_config_dir ]] || return 0
-    for file in "$backpack_config_dir"/*.toml; do
-        [[ -f $file ]] || continue
-        name=${file##*/}
-        name=${name%.toml}
-        [[ -n $name ]] && printf '%s\n' "$name"
-    done | sort
-}
-
-backpack_toml_meta() {
-    # Parses role and transport/carrier from /etc/backpack/<name>.toml
-    local file=$1
-    awk '
-        BEGIN { section=""; role="Tunnel"; tr="unknown" }
-        /^[[:space:]]*\[/ {
-            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "")
-            section = tolower($0)
-            if (section == "server") role = "Iran"
-            else if (section == "client") role = "Kharej"
-            else if (section == "l3") role = "Direct-L3"
-            else if (section == "awg") { role = "AmneziaWG"; tr = "awg" }
-            else if (section == "kernel") role = "Kernel"
-            next
-        }
-        /^[[:space:]]*(transport|carrier|method)[[:space:]]*=/ {
-            val = $0
-            sub(/^[^=]*=[[:space:]]*/, "", val)
-            sub(/[[:space:]]*#.*/, "", val)
-            gsub(/^["'\'']|["'\''][[:space:]]*$/, "", val)
-            if (val != "") tr = val
-        }
-        /^[[:space:]]*role[[:space:]]*=/ && (section == "l3" || section == "kernel") {
-            val = $0
-            sub(/^[^=]*=[[:space:]]*/, "", val)
-            sub(/[[:space:]]*#.*/, "", val)
-            gsub(/^["'\'']|["'\''][[:space:]]*$/, "", val)
-            if (val != "") role = val
-        }
-        END { printf "%s %s\n", role, tr }
-    ' "$file" 2>/dev/null
-}
-
-dashboard_backpack_tunnels() {
-    local -a bp_names=()
-    local name meta role tr svc state_raw state_lbl up_cnt=0 total
-    mapfile -t bp_names < <(backpack_list_names)
-    total=${#bp_names[@]}
-    (( total > 0 )) || return 0
-    for name in "${bp_names[@]}"; do
-        svc="backpack-${name}.service"
-        if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$svc" 2>/dev/null; then
-            ((up_cnt += 1))
-        fi
-    done
-    printf '\n%s  %s\n' "$(ui_text heading 'BACKPACK TUNNELS')" \
-        "$(ui_text muted "$total total ($up_cnt active)")"
-    for name in "${bp_names[@]}"; do
-        svc="backpack-${name}.service"
-        meta=$(backpack_toml_meta "$backpack_config_dir/$name.toml")
-        read -r role tr <<< "${meta:-Tunnel unknown}"
-        if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$svc" 2>/dev/null; then
-            state_lbl=$(ui_text status 'Active')
-        else
-            state_lbl=$(ui_text status 'Link down')
-        fi
-        printf '  %-18s %-11s %-10s %s\n' \
-            "$(ui_text heading "$name")" \
-            "$(ui_text mode "${tr^^}")" \
-            "$(ui_text muted "($role)")" \
-            "$state_lbl"
-    done
-}
-
-backpack_pick_tunnel() {
-    local prompt=$1
-    local -a names=() labels=()
-    local name meta role tr svc st ui_selected_index=0
-    mapfile -t names < <(backpack_list_names)
-    if (( ${#names[@]} == 0 )); then
-        printf '\nNo BackPack tunnels configured yet. Choose "1  Open BackPack Full Menu" to create one.\n'
-        return 1
-    fi
-    for name in "${names[@]}"; do
-        svc="backpack-${name}.service"
-        meta=$(backpack_toml_meta "$backpack_config_dir/$name.toml")
-        read -r role tr <<< "${meta:-Tunnel unknown}"
-        st='Stopped'
-        if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$svc" 2>/dev/null; then
-            st='Active'
-        fi
-        labels+=("$(printf '%-18s [%-10s | %-9s | %s]' "$name" "${tr^^}" "$role" "$st")")
-    done
-    ui_arrow_select "$prompt" 0 "${labels[@]}" || return 1
-    backpack_picked=${names[ui_selected_index]}
-}
-
-backpack_service_ctl() {
-    local action=$1 name=${2-} svc
-    (( EUID == 0 )) || die 'Run this command with sudo to manage BackPack tunnel services.'
-    require_systemd
-    if [[ -z $name ]]; then
-        local backpack_picked=''
-        backpack_pick_tunnel "Select BackPack tunnel to $action" || return 0
-        name=$backpack_picked
-    fi
-    svc="backpack-${name}.service"
-    case $action in
-        start|stop|restart)
-            systemctl "$action" "$svc" && printf 'BackPack tunnel %s: %s OK.\n' "$name" "$action"
-            ;;
-        logs)
-            journalctl -u "$svc" -n 40 --no-pager
-            ;;
-        *) die "Unknown BackPack service action: $action" ;;
-    esac
-}
-
-backpack_apply_link() {
-    (( EUID == 0 )) || die 'Run this command with sudo to apply a BackPack setup link.'
-    backpack_ensure_installed || return 1
-    local bp link=${1-} name='' host='' source_ip=''
-    local -a extra=()
-    bp=$(backpack_bin_path) || die 'BackPack binary not found.'
-    if [[ -z $link ]]; then
-        [[ -t 0 ]] || die 'Usage: sudo bash gre-tunnel.sh backpack apply-link "backpack://..."'
-        read -r -p 'Paste BackPack setup link (backpack://...): ' link || return 0
-        [[ -n $link ]] || return 0
-        read -r -p 'Tunnel name (Enter for default): ' name || return 0
-        read -r -p 'Override remote host/IP (Enter to keep link value): ' host || return 0
-        read -r -p 'Override local source IP (Enter to auto-detect): ' source_ip || return 0
-    fi
-    [[ -n $name ]] && extra+=(--name "$name")
-    [[ -n $host ]] && extra+=(--host "$host")
-    [[ -n $source_ip ]] && extra+=(--source "$source_ip")
-    "$bp" link apply "${extra[@]}" "$link"
-}
-
-backpack_menu() {
-    [[ -t 0 ]] || die 'Open the BackPack menu in a terminal or pass a subcommand. See --help.'
-    local choice ui_selected_key='' bp ver_str='' status_str=''
-    local -a bp_names=()
-    while true; do
-        mapfile -t bp_names < <(backpack_list_names)
-        if backpack_installed; then
-            bp=$(backpack_bin_path)
-            ver_str=$("$bp" version 2>/dev/null | head -n 1 || printf 'installed')
-            status_str="$(ui_text good "Installed ($ver_str)")  |  ${#bp_names[@]} tunnel(s)"
-        else
-            status_str="$(ui_text down 'Not installed')  (auto-installs on first launch)"
-        fi
-        printf '\n%s\n' "$(ui_text heading 'BackPack Tunnels  /  All Transports & Settings')"
-        printf '  Engine : %s\n' "$status_str"
-        printf '  Modes  : Reverse (TCP/Mux/Stealth/PCK/UDP/KCP+FEC/QUIC/WS/WSS/HTTPS/ICMP/Exp)\n'
-        printf '           Direct L3 (Noise/xDi/PCK/Spoof/MASQUE/GRE) | AmneziaWG | Web Panel\n'
-        ui_menu_select 'BackPack options' \
-            '1:Open BackPack Full Menu (create/edit all tunnels, presets & settings)' \
-            '2:Apply BackPack setup link (backpack://...)' \
-            '3:List BackPack tunnels & status' \
-            '4:Start / Stop / Restart a BackPack tunnel' \
-            '5:View BackPack tunnel logs' \
-            '6:High-concurrency port tuning (apply / restore)' \
-            '7:Built-in proxy (SOCKS5 / HTTP status & setup)' \
-            '8:Install / Update BackPack engine (standard or +HTTPS helpers)' \
-            '0:Back' || return 0
-        choice=$ui_selected_key
-        case $choice in
-            0|'') return 0 ;;
-            1)
-                if backpack_ensure_installed; then
-                    bp=$(backpack_bin_path)
-                    "$bp" || true
-                    ui_tty_restore
-                fi
-                ;;
-            2)
-                backpack_apply_link || true
-                read -r -p 'Press Enter to continue... ' _ || return 0
-                ;;
-            3)
-                if backpack_installed; then
-                    bp=$(backpack_bin_path)
-                    printf '\n'
-                    "$bp" tunnel list || true
-                else
-                    printf '\nBackPack is not installed yet.\n'
-                fi
-                read -r -p 'Press Enter to continue... ' _ || return 0
-                ;;
-            4)
-                local ctl_choice ui_selected_key=''
-                if ui_menu_select 'BackPack tunnel service action' \
-                    '1:Start tunnel' \
-                    '2:Stop tunnel' \
-                    '3:Restart tunnel' \
-                    '0:Back'; then
-                    ctl_choice=$ui_selected_key
-                    case $ctl_choice in
-                        1) backpack_service_ctl start || true ;;
-                        2) backpack_service_ctl stop || true ;;
-                        3) backpack_service_ctl restart || true ;;
-                    esac
-                    if [[ $ctl_choice == 1 || $ctl_choice == 2 || $ctl_choice == 3 ]]; then
-                        read -r -p 'Press Enter to continue... ' _ || return 0
-                    fi
-                fi
-                ;;
-            5)
-                backpack_service_ctl logs || true
-                read -r -p 'Press Enter to continue... ' _ || return 0
-                ;;
-            6)
-                if backpack_ensure_installed; then
-                    bp=$(backpack_bin_path)
-                    local hc_choice ui_selected_key=''
-                    if ui_menu_select 'High-concurrency port range tuning' \
-                        '1:Enable high-concurrency (10240-65535 + auto-reserve live ports)' \
-                        '2:Restore original port range' \
-                        '0:Back'; then
-                        hc_choice=$ui_selected_key
-                        case $hc_choice in
-                            1) "$bp" tune high-concurrency || true ;;
-                            2) "$bp" tune restore || true ;;
-                        esac
-                        if [[ $hc_choice == 1 || $hc_choice == 2 ]]; then
-                            read -r -p 'Press Enter to continue... ' _ || return 0
-                        fi
-                    fi
-                fi
-                ;;
-            7)
-                if backpack_ensure_installed; then
-                    bp=$(backpack_bin_path)
-                    local px_choice ptype pport ui_selected_key=''
-                    printf '\nCurrent proxy status:\n'
-                    "$bp" proxy status || true
-                    if ui_menu_select 'BackPack built-in proxy' \
-                        '1:Enable SOCKS5 proxy' \
-                        '2:Enable HTTP proxy' \
-                        '3:Disable proxy' \
-                        '0:Back'; then
-                        px_choice=$ui_selected_key
-                        case $px_choice in
-                            1|2)
-                                if [[ $px_choice == 1 ]]; then ptype=socks5; else ptype=http; fi
-                                read -r -p "Local proxy port [1080]: " pport || continue
-                                "$bp" proxy enable "$ptype" "${pport:-1080}" || true
-                                ;;
-                            3) "$bp" proxy disable || true ;;
-                        esac
-                        if [[ $px_choice == 1 || $px_choice == 2 || $px_choice == 3 ]]; then
-                            read -r -p 'Press Enter to continue... ' _ || return 0
-                        fi
-                    fi
-                fi
-                ;;
-            8)
-                local inst_choice ui_selected_key=''
-                if ui_menu_select 'Install / Update BackPack' \
-                    '1:Standard install / update (all core + L3 + AmneziaWG tunnels)' \
-                    '2:Full install / update + HTTPS helpers (NaiveProxy, sing-box, Xray)' \
-                    '0:Back'; then
-                    inst_choice=$ui_selected_key
-                    case $inst_choice in
-                        1) backpack_install || true ;;
-                        2) backpack_install --helpers || true ;;
-                    esac
-                    if [[ $inst_choice == 1 || $inst_choice == 2 ]]; then
-                        read -r -p 'Press Enter to continue... ' _ || return 0
-                    fi
-                fi
-                ;;
-        esac
-    done
-}
-
-backpack_command() {
-    local sub=${1:-menu}
-    shift || true
-    case $sub in
-        menu) backpack_menu ;;
-        open)
-            backpack_ensure_installed || return 1
-            "$(backpack_bin_path)" "$@"
-            ;;
-        install) backpack_install ;;
-        install-helpers) backpack_install --helpers ;;
-        list)
-            backpack_ensure_installed || return 1
-            "$(backpack_bin_path)" tunnel list "$@"
-            ;;
-        status)
-            backpack_ensure_installed || return 1
-            "$(backpack_bin_path)" tunnel status "$@"
-            ;;
-        apply-link) backpack_apply_link "$@" ;;
-        start|stop|restart|logs) backpack_service_ctl "$sub" "${1-}" ;;
-        tune-hc)
-            backpack_ensure_installed || return 1
-            "$(backpack_bin_path)" tune high-concurrency "$@"
-            ;;
-        tune-restore)
-            backpack_ensure_installed || return 1
-            "$(backpack_bin_path)" tune restore "$@"
-            ;;
-        raw)
-            backpack_ensure_installed || return 1
-            "$(backpack_bin_path)" "$@"
-            ;;
-        *) die 'Usage: backpack [menu|open|install|install-helpers|list|status|apply-link|start|stop|restart|logs|tune-hc|tune-restore|raw ...]' ;;
-    esac
-}
-
 cleanup_dashboard() {
     if [[ -n $network_job ]]; then wait "$network_job" 2>/dev/null || true; fi
     if [[ -n $traffic_job ]]; then wait "$traffic_job" 2>/dev/null || true; fi
@@ -6426,7 +6656,7 @@ dashboard_menu() (
     local choice number suggested action result network_info='' network_job='' notice='' ui_color='' ping_dir='' pending=''
     local dashboard_refresh=10 frame refresh_started remaining redraw=false columns traffic_job='' defaults_job=''
     local action_idx=0 ui_selected_key='' key='' seq='' idx match_idx act_count
-    local -a action_keys=(1 2 3 4 5 6 7 8 9 M 0)
+    local -a action_keys=(1 2 3 4 5 6 7 8 M 0)
     local -a action_labels=(
         'Add on Kharej'
         'Add on Iran'
@@ -6436,7 +6666,6 @@ dashboard_menu() (
         'Update script'
         'Optimize server'
         'Benchmark all protocols'
-        'BackPack tunnels (all protocols & settings)'
         'More actions'
         'Exit'
     )
@@ -6483,7 +6712,7 @@ dashboard_menu() (
         frame=$(dashboard "$network_info" "$columns" "${tunnels[@]}")
         if [[ $redraw == true ]]; then printf '\e[H\e[2J'; fi
         printf '%s\n' "$frame"
-        printf '\n%s %s\n' "$(ui_text heading Actions)" "$(ui_text muted '(Up/Down + Enter | type 1-9 / M / 0 | R: Refresh | Q: Exit)')"
+        printf '\n%s %s\n' "$(ui_text heading Actions)" "$(ui_text muted '(Up/Down + Enter | type 1-8 / M / 0 | R: Refresh | Q: Exit)')"
         if [[ $redraw == true ]]; then
             for ((idx=0; idx<act_count; idx++)); do
                 if (( idx == action_idx )); then
@@ -6621,7 +6850,6 @@ dashboard_menu() (
             6) choice=update-script ;;
             7) choice=optimize-server ;;
             8) choice=bench-protocols ;;
-            9) choice=backpack ;;
             m)
                 if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '10:Benchmark all protocols'                     '0:Back'; then
                     continue
@@ -6692,7 +6920,7 @@ dashboard_menu() (
                     *) continue ;;
                 esac
                 ;;
-            benchmark|cf-warp|media-ip-check|bench-protocols|backpack) args=("$choice") ;;
+            benchmark|cf-warp|media-ip-check|bench-protocols) args=("$choice") ;;
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             ipv6) args=(ipv6-menu) ;;
@@ -6719,7 +6947,7 @@ dashboard_menu() (
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != bench-protocols && $choice != backpack ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != bench-protocols ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -6769,7 +6997,7 @@ dashboard_menu() (
         if (( result != 0 )); then
             printf '\nAction failed (exit %s). See the output above.\n' "$result"
         fi
-        if [[ ( $choice != ports && $choice != backpack ) || $result != 0 ]]; then
+        if [[ $choice != ports || $result != 0 ]]; then
             read -r -p 'Press Enter to return to the dashboard. ' action || return 0
         fi
         if [[ $choice == update-script && $result == 0 ]]; then
@@ -6803,7 +7031,7 @@ case ${1-} in
     test) test_tunnel ;;
     jitter-test) jitter_test ;;
     bench-protocols) shift; bench_protocols "$@" ;;
-    backpack) shift; backpack_command "$@" ;;
+    reverse-install) shift; reverse_install_service "$@" ;;
     speed-listen) speed_test listen ;;
     speed-test) speed_test "${2-send}" "${3-}" ;;
     mtu-test) test_mtu ;;
