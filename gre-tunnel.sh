@@ -59,7 +59,7 @@ Usage:
   bash gre-tunnel.sh status
   bash gre-tunnel.sh test
   bash gre-tunnel.sh jitter-test
-  sudo bash gre-tunnel.sh bench-protocols [--peer-side] [ROLE LOCAL_EP PEER_EP]
+  sudo bash gre-tunnel.sh bench-protocols [--peer-side] [--suite kernel|reverse|both] [ROLE LOCAL_EP PEER_EP]
   sudo bash gre-tunnel.sh reverse-install ROLE TRANSPORT ENDPOINT TUNNEL_PORT TOKEN [PRESET [UDP_FWD [PORTS [EXTRA]]]]
   sudo bash gre-tunnel.sh speed-listen
   sudo bash gre-tunnel.sh speed-test [send|receive|bidir] [STREAMS]
@@ -653,6 +653,10 @@ relax_rp_filter_for() {
 
 bench_proto_cleanup() {
     local dev pid fentry fport flocal
+    if [[ -n ${bench_rev_pid:-} ]]; then
+        kill "$bench_rev_pid" 2>/dev/null || true
+        wait "$bench_rev_pid" 2>/dev/null || true
+    fi
     for pid in "${bench_pids[@]:-}"; do
         [[ -n $pid ]] && kill "$pid" 2>/dev/null || true
     done
@@ -672,7 +676,106 @@ bench_proto_cleanup() {
             ip fou del port "$fport" local "$flocal" 2>/dev/null || true
         fi
     done
+    if [[ -n ${bench_tmp:-} && -d $bench_tmp ]]; then
+        rm -rf -- "$bench_tmp" 2>/dev/null || true
+    fi
     ui_tty_restore
+}
+
+bench_rev_ports_for() {
+    # Sets bench_rev_ctrl bench_rev_fwd bench_rev_echo for a reverse transport
+    case ${1,,} in
+        tcp)     bench_rev_ctrl=5311; bench_rev_fwd=5411; bench_rev_echo=5461 ;;
+        tcpmux)  bench_rev_ctrl=5312; bench_rev_fwd=5412; bench_rev_echo=5462 ;;
+        stealth) bench_rev_ctrl=5313; bench_rev_fwd=5413; bench_rev_echo=5463 ;;
+        pck)     bench_rev_ctrl=5314; bench_rev_fwd=5414; bench_rev_echo=5464 ;;
+        udp)     bench_rev_ctrl=5315; bench_rev_fwd=5415; bench_rev_echo=5465 ;;
+        kcp)     bench_rev_ctrl=5316; bench_rev_fwd=5416; bench_rev_echo=5466 ;;
+        quic)    bench_rev_ctrl=5317; bench_rev_fwd=5417; bench_rev_echo=5467 ;;
+        ws)      bench_rev_ctrl=5318; bench_rev_fwd=5418; bench_rev_echo=5468 ;;
+        wsmux)   bench_rev_ctrl=5319; bench_rev_fwd=5419; bench_rev_echo=5469 ;;
+        wss)     bench_rev_ctrl=5320; bench_rev_fwd=5420; bench_rev_echo=5470 ;;
+        wssmux)  bench_rev_ctrl=5321; bench_rev_fwd=5421; bench_rev_echo=5471 ;;
+        *) return 1 ;;
+    esac
+}
+
+bench_rev_start_echo_server() {
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 -c '
+import socket, threading
+def handle(c):
+    try:
+        while True:
+            d = c.recv(64)
+            if not d: break
+            c.sendall(d)
+    except Exception:
+        pass
+    finally:
+        try: c.close()
+        except Exception: pass
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 5298))
+s.listen(64)
+while True:
+    c, _ = s.accept()
+    threading.Thread(target=handle, args=(c,), daemon=True).start()
+' </dev/null >/dev/null 2>&1 &
+    bench_pids+=($!)
+    return 0
+}
+
+bench_rev_tcp_probe() {
+    # Probes end-to-end RTT, jitter (mdev), and loss through a forwarded echo port.
+    # Prints: "<avg_ms> <jitter_ms> <loss_pct>" or returns 1 if unreachable.
+    local port=$1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "$port" <<'PY'
+import sys, socket, time, math
+port = int(sys.argv[1])
+rtts = []
+total = 10
+s = None
+deadline = time.monotonic() + 5.0
+while time.monotonic() < deadline:
+    try:
+        c = socket.create_connection(("127.0.0.1", port), timeout=1.2)
+        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        c.settimeout(1.5)
+        c.sendall(b"P\n")
+        resp = c.recv(8)
+        if resp:
+            s = c
+            break
+        c.close()
+    except Exception:
+        time.sleep(0.3)
+if s is None:
+    sys.exit(1)
+for _ in range(total):
+    try:
+        t0 = time.monotonic()
+        s.sendall(b"PING\n")
+        data = s.recv(16)
+        if data:
+            rtts.append((time.monotonic() - t0) * 1000.0)
+    except Exception:
+        pass
+    time.sleep(0.12)
+try:
+    s.close()
+except Exception:
+    pass
+if not rtts:
+    sys.exit(1)
+avg = sum(rtts) / len(rtts)
+var = sum((x - avg) ** 2 for x in rtts) / len(rtts)
+mdev = math.sqrt(var)
+loss = (total - len(rtts)) * 100.0 / total
+print(f"{avg:.3f} {mdev:.3f} {loss:g}")
+PY
 }
 
 bench_proto_setup_one() {
@@ -906,9 +1009,9 @@ bench_render_results() {
     done
 
     printf '\n  %s\n' "$(ui_text heading "+-- Protocol Benchmark Dashboard (${local_ep} <-> ${remote_ep}) --")"
-    printf '  %s  %-3s %-9s %-8s %-10s %-10s %-7s %-11s %-11s %-10s %s\n' \
+    printf '  %s  %-3s %-11s %-8s %-10s %-10s %-7s %-11s %-11s %-10s %s\n' \
         "$edge" '#' 'Protocol' 'Status' 'Ping' 'Jitter' 'Loss' 'Download' 'Upload' 'Speed' 'Score'
-    printf '  %s  %s\n' "$edge" '--- --------- -------- ---------- ---------- ------- ----------- ----------- ---------- --------'
+    printf '  %s  %s\n' "$edge" '--- ----------- -------- ---------- ---------- ------- ----------- ----------- ---------- --------'
 
     for idx in "${order[@]}"; do
         ((rank += 1))
@@ -955,7 +1058,7 @@ bench_render_results() {
 
         printf '  %s  %-3s %s %s %-10s %-10s %s %-11s %-11s [%s] %s%s\n' \
             "$edge" "#$rank" \
-            "$(bench_pad_colored mode "${res_proto[idx]}" 9)" \
+            "$(bench_pad_colored mode "${res_proto[idx]}" 11)" \
             "$(bench_pad_colored "$st_style" "${res_status[idx]}" 8)" \
             "${res_ping[idx]}" "${res_jit[idx]}" \
             "$(bench_pad_colored "$loss_style" "${res_loss[idx]}" 7)" \
@@ -1000,30 +1103,44 @@ bench_render_results() {
     printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
 
     # Ready-to-use setup commands card
-    cmd_this="sudo bash gre-tunnel.sh${peer_flag} install ${role} ${local_ep} ${remote_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
-    cmd_peer="sudo bash gre-tunnel.sh${peer_flag} install ${peer_role} ${remote_ep} ${local_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
-
     printf '\n  %s\n' "$(ui_text heading "+-- Setup Commands for ${res_proto[best_idx]} -------------------------------------")"
-    if [[ -n $current_type ]]; then
-        local cur_flag=''
-        if [[ $peer_number != legacy ]]; then cur_flag=" --peer $peer_number"; fi
-        if [[ ${current_type,,} == "$win_proto" ]]; then
-            printf '  %s  %s\n' "$edge" "$(ui_text good "Tunnel #$peer_number is already using the best protocol (${res_proto[best_idx]}).")"
-        else
-            sw_this="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
-            sw_peer="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
-            printf '  %s  %s\n' "$edge" "$(ui_text heading "Option A — Switch existing tunnel #$peer_number (${current_type^^} -> ${res_proto[best_idx]}):")"
-            printf '  %s    This server : %s\n' "$edge" "$(ui_text good "$sw_this")"
-            printf '  %s    Peer server : %s\n' "$edge" "$(ui_text good "$sw_peer")"
-            printf '  %s\n' "$edge"
+    if [[ ${res_proto[best_idx]} == REV-* ]]; then
+        local rev_tr=${win_proto#rev-} rev_tok iran_ep
+        if [[ $rev_tr == 'kcp+fec' ]]; then rev_tr=kcp; fi
+        rev_tok=$(generate_ipsec_psk)
+        if [[ $role == b ]]; then iran_ep=$local_ep; else iran_ep=$remote_ep; fi
+        local cmd_iran="sudo bash gre-tunnel.sh${peer_flag} reverse-install b ${rev_tr} ${iran_ep} 443 ${rev_tok} turbo true 8443"
+        local cmd_kharej="sudo bash gre-tunnel.sh${peer_flag} reverse-install a ${rev_tr} ${iran_ep} 443 ${rev_tok} turbo true none"
+        printf '  %s  %s\n' "$edge" "$(ui_text heading "Create Reverse ${rev_tr^^} tunnel${next_num:+ #$next_num} (adjust port 443 & forwarded ports as needed):")"
+        printf '  %s    Iran server (Role B — Listener):\n' "$edge"
+        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_iran")"
+        printf '  %s    Kharej server (Role A — Client):\n' "$edge"
+        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_kharej")"
+        printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
+    else
+        cmd_this="sudo bash gre-tunnel.sh${peer_flag} install ${role} ${local_ep} ${remote_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
+        cmd_peer="sudo bash gre-tunnel.sh${peer_flag} install ${peer_role} ${remote_ep} ${local_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
+        if [[ -n $current_type ]]; then
+            local cur_flag=''
+            if [[ $peer_number != legacy ]]; then cur_flag=" --peer $peer_number"; fi
+            if [[ ${current_type,,} == "$win_proto" ]]; then
+                printf '  %s  %s\n' "$edge" "$(ui_text good "Tunnel #$peer_number is already using the best protocol (${res_proto[best_idx]}).")"
+            else
+                sw_this="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
+                sw_peer="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
+                printf '  %s  %s\n' "$edge" "$(ui_text heading "Option A — Switch existing tunnel #$peer_number (${current_type^^} -> ${res_proto[best_idx]}):")"
+                printf '  %s    This server : %s\n' "$edge" "$(ui_text good "$sw_this")"
+                printf '  %s    Peer server : %s\n' "$edge" "$(ui_text good "$sw_peer")"
+                printf '  %s\n' "$edge"
+            fi
         fi
+        printf '  %s  %s\n' "$edge" "$(ui_text heading "Create new tunnel${next_num:+ #$next_num} (${cmd_a} <-> ${cmd_b}):")"
+        printf '  %s    This server (%s):\n' "$edge" "$local_role_name"
+        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_this")"
+        printf '  %s    Peer server (%s):\n' "$edge" "$peer_role_name"
+        printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_peer")"
+        printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
     fi
-    printf '  %s  %s\n' "$edge" "$(ui_text heading "Create new tunnel${next_num:+ #$next_num} (${cmd_a} <-> ${cmd_b}):")"
-    printf '  %s    This server (%s):\n' "$edge" "$local_role_name"
-    printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_this")"
-    printf '  %s    Peer server (%s):\n' "$edge" "$peer_role_name"
-    printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_peer")"
-    printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
 }
 
 bench_protocols() (
@@ -1031,26 +1148,40 @@ bench_protocols() (
     command -v ping >/dev/null || die 'Install iputils-ping to run the protocol benchmark.'
     ensure_iperf3
 
-    local peer_side=false role='' local_ep='' remote_ep='' peer_role=''
+    local peer_side=false suite='' role='' local_ep='' remote_ep='' peer_role=''
     local family underlay peer_route device_pattern='[[:space:]]dev[[:space:]]+([^[:space:]]+)'
     local ui_color='' ui_selected_index=0
     local saved_role='' saved_local='' saved_remote='' saved_a='' saved_b='' saved_mtu='' saved_type='' saved_vni='' saved_port='' saved_a6='' saved_b6='' saved_ipsec=''
     local -a bench_created_devs=() bench_pids=() bench_fou_ports=()
-    local -a protos=(gre xgre fou-gre gue-ipip vxlan ipip sit erspan)
+    local -a kernel_protos=(gre xgre fou-gre gue-ipip vxlan ipip sit erspan)
+    local -a rev_protos=(tcp tcpmux stealth pck udp kcp quic ws wsmux wss wssmux)
     local proto bench_dev='' bench_local_ip='' bench_peer_ip='' bench_port='' bench_err=''
+    local bench_tmp='' bench_rev_pid='' bench_rev_token='gre-bench-token-2026-v1'
+    local bench_rev_ctrl='' bench_rev_fwd='' bench_rev_echo=''
 
     ui_tty_save
     ui_terminal_style
-    if [[ ${1-} == --peer-side ]]; then
-        peer_side=true
-        shift
+    while (( $# > 0 )); do
+        case $1 in
+            --peer-side) peer_side=true; shift ;;
+            --suite)
+                (( $# >= 2 )) || die 'Use --suite kernel, --suite reverse, or --suite both.'
+                suite=${2,,}
+                shift 2
+                ;;
+            *) break ;;
+        esac
+    done
+    if [[ -n $suite && $suite != kernel && $suite != reverse && $suite != both ]]; then
+        die 'Use --suite kernel, --suite reverse, or --suite both.'
     fi
+
     if (( $# >= 3 )); then
         role=$1 local_ep=$2 remote_ep=$3
     elif read_saved_tunnel "$unit_file"; then
         role=$saved_role local_ep=$saved_local remote_ep=$saved_remote
     else
-        [[ -t 0 ]] || die 'Usage: sudo bash gre-tunnel.sh bench-protocols [--peer-side] ROLE LOCAL_EP PEER_EP'
+        [[ -t 0 ]] || die 'Usage: sudo bash gre-tunnel.sh bench-protocols [--peer-side] [--suite kernel|reverse|both] ROLE LOCAL_EP PEER_EP'
         if ! ui_arrow_select 'Select this server role for protocol benchmark' 0 'Kharej (Role A)' 'Iran (Role B)'; then
             return 0
         fi
@@ -1065,6 +1196,24 @@ bench_protocols() (
         fi
     fi
 
+    if [[ -z $suite ]]; then
+        if [[ $peer_side == false && -t 0 ]]; then
+            if ! ui_arrow_select 'Choose protocols to benchmark' 0 \
+                'Both    - Kernel (8) + Reverse (11) protocols [all 19]' \
+                'Kernel  - GRE, XGRE, FOU-GRE, GUE-IPIP, VXLAN, IPIP, SIT, ERSPAN' \
+                'Reverse - TCP, Mux, Stealth, PCK, UDP, KCP+FEC, QUIC, WS/WSMux, WSS/WSSMux'; then
+                return 0
+            fi
+            case $ui_selected_index in
+                0) suite=both ;;
+                1) suite=kernel ;;
+                2) suite=reverse ;;
+            esac
+        else
+            suite=kernel
+        fi
+    fi
+
     case ${role,,} in
         a|kharej) role=a; peer_role=b ;;
         b|iran)   role=b; peer_role=a ;;
@@ -1076,37 +1225,59 @@ bench_protocols() (
     [[ $peer_route =~ $device_pattern ]] || die 'Could not detect underlay interface.'
     underlay=${BASH_REMATCH[1]}
 
+    if [[ $suite == reverse || $suite == both ]]; then
+        ensure_reverse_engine
+    fi
+    bench_tmp=$(mktemp -d /tmp/gre-bench.XXXXXX) || die 'Could not create temporary benchmark directory.'
+
     trap bench_proto_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
     if [[ $peer_side == true ]]; then
-        printf '\n%s\n' "$(ui_text heading 'Protocol Benchmark Responder (Peer Side)')"
+        printf '\n%s\n' "$(ui_text heading "Protocol Benchmark Responder (Peer Side — Suite: ${suite^^})")"
         printf 'Setting up temporary test tunnels (%s <-> %s)...\n' "$local_ep" "$remote_ep"
         local ready_count=0
-        for proto in "${protos[@]}"; do
-            if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
-                local -a resp_bind=()
-                if iperf3 --help 2>&1 | grep -q -- '--bind-dev'; then resp_bind=(--bind-dev "$bench_dev"); fi
-                iperf3 -s -B "$bench_local_ip" "${resp_bind[@]}" -p "$bench_port" </dev/null >/dev/null 2>&1 &
+        if [[ $suite == kernel || $suite == both ]]; then
+            for proto in "${kernel_protos[@]}"; do
+                if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
+                    local -a resp_bind=()
+                    if iperf3 --help 2>&1 | grep -q -- '--bind-dev'; then resp_bind=(--bind-dev "$bench_dev"); fi
+                    iperf3 -s -B "$bench_local_ip" "${resp_bind[@]}" -p "$bench_port" </dev/null >/dev/null 2>&1 &
+                    bench_pids+=($!)
+                    printf '  %-11s %s  (%s:%s)\n' "${proto^^}" "$(ui_text good 'Ready')" "$bench_local_ip" "$bench_port"
+                    ((ready_count += 1))
+                else
+                    printf '  %-11s %s  (%s)\n' "${proto^^}" "$(ui_text down 'Skipped')" "$bench_err"
+                fi
+            done
+        fi
+        if [[ $suite == reverse || $suite == both ]]; then
+            iperf3 -s -B 127.0.0.1 -p 5299 </dev/null >/dev/null 2>&1 &
+            bench_pids+=($!)
+            bench_rev_start_echo_server || true
+            for proto in "${rev_protos[@]}"; do
+                bench_rev_ports_for "$proto" || continue
+                local cfile="$bench_tmp/rev-cli-$proto.toml"
+                reverse_write_toml "$cfile" a "$proto" "$remote_ep" "$bench_rev_ctrl" "$bench_rev_token" turbo false none none
+                sed -i 's/^retry_interval = .*/retry_interval = 1/' "$cfile" 2>/dev/null || true
+                "$reverse_engine_bin" -c "$cfile" </dev/null >/dev/null 2>&1 &
                 bench_pids+=($!)
-                printf '  %-7s %s  (%s:%s)\n' "${proto^^}" "$(ui_text good 'Ready')" "$bench_local_ip" "$bench_port"
+                printf '  %-11s %s  (-> %s:%s)\n' "$(reverse_transport_label "$proto")" "$(ui_text good 'Ready')" "$remote_ep" "$bench_rev_ctrl"
                 ((ready_count += 1))
-            else
-                printf '  %-7s %s  (%s)\n' "${proto^^}" "$(ui_text down 'Skipped')" "$bench_err"
-            fi
-        done
+            done
+        fi
         (( ready_count > 0 )) || die 'No benchmark protocols could be initialized.'
-        printf '\nResponder is active for up to 5 minutes. Press Enter or Ctrl+C when the test finishes.\n'
-        read -r -t 300 _ || true
+        printf '\nResponder is active for up to 10 minutes. Press Enter or Ctrl+C when the test finishes.\n'
+        read -r -t 600 _ || true
         printf 'Cleaning up temporary benchmark tunnels...\n'
         return 0
     fi
 
-    # Initiator side: print peer-preview style command first!
+    # Initiator side: print peer-preview style command first
     local peer_cmd
-    printf -v peer_cmd 'sudo bash gre-tunnel.sh bench-protocols --peer-side %s %q %q' "$peer_role" "$remote_ep" "$local_ep"
-    printf '\n%s\n' "$(ui_text heading 'All-Protocol Tunnel Benchmark (GRE / XGRE / FOU-GRE / GUE-IPIP / VXLAN / IPIP / SIT / ERSPAN)')"
+    printf -v peer_cmd 'sudo bash gre-tunnel.sh bench-protocols --peer-side --suite %s %s %q %q' "$suite" "$peer_role" "$remote_ep" "$local_ep"
+    printf '\n%s\n' "$(ui_text heading "All-Protocol Tunnel Benchmark (Suite: ${suite^^})")"
     printf '  Endpoints: %s <-> %s\n' "$local_ep" "$remote_ep"
     printf '\n  %s %s\n' "$(ui_text heading 'Step 1 — Run on the OTHER server')" "$(ui_text muted '(peer-preview):')"
     printf '  %s\n\n' "$(ui_text good "$peer_cmd")"
@@ -1119,56 +1290,118 @@ bench_protocols() (
     local loss_pat='([0-9]+(\.[0-9]+)?)%[[:space:]]+packet[[:space:]]+loss'
     local rtt_pat='=[[:space:]]*([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+)[[:space:]]*ms'
     local p_out p_loss p_avg p_jit dl_out ul_out dl_val ul_val sc i
+    local -a bench_omit=()
+    local iperf_help=''
+    iperf_help=$(iperf3 --help 2>&1) || iperf_help=''
+    if [[ $iperf_help == *--omit* || $iperf_help == *"-O,"* ]]; then
+        bench_omit=(-O 2)
+    fi
 
-    for proto in "${protos[@]}"; do
-        printf '\nTesting %s...\n' "$(ui_text mode "${proto^^}")"
-        if ! bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
-            printf '  Skipped: %s\n' "$bench_err"
-            res_proto+=("${proto^^}") res_status+=("Skipped") res_ping+=("-") res_jit+=("-") res_loss+=("-") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
-            continue
-        fi
-        # 1. Stability & latency test (15 packets, 0.2s interval = ~3s)
-        p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
-        p_out=$(LC_ALL=C timeout -k 1s 8s ping -n -q -4 -I "$bench_dev" -i 0.2 -c 15 -W 1 "$bench_peer_ip" 2>&1) || true
-        if [[ $p_out =~ $loss_pat ]]; then p_loss=${BASH_REMATCH[1]}; fi
-        if [[ $p_out =~ $rtt_pat ]]; then
-            p_avg=${BASH_REMATCH[2]}
-            p_jit=${BASH_REMATCH[4]}
-        fi
-        if [[ $p_avg == '-' ]]; then
-            printf '  No reply (blocked or peer responder not running)\n'
-            res_proto+=("${proto^^}") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
-            continue
-        fi
-        printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
+    # --- Part 1: Kernel tunnels ---
+    if [[ $suite == kernel || $suite == both ]]; then
+        for proto in "${kernel_protos[@]}"; do
+            printf '\nTesting %s...\n' "$(ui_text mode "${proto^^}")"
+            if ! bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
+                printf '  Skipped: %s\n' "$bench_err"
+                res_proto+=("${proto^^}") res_status+=("Skipped") res_ping+=("-") res_jit+=("-") res_loss+=("-") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
+                continue
+            fi
+            p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
+            p_out=$(LC_ALL=C timeout -k 1s 8s ping -n -q -4 -I "$bench_dev" -i 0.2 -c 15 -W 1 "$bench_peer_ip" 2>&1) || true
+            if [[ $p_out =~ $loss_pat ]]; then p_loss=${BASH_REMATCH[1]}; fi
+            if [[ $p_out =~ $rtt_pat ]]; then
+                p_avg=${BASH_REMATCH[2]}
+                p_jit=${BASH_REMATCH[4]}
+            fi
+            if [[ $p_avg == '-' ]]; then
+                printf '  No reply (blocked or peer responder not running)\n'
+                res_proto+=("${proto^^}") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
+                continue
+            fi
+            printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
 
-        # 2. Bidirectional speed test (32 parallel streams, 8 seconds each for max tunnel throughput)
-        local -a bench_omit=() bench_bind=()
-        local iperf_help=''
-        iperf_help=$(iperf3 --help 2>&1) || iperf_help=''
-        if [[ $iperf_help == *--omit* || $iperf_help == *"-O,"* ]]; then
-            bench_omit=(-O 2)
-        fi
-        if [[ $iperf_help == *--bind-dev* ]]; then
-            bench_bind=(--bind-dev "$bench_dev")
-        fi
-        dl_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m -R 2>&1) || dl_out=''
-        dl_val=$(speed_test_parse_mbps "$dl_out")
-        dl_val=${dl_val:-0}
-        ul_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m 2>&1) || ul_out=''
-        ul_val=$(speed_test_parse_mbps "$ul_out")
-        ul_val=${ul_val:-0}
-        printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
+            local -a bench_bind=()
+            if [[ $iperf_help == *--bind-dev* ]]; then
+                bench_bind=(--bind-dev "$bench_dev")
+            fi
+            dl_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m -R 2>&1) || dl_out=''
+            dl_val=$(speed_test_parse_mbps "$dl_out")
+            dl_val=${dl_val:-0}
+            ul_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m 2>&1) || ul_out=''
+            ul_val=$(speed_test_parse_mbps "$ul_out")
+            ul_val=${ul_val:-0}
+            printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
 
-        sc=$(bench_score_protocol "$p_loss" "$p_avg" "$p_jit" "$dl_val" "$ul_val")
-        res_proto+=("${proto^^}") res_status+=("OK") res_ping+=("${p_avg} ms") res_jit+=("${p_jit} ms") res_loss+=("${p_loss}%") res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
-        if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
-            best_score=$sc
-            best_idx=$(( ${#res_proto[@]} - 1 ))
-        fi
-    done
+            sc=$(bench_score_protocol "$p_loss" "$p_avg" "$p_jit" "$dl_val" "$ul_val")
+            res_proto+=("${proto^^}") res_status+=("OK") res_ping+=("${p_avg} ms") res_jit+=("${p_jit} ms") res_loss+=("${p_loss}%") res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
+            if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
+                best_score=$sc
+                best_idx=$(( ${#res_proto[@]} - 1 ))
+            fi
+        done
+    fi
 
-    bench_render_results "$role" "$peer_role" "$local_ep" "$remote_ep" "${saved_type:-}" 
+    # --- Part 2: Reverse transports ---
+    if [[ $suite == reverse || $suite == both ]]; then
+        if ufw_is_active; then
+            ufw allow in proto tcp from "$remote_ep" to any port 5311:5321 comment 'gre-tunnel-bench' >/dev/null 2>&1 || true
+            ufw allow in proto udp from "$remote_ep" to any port 5311:5321 comment 'gre-tunnel-bench' >/dev/null 2>&1 || true
+        fi
+        for proto in "${rev_protos[@]}"; do
+            local rlabel
+            rlabel=$(reverse_transport_label "$proto")
+            printf '\nTesting %s...\n' "$(ui_text mode "$rlabel")"
+            bench_rev_ports_for "$proto" || continue
+            local sfile="$bench_tmp/rev-srv-$proto.toml"
+            local fports="127.0.0.1:${bench_rev_fwd}=127.0.0.1:5299,127.0.0.1:${bench_rev_echo}=127.0.0.1:5298"
+            reverse_write_toml "$sfile" b "$proto" 0.0.0.0 "$bench_rev_ctrl" "$bench_rev_token" turbo false "$fports" none
+            "$reverse_engine_bin" -c "$sfile" </dev/null >/dev/null 2>&1 &
+            bench_rev_pid=$!
+
+            p_loss='100' p_avg='-' p_jit='-' dl_val='0' ul_val='0'
+            local probe_ok=false probe_out=''
+            if probe_out=$(bench_rev_tcp_probe "$bench_rev_echo"); then
+                read -r p_avg p_jit p_loss <<< "$probe_out"
+                probe_ok=true
+                printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
+            else
+                sleep 1.5
+            fi
+
+            dl_out=$(timeout -k 2 18 iperf3 -c 127.0.0.1 -p "$bench_rev_fwd" --connect-timeout 2500 -P 16 "${bench_omit[@]}" -t 6 -f m -R 2>&1) || dl_out=''
+            dl_val=$(speed_test_parse_mbps "$dl_out")
+            dl_val=${dl_val:-0}
+            ul_out=$(timeout -k 2 18 iperf3 -c 127.0.0.1 -p "$bench_rev_fwd" --connect-timeout 2500 -P 16 "${bench_omit[@]}" -t 6 -f m 2>&1) || ul_out=''
+            ul_val=$(speed_test_parse_mbps "$ul_out")
+            ul_val=${ul_val:-0}
+
+            kill "$bench_rev_pid" 2>/dev/null || true
+            wait "$bench_rev_pid" 2>/dev/null || true
+            bench_rev_pid=''
+
+            if [[ $probe_ok == false && $dl_val == 0 && $ul_val == 0 ]]; then
+                printf '  No reply (blocked or peer responder not running)\n'
+                res_proto+=("$rlabel") res_status+=("Blocked") res_ping+=("-") res_jit+=("-") res_loss+=("100%") res_dl+=("-") res_ul+=("-") res_score+=("0.0")
+                continue
+            fi
+            printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
+
+            local s_avg=$p_avg s_jit=$p_jit s_loss=$p_loss
+            if [[ $s_avg == '-' ]]; then s_avg=0 s_jit=0 s_loss=0; fi
+            sc=$(bench_score_protocol "$s_loss" "$s_avg" "$s_jit" "$dl_val" "$ul_val")
+            res_proto+=("$rlabel") res_status+=("OK")
+            res_ping+=("$([[ $p_avg == '-' ]] && printf '-' || printf '%s ms' "$p_avg")")
+            res_jit+=("$([[ $p_jit == '-' ]] && printf '-' || printf '%s ms' "$p_jit")")
+            res_loss+=("$([[ $p_avg == '-' ]] && printf '-' || printf '%s%%' "$p_loss")")
+            res_dl+=("${dl_val} Mbps") res_ul+=("${ul_val} Mbps") res_score+=("$sc")
+            if awk -v a="$sc" -v b="$best_score" 'BEGIN { exit !(a + 0 > b + 0) }'; then
+                best_score=$sc
+                best_idx=$(( ${#res_proto[@]} - 1 ))
+            fi
+        done
+    fi
+
+    bench_render_results "$role" "$peer_role" "$local_ep" "$remote_ep" "${saved_type:-}"
 )
 
 test_mtu() {
@@ -1932,21 +2165,11 @@ status() {
         boot=$(systemctl is-enabled "$service" 2>/dev/null) || boot=${boot:-Unknown}
         if systemctl is-active --quiet "$service" 2>/dev/null; then state=Connected; else state=Disconnected; fi
         mode=$(reverse_transport_label "$rev_transport")
-        printf '
-Connection %s (Reverse Tunnel)
- %-13s %s
- %-13s %s
- %-13s %s
- %-13s %s
- %-13s %s
- %-13s %s
-'             "$peer_number" 'Transport' "$mode" 'Role' "$([[ $rev_role == b ]] && printf 'Iran (Server)' || printf 'Kharej (Client)')"             'State' "$state" 'Start on boot' "$boot" 'Endpoint' "${rev_endpoint}:${rev_port}" 'Preset' "$rev_preset"
+        printf '\nConnection %s (Reverse Tunnel)\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n %-13s %s\n'             "$peer_number" 'Transport' "$mode" 'Role' "$([[ $rev_role == b ]] && printf 'Iran (Server)' || printf 'Kharej (Client)')"             'State' "$state" 'Start on boot' "$boot" 'Endpoint' "${rev_endpoint}:${rev_port}" 'Preset' "$rev_preset"
         if [[ $rev_role == b ]]; then
-            printf ' %-13s %s (UDP: %s)
-' 'Forward ports' "$rev_ports" "$rev_udp"
+            printf ' %-13s %s (UDP: %s)\n' 'Forward ports' "$rev_ports" "$rev_udp"
         fi
-        printf ' %-13s %s
-' 'Config file' "$(reverse_config_path)"
+        printf ' %-13s %s\n' 'Config file' "$(reverse_config_path)"
         return 0
     fi
     data=$(tunnel_info) || die 'The selected tunnel is no longer configured.'
@@ -4565,8 +4788,7 @@ tunnel_info() {
             tunnel_ipv4="Reverse"
             tunnel_peer_ipv4="Preset:$rev_preset"
         fi
-        printf '%s %s %s %s %s %s %s %s
-' "$peer_number" "$tunnel_state" "$boot_state" "$tunnel_local" "$tunnel_remote" "$tunnel_ipv4" "$tunnel_peer_ipv4" "$tunnel_mode"
+        printf '%s %s %s %s %s %s %s %s\n' "$peer_number" "$tunnel_state" "$boot_state" "$tunnel_local" "$tunnel_remote" "$tunnel_ipv4" "$tunnel_peer_ipv4" "$tunnel_mode"
         return 0
     fi
     if read_saved_tunnel "$unit_file"; then
