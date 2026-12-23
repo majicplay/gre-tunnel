@@ -705,6 +705,170 @@ bench_score_protocol() {
     }'
 }
 
+
+bench_pad_colored() {
+    # Prints a styled string padded to a fixed visible width.
+    local style=$1 text=$2 width=$3 pad
+    pad=$(( width - ${#text} ))
+    if (( pad < 0 )); then pad=0; fi
+    printf '%s%*s' "$(ui_text "$style" "$text")" "$pad" ''
+}
+
+bench_render_results() {
+    local role=$1 peer_role=$2 local_ep=$3 remote_ep=$4 current_type=${5-}
+    local edge local_role_name peer_role_name
+    local -a order=()
+    local i rank=0 idx st_style loss_style loss_num mark speed_bar max_speed=1
+    local win_proto win_extra='' backup_idx=-1
+    local next_num='' peer_flag='' cmd_a=$default_a cmd_b=$default_b cmd_vni=$default_vni
+    local cmd_this='' cmd_peer='' sw_this='' sw_peer=''
+
+    edge=$(ui_text heading '|')
+    if [[ $role == a ]]; then
+        local_role_name='Kharej (a)'
+        peer_role_name='Iran (b)'
+    else
+        local_role_name='Iran (b)'
+        peer_role_name='Kharej (a)'
+    fi
+
+    # Sort protocol indices by score descending (OK > Skipped > Blocked)
+    mapfile -t order < <(
+        for i in "${!res_proto[@]}"; do
+            local prio=0
+            if [[ ${res_status[i]} == OK ]]; then prio=2
+            elif [[ ${res_status[i]} == Skipped ]]; then prio=1; fi
+            printf '%d %s %d\n' "$prio" "${res_score[i]}" "$i"
+        done | LC_ALL=C sort -k1,1nr -k2,2nr -k3,3n | awk '{ print $3 }'
+    )
+
+    # Determine max combined throughput for visual bar scaling
+    for i in "${!res_proto[@]}"; do
+        if [[ ${res_status[i]} == OK ]]; then
+            local dl_n=${res_dl[i]%% *} ul_n=${res_ul[i]%% *}
+            local tot
+            tot=$(LC_ALL=C awk -v d="${dl_n:-0}" -v u="${ul_n:-0}" 'BEGIN { printf "%.0f", d + u }')
+            if (( tot > max_speed )); then max_speed=$tot; fi
+        fi
+    done
+
+    printf '\n  %s\n' "$(ui_text heading "+-- Protocol Benchmark Dashboard (${local_ep} <-> ${remote_ep}) --")"
+    printf '  %s  %-3s %-8s %-8s %-10s %-10s %-7s %-11s %-11s %-10s %s\n' \
+        "$edge" '#' 'Protocol' 'Status' 'Ping' 'Jitter' 'Loss' 'Download' 'Upload' 'Speed' 'Score'
+    printf '  %s  %s\n' "$edge" '--- -------- -------- ---------- ---------- ------- ----------- ----------- ---------- --------'
+
+    for idx in "${order[@]}"; do
+        ((rank += 1))
+        case ${res_status[idx]} in
+            OK)      st_style=good ;;
+            Blocked) st_style=bad ;;
+            *)       st_style=down ;;
+        esac
+        loss_style=muted
+        if [[ ${res_loss[idx]} == *% ]]; then
+            loss_num=${res_loss[idx]%\%}
+            loss_num=${loss_num%%.*}
+            if (( loss_num == 0 )); then loss_style=good
+            elif (( loss_num < 20 )); then loss_style=down
+            else loss_style=bad; fi
+        fi
+
+        # Compact 8-char speed bar relative to fastest protocol
+        speed_bar='--------'
+        if [[ ${res_status[idx]} == OK ]]; then
+            local dl_n=${res_dl[idx]%% *} ul_n=${res_ul[idx]%% *} filled=0 bar_on='' bar_off=''
+            filled=$(LC_ALL=C awk -v d="${dl_n:-0}" -v u="${ul_n:-0}" -v m="$max_speed" 'BEGIN {
+                t = d + u
+                if (t <= 0 || m <= 0) { print 0; exit }
+                f = int((t * 8.0 / m) + 0.5)
+                if (f < 1) f = 1
+                if (f > 8) f = 8
+                print f
+            }')
+            printf -v bar_on '%*s' "$filled" ''
+            printf -v bar_off '%*s' "$((8 - filled))" ''
+            speed_bar="$(ui_text good "${bar_on// /#}")$(ui_text muted "${bar_off// /-}")"
+        else
+            speed_bar="$(ui_text muted '--------')"
+        fi
+
+        mark=''
+        if (( idx == best_idx )); then
+            mark=" $(ui_text good '[BEST]')"
+        elif (( backup_idx < 0 && idx != best_idx )) && [[ ${res_status[idx]} == OK ]] &&
+             awk -v s="${res_score[idx]}" 'BEGIN { exit !(s + 0 > 0) }'; then
+            backup_idx=$idx
+        fi
+
+        printf '  %s  %-3s %s %s %-10s %-10s %s %-11s %-11s [%s] %s%s\n' \
+            "$edge" "#$rank" \
+            "$(bench_pad_colored mode "${res_proto[idx]}" 8)" \
+            "$(bench_pad_colored "$st_style" "${res_status[idx]}" 8)" \
+            "${res_ping[idx]}" "${res_jit[idx]}" \
+            "$(bench_pad_colored "$loss_style" "${res_loss[idx]}" 7)" \
+            "${res_dl[idx]}" "${res_ul[idx]}" \
+            "$speed_bar" \
+            "${res_score[idx]}" "$mark"
+    done
+    printf '  %s\n' "$(ui_text heading '+-----------------------------------------------------------------------------------------------------')"
+
+    if (( best_idx < 0 )); then
+        printf '\n  %s\n' "$(ui_text down 'No protocol received replies. Verify the peer responder command is running and firewall allows traffic.')"
+        return 0
+    fi
+
+    win_proto=${res_proto[best_idx],,}
+    if next_num=$(next_peer_number 2>/dev/null) && valid_peer_number "$next_num"; then
+        local blk=$(( (next_num - 1) * 4 ))
+        peer_flag=" --peer $next_num"
+        cmd_a="10.200.$((blk / 256)).$((blk % 256 + 1))"
+        cmd_b="10.200.$((blk / 256)).$((blk % 256 + 2))"
+        cmd_vni=$((87 + next_num))
+    fi
+    if [[ $win_proto == vxlan ]]; then
+        win_extra=" vxlan $cmd_vni $default_vxlan_port"
+    elif [[ $win_proto != gre ]]; then
+        win_extra=" $win_proto"
+    fi
+
+    # Winner summary card
+    printf '\n  %s\n' "$(ui_text heading '+-- Winner Summary ---------------------------------------------')"
+    printf '  %s  %-14s %s  %s\n' "$edge" 'Best protocol' "$(ui_text mode "${res_proto[best_idx]}")" "$(ui_text good "(Score ${res_score[best_idx]})")"
+    printf '  %s  %-14s %s  |  Jitter %s  |  Loss %s\n' "$edge" 'Stability' "${res_ping[best_idx]}" "${res_jit[best_idx]}" "$(ui_text good "${res_loss[best_idx]}")"
+    printf '  %s  %-14s DL %s  |  UL %s\n' "$edge" 'Throughput' "$(ui_text good "${res_dl[best_idx]}")" "$(ui_text good "${res_ul[best_idx]}")"
+    if (( backup_idx >= 0 )); then
+        printf '  %s  %-14s %s  %s\n' "$edge" 'Backup option' "$(ui_text mode "${res_proto[backup_idx]}")" \
+            "$(ui_text muted "(DL ${res_dl[backup_idx]}, UL ${res_ul[backup_idx]}, Loss ${res_loss[backup_idx]})")"
+    fi
+    printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
+
+    # Ready-to-use setup commands card
+    cmd_this="sudo bash gre-tunnel.sh${peer_flag} install ${role} ${local_ep} ${remote_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
+    cmd_peer="sudo bash gre-tunnel.sh${peer_flag} install ${peer_role} ${remote_ep} ${local_ep} ${cmd_a} ${cmd_b} auto${win_extra}"
+
+    printf '\n  %s\n' "$(ui_text heading "+-- Setup Commands for ${res_proto[best_idx]} -------------------------------------")"
+    if [[ -n $current_type ]]; then
+        local cur_flag=''
+        if [[ $peer_number != legacy ]]; then cur_flag=" --peer $peer_number"; fi
+        if [[ ${current_type,,} == "$win_proto" ]]; then
+            printf '  %s  %s\n' "$edge" "$(ui_text good "Tunnel #$peer_number is already using the best protocol (${res_proto[best_idx]}).")"
+        else
+            sw_this="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
+            sw_peer="sudo bash gre-tunnel.sh${cur_flag} switch-mode ${win_proto}"
+            printf '  %s  %s\n' "$edge" "$(ui_text heading "Option A — Switch existing tunnel #$peer_number (${current_type^^} -> ${res_proto[best_idx]}):")"
+            printf '  %s    This server : %s\n' "$edge" "$(ui_text good "$sw_this")"
+            printf '  %s    Peer server : %s\n' "$edge" "$(ui_text good "$sw_peer")"
+            printf '  %s\n' "$edge"
+        fi
+    fi
+    printf '  %s  %s\n' "$edge" "$(ui_text heading "Create new tunnel${next_num:+ #$next_num} (${cmd_a} <-> ${cmd_b}):")"
+    printf '  %s    This server (%s):\n' "$edge" "$local_role_name"
+    printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_this")"
+    printf '  %s    Peer server (%s):\n' "$edge" "$peer_role_name"
+    printf '  %s      %s\n' "$edge" "$(ui_text good "$cmd_peer")"
+    printf '  %s\n' "$(ui_text heading '+---------------------------------------------------------------')"
+}
+
 bench_protocols() (
     (( EUID == 0 )) || die 'Run this command with sudo to benchmark tunnel protocols.'
     command -v ping >/dev/null || die 'Install iputils-ping to run the protocol benchmark.'
@@ -846,35 +1010,7 @@ bench_protocols() (
         fi
     done
 
-    printf '\n%s\n' "$(ui_text heading '=== Protocol Benchmark Results ===')"
-    printf '  %-8s %-9s %-11s %-11s %-8s %-12s %-12s %s\n' 'Protocol' 'Status' 'Ping avg' 'Jitter' 'Loss' 'Download' 'Upload' 'Score'
-    printf '  %-8s %-9s %-11s %-11s %-8s %-12s %-12s %s\n' '--------' '---------' '-----------' '-----------' '--------' '------------' '------------' '-----'
-    for i in "${!res_proto[@]}"; do
-        local mark=''
-        if (( i == best_idx )); then mark='  <-- BEST'; fi
-        printf '  %-8s %-9s %-11s %-11s %-8s %-12s %-12s %s%s\n' \
-            "${res_proto[i]}" "${res_status[i]}" "${res_ping[i]}" "${res_jit[i]}" "${res_loss[i]}" "${res_dl[i]}" "${res_ul[i]}" "${res_score[i]}" \
-            "$(if [[ -n $mark ]]; then ui_text good "$mark"; fi)"
-    done
-
-    if (( best_idx >= 0 )); then
-        local win_proto=${res_proto[best_idx],,} win_extra=''
-        if [[ $win_proto == vxlan ]]; then
-            win_extra=" vxlan $default_vni $default_vxlan_port"
-        elif [[ $win_proto != gre ]]; then
-            win_extra=" $win_proto"
-        fi
-        printf '\n  %s %s (Score %s | Ping %s | Jitter %s | Loss %s | DL %s | UL %s)\n' \
-            "$(ui_text good 'Best protocol:')" "$(ui_text mode "${res_proto[best_idx]}")" \
-            "${res_score[best_idx]}" "${res_ping[best_idx]}" "${res_jit[best_idx]}" "${res_loss[best_idx]}" "${res_dl[best_idx]}" "${res_ul[best_idx]}"
-        printf '\n  %s\n' "$(ui_text heading 'Ready-to-use setup commands for the winner:')"
-        printf '  This server : sudo bash gre-tunnel.sh install %s %s %s %s %s auto%s\n' \
-            "$role" "$local_ep" "$remote_ep" "$default_a" "$default_b" "$win_extra"
-        printf '  Peer server : sudo bash gre-tunnel.sh install %s %s %s %s %s auto%s\n' \
-            "$peer_role" "$remote_ep" "$local_ep" "$default_a" "$default_b" "$win_extra"
-    else
-        printf '\n  %s\n' "$(ui_text down 'No protocol received replies. Verify the peer responder command is running and firewall allows traffic.')"
-    fi
+    bench_render_results "$role" "$peer_role" "$local_ep" "$remote_ep" "${saved_type:-}" 
 )
 
 test_mtu() {
