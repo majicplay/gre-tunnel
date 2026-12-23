@@ -573,20 +573,22 @@ bench_proto_cleanup() {
 }
 
 bench_proto_setup_one() {
-    # Sets up a temporary benchmark interface for one protocol.
+    # Sets up a temporary benchmark interface for one protocol using RFC 2544
+    # benchmark-only IPv4 subnets (198.18.250.0/24) so they never clash with
+    # 10.x.x.x tunnels, VPS networks, or Docker ranges.
     # Args: proto role local_ep remote_ep family underlay
     # Sets: bench_dev bench_local_ip bench_peer_ip bench_port bench_err
     local proto=$1 role=$2 local_ep=$3 remote_ep=$4 family=$5 underlay=$6
     local a4 b4 a6='fd00:250:fa::1' b6='fd00:250:fa::2' sit_dev='gre-b-sit0'
-    local mtu=1380 mode_create=''
+    local mtu=1380 sit_mtu=1360
     bench_dev="gre-b-$proto"
     bench_err=''
     case $proto in
-        gre)    a4=10.250.250.1;  b4=10.250.250.2;  bench_port=5211 ;;
-        vxlan)  a4=10.250.250.5;  b4=10.250.250.6;  bench_port=5212 ;;
-        ipip)   a4=10.250.250.9;  b4=10.250.250.10; bench_port=5213 ;;
-        sit)    a4=10.250.250.13; b4=10.250.250.14; bench_port=5214 ;;
-        erspan) a4=10.250.250.17; b4=10.250.250.18; bench_port=5215 ;;
+        gre)    a4=198.18.250.1;  b4=198.18.250.2;  bench_port=5211; mtu=1380 ;;
+        vxlan)  a4=198.18.250.5;  b4=198.18.250.6;  bench_port=5212; mtu=1350 ;;
+        ipip)   a4=198.18.250.9;  b4=198.18.250.10; bench_port=5213; mtu=1380 ;;
+        sit)    a4=198.18.250.13; b4=198.18.250.14; bench_port=5214; mtu=1320 ;;
+        erspan) a4=198.18.250.17; b4=198.18.250.18; bench_port=5215; mtu=1350 ;;
         *) bench_err='Unknown protocol'; return 1 ;;
     esac
     case ${role,,} in
@@ -615,7 +617,7 @@ bench_proto_setup_one() {
             ;;
         vxlan)
             if command -v modprobe >/dev/null; then modprobe vxlan 2>/dev/null || true; fi
-            ip link add "$bench_dev" type vxlan id 16000250 local "$local_ep" remote "$remote_ep" \
+            ip link add "$bench_dev" type vxlan id 10250 local "$local_ep" remote "$remote_ep" \
                 dev "$underlay" dstport 4799 nolearning 2>/dev/null ||
                 { bench_err='Create failed (vxlan unsupported)'; return 1; }
             ;;
@@ -646,7 +648,7 @@ bench_proto_setup_one() {
             ip -4 tunnel add "$sit_dev" mode sit local "$local_ep" remote "$remote_ep" ttl 255 2>/dev/null ||
                 { bench_err='Create failed (in use or unsupported)'; return 1; }
             bench_created_devs+=("$sit_dev")
-            ip link set dev "$sit_dev" mtu 1420 &&
+            ip link set dev "$sit_dev" mtu "$sit_mtu" &&
                 ip link set dev "$sit_dev" up &&
                 ip -6 address replace "$a6/64" dev "$sit_dev" &&
                 ip -6 route replace "$b6/128" dev "$sit_dev" ||
@@ -670,16 +672,24 @@ bench_proto_setup_one() {
     esac
 
     bench_created_devs+=("$bench_dev")
-    if ! ip link set dev "$bench_dev" mtu "$mtu" ||
-       ! ip -4 address replace "$bench_local_ip" peer "$bench_peer_ip/32" dev "$bench_dev" ||
-       ! ip link set dev "$bench_dev" up; then
+    ip link set dev "$bench_dev" mtu "$mtu" 2>/dev/null || true
+    # Use standard /30 CIDR addressing (works natively on both L2 VXLAN/ERSPAN and L3 GRE/IPIP/SIT).
+    if ! ip -4 address replace "$bench_local_ip/30" dev "$bench_dev" 2>/dev/null; then
+        bench_err='IPv4 assign failed'
+        return 1
+    fi
+    if ! ip link set dev "$bench_dev" up 2>/dev/null; then
         bench_err='Interface up failed'
         return 1
     fi
     ip -4 route replace "$bench_peer_ip/32" dev "$bench_dev" 2>/dev/null || true
     if command -v sysctl >/dev/null; then
         sysctl -q -w "net/ipv4/conf/$bench_dev/rp_filter=0" 2>/dev/null || true
+        if [[ $(sysctl -n net.ipv4.conf.all.rp_filter 2>/dev/null || true) == 1 ]]; then
+            sysctl -q -w net.ipv4.conf.all.rp_filter=2 2>/dev/null || true
+        fi
     fi
+    auto_allow_ufw_tunnel "$bench_dev" "$proto" "$remote_ep" "$([[ $proto == vxlan ]] && printf 4799 || true)" false "$([[ $proto == sit ]] && printf '%s' "$sit_dev" || true)" || true
     return 0
 }
 
@@ -754,7 +764,9 @@ bench_protocols() (
         local ready_count=0
         for proto in "${protos[@]}"; do
             if bench_proto_setup_one "$proto" "$role" "$local_ep" "$remote_ep" "$family" "$underlay"; then
-                iperf3 -s -B "$bench_local_ip" -p "$bench_port" >/dev/null 2>&1 &
+                local -a resp_bind=()
+                if iperf3 --help 2>&1 | grep -q -- '--bind-dev'; then resp_bind=(--bind-dev "$bench_dev"); fi
+                iperf3 -s -B "$bench_local_ip" "${resp_bind[@]}" -p "$bench_port" >/dev/null 2>&1 &
                 bench_pids+=($!)
                 printf '  %-7s %s  (%s:%s)\n' "${proto^^}" "$(ui_text good 'Ready')" "$bench_local_ip" "$bench_port"
                 ((ready_count += 1))
@@ -809,16 +821,19 @@ bench_protocols() (
         printf '  Ping: %s ms  |  Jitter: %s ms  |  Loss: %s%%\n' "$p_avg" "$p_jit" "$p_loss"
 
         # 2. Bidirectional speed test (32 parallel streams, 8 seconds each for max tunnel throughput)
-        local -a bench_omit=()
+        local -a bench_omit=() bench_bind=()
         local iperf_help=''
         iperf_help=$(iperf3 --help 2>&1) || iperf_help=''
         if [[ $iperf_help == *--omit* || $iperf_help == *"-O,"* ]]; then
             bench_omit=(-O 2)
         fi
-        dl_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m -R 2>&1) || dl_out=''
+        if [[ $iperf_help == *--bind-dev* ]]; then
+            bench_bind=(--bind-dev "$bench_dev")
+        fi
+        dl_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m -R 2>&1) || dl_out=''
         dl_val=$(speed_test_parse_mbps "$dl_out")
         dl_val=${dl_val:-0}
-        ul_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m 2>&1) || ul_out=''
+        ul_out=$(timeout -k 2 22 iperf3 -c "$bench_peer_ip" -B "$bench_local_ip" "${bench_bind[@]}" -p "$bench_port" --connect-timeout 2500 -P 32 "${bench_omit[@]}" -t 8 -f m 2>&1) || ul_out=''
         ul_val=$(speed_test_parse_mbps "$ul_out")
         ul_val=${ul_val:-0}
         printf '  Speed: DL %s Mbps  |  UL %s Mbps\n' "$dl_val" "$ul_val"
