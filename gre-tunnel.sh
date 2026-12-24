@@ -63,6 +63,7 @@ panel_url='http://91.107.146.20:8088'
 panel_join_token='gre-auto-9110714620-panel'
 panel_agent_unit=gre-agent.service
 panel_agent_conf=/etc/gre-panel/agent.json
+panel_mode_file=/etc/gre-tunnel/panel-mode
 
 usage() {
     cat <<'EOF'
@@ -7640,7 +7641,7 @@ update_script() (
     lock_changes /run/gre-tunnel-update.lock || die 'Could not lock the script update.'
     trap 'rm -f -- "$download" "$backup"' EXIT
     download=$(mktemp -- "$current.update.XXXXXX") || die 'Could not stage the download.'
-    if [[ -n ${panel_url:-} ]]; then
+    if [[ -n ${panel_url:-} && $(panel_mode_get) != disabled ]]; then
         local clean_panel="${panel_url%/}"
         printf 'Downloading gre-tunnel.sh from panel (%s)...\n' "$clean_panel"
         if curl -4 --fail --silent --show-error --header 'Cache-Control: no-cache' \
@@ -7666,7 +7667,9 @@ update_script() (
     "$BASH" -n "$download" || die 'The downloaded script contains a Bash syntax error.'
     if cmp -s -- "$current" "$download"; then
         printf 'The script is already up to date.\n'
-        "$BASH" "$current" connect-panel >/dev/null 2>&1 || true
+        if [[ $(panel_mode_get) != disabled ]]; then
+            "$BASH" "$current" connect-panel --auto >/dev/null 2>&1 || true
+        fi
         "$BASH" "$current" setup-monitoring >/dev/null 2>&1 || true
         return 0
     fi
@@ -7677,7 +7680,9 @@ update_script() (
     mv -fT -- "$backup" "$current.previous" || die 'Could not save the backup.'
     mv -fT -- "$download" "$current" || die 'Could not replace the script.'
     printf 'Updated %s\nBackup saved to %s.previous\n' "$current" "$current"
-    "$BASH" "$current" connect-panel || true
+    if [[ $(panel_mode_get) != disabled ]]; then
+        "$BASH" "$current" connect-panel --auto || true
+    fi
     "$BASH" "$current" setup-monitoring || true
 )
 
@@ -7908,9 +7913,87 @@ auto_fix_ip_if_needed() {
     fi
 }
 
+panel_mode_get() {
+    if [[ -f $panel_mode_file ]]; then
+        tr -d '[:space:]' < "$panel_mode_file" 2>/dev/null || true
+    fi
+}
+
+panel_mode_set() {
+    local mode=${1-}
+    (( EUID == 0 )) || return 0
+    mkdir -p -- "$(dirname -- "$panel_mode_file")" 2>/dev/null || return 0
+    printf '%s\n' "$mode" > "$panel_mode_file"
+}
+
+prompt_panel_startup() {
+    (( EUID == 0 )) || return 0
+    [[ -t 0 ]] || return 0
+    [[ -n ${panel_url:-} && -n ${panel_join_token:-} ]] || return 0
+    local clean_url="${panel_url%/}"
+    local mode=''
+    mode=$(panel_mode_get)
+    # Already explicitly configured or already actively connected to this panel
+    if [[ $mode == disabled ]]; then
+        return 0
+    fi
+    if [[ -f $panel_agent_conf ]] &&
+       grep -Fq "\"panel_url\": \"$clean_url\"" "$panel_agent_conf" 2>/dev/null &&
+       systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null; then
+        [[ $mode == auto ]] || panel_mode_set auto
+        return 0
+    fi
+    if [[ $mode == auto ]]; then
+        return 0
+    fi
+
+    local p_choice=''
+    printf '\nWeb UI Panel Connection (%s)\n' "$clean_url"
+    printf '  1) Connect to Web UI panel automatically and run script\n'
+    printf '  2) Do not connect to Web UI (do not download anything for Web UI)\n'
+    while true; do
+        read -r -p 'Select [1-2]: ' p_choice || return 0
+        case $p_choice in
+            1)
+                panel_mode_set auto
+                printf 'Connecting to Web UI panel (%s)...\n' "$clean_url"
+                if auto_connect_panel --force; then
+                    printf 'Connected to Web UI panel.\n'
+                else
+                    printf 'Could not connect to Web UI panel right now. You can retry from More actions -> Connect to Web UI panel.\n'
+                fi
+                return 0
+                ;;
+            2)
+                panel_mode_set disabled
+                printf 'Skipped Web UI panel connection (nothing downloaded).\n'
+                printf 'If you change your mind later, use: More actions -> Connect to Web UI panel (or: sudo gre connect-panel)\n'
+                sleep 1
+                return 0
+                ;;
+            *)
+                printf 'Please enter 1 or 2.\n'
+                ;;
+        esac
+    done
+}
+
 auto_connect_panel() {
     (( EUID == 0 )) || return 0
     [[ -n ${panel_url:-} && -n ${panel_join_token:-} ]] || return 0
+    local force=false
+    if [[ ${1-} == --force ]]; then
+        force=true
+        shift
+    elif [[ ${1-} == --auto ]]; then
+        shift
+    fi
+    if [[ $force == false && $(panel_mode_get) == disabled ]]; then
+        return 0
+    fi
+    if [[ $force == true ]]; then
+        panel_mode_set auto
+    fi
     command -v curl >/dev/null 2>&1 || return 0
     command -v systemctl >/dev/null 2>&1 && systemctl show --property=Version --value >/dev/null 2>&1 || return 0
 
@@ -7987,7 +8070,9 @@ ensure_auto_defaults() {
     ensure_speed_listeners || true
     ensure_ufw_rules || true
     auto_fix_ip_if_needed || true
-    auto_connect_panel || true
+    if [[ $(panel_mode_get) != disabled ]]; then
+        auto_connect_panel --auto || true
+    fi
     install_monitoring_services quiet || true
 }
 
@@ -8221,6 +8306,7 @@ cleanup_dashboard() {
 
 # Previously installed updaters recognize this entry point literally.
 menu() {
+    prompt_panel_startup
     dashboard_menu
 }
 
@@ -8424,7 +8510,7 @@ dashboard_menu() (
             7) choice=optimize-server ;;
             8) choice=bench-protocols ;;
             m)
-                if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '10:Benchmark all protocols'                     '11:Doctor (full diagnostics)'                     '12:Send Telegram checkup now'                     '0:Back'; then
+                if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '10:Benchmark all protocols'                     '11:Doctor (full diagnostics)'                     '12:Send Telegram checkup now'                     '13:Connect to Web UI panel'                     '0:Back'; then
                     continue
                 fi
                 choice=$ui_selected_key
@@ -8441,6 +8527,7 @@ dashboard_menu() (
                     10) choice=bench-protocols ;;
                     11) choice=doctor ;;
                     12) choice=telegram-report ;;
+                    13) choice=connect-panel ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -8495,7 +8582,7 @@ dashboard_menu() (
                     *) continue ;;
                 esac
                 ;;
-            benchmark|cf-warp|media-ip-check|bench-protocols|doctor|telegram-report) args=("$choice") ;;
+            benchmark|cf-warp|media-ip-check|bench-protocols|doctor|telegram-report|connect-panel) args=("$choice") ;;
             dns) args=(dns-menu) ;;
             lightknight-bbr) args=(lightknight-bbr) ;;
             ipv6) args=(ipv6-menu) ;;
@@ -8522,7 +8609,7 @@ dashboard_menu() (
         esac
         if [[ $choice != optimize-server && $choice != update-script && $choice != forwarding &&
               $choice != dns && $choice != lightknight-bbr && $choice != benchmark && $choice != cf-warp &&
-              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != bench-protocols && $choice != doctor && $choice != telegram-report ]]; then
+              $choice != media-ip-check && $choice != clean-disk && $choice != ipv6 && $choice != bench-protocols && $choice != doctor && $choice != telegram-report && $choice != connect-panel ]]; then
             if [[ $choice == add-* ]]; then
                 suggested=$(next_peer_number) || { notice='No free tunnel numbers.'; continue; }
                 read -r -p "Tunnel number, same on both servers [$suggested]: " number || return 0
@@ -8608,7 +8695,15 @@ case ${1-} in
     bench-protocols) shift; bench_protocols "$@" ;;
     doctor) shift; doctor "$@" ;;
     setup-monitoring) shift; install_monitoring_services "$@" ;;
-    connect-panel) shift; auto_connect_panel "${1-}" && printf 'Connected to panel %s\n' "$panel_url" ;;
+    connect-panel)
+        shift
+        if [[ ${1-} == --auto ]]; then
+            shift
+            auto_connect_panel --auto "${1-}"
+        else
+            auto_connect_panel --force "${1-}" && printf 'Connected to panel %s\n' "$panel_url"
+        fi
+        ;;
     telegram-report) telegram_checkup_report ;;
     _watchdog) watchdog_check_all ;;
     _telegram-bot) telegram_bot_loop ;;
