@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import glob
+import gzip
 import hashlib
 import json
 import os
@@ -397,6 +398,18 @@ def register_node(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return cfg
 
 
+def _http_get_bytes(url: str, timeout: int = 30, extra_headers: Optional[Dict[str, str]] = None) -> bytes:
+    headers = {"Cache-Control": "no-cache", "Accept-Encoding": "gzip", "User-Agent": "gre-agent"}
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+        if (resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+            raw = gzip.decompress(raw)
+        return raw
+
+
 def _install_validated_script(data: bytes, source_label: str) -> Tuple[bool, str]:
     target = Path(GRE_SCRIPT) if Path(GRE_SCRIPT).parent.is_dir() else Path("/root/gre-tunnel.sh")
     if len(data) < 500 or b"#!/usr/bin/env bash" not in data[:200] or b"owner=gre-tunnel.sh" not in data[:2000]:
@@ -455,9 +468,7 @@ def sync_script_from_panel() -> Tuple[bool, str]:
     if panel_url:
         tmp = target.with_suffix(".sh.tmp")
         try:
-            req = urllib.request.Request(f"{panel_url}/dl/gre-tunnel.sh", headers={"Cache-Control": "no-cache"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = resp.read()
+            data = _http_get_bytes(f"{panel_url}/dl/gre-tunnel.sh", timeout=30)
             if len(data) < 500 or b"#!/usr/bin/env bash" not in data[:200] or b"owner=gre-tunnel.sh" not in data[:2000]:
                 return False, "Downloaded gre-tunnel.sh is missing expected markers."
             tmp.write_bytes(data)
@@ -499,9 +510,7 @@ def update_agent_from_panel() -> Tuple[bool, str]:
     target = Path(__file__).resolve()
     tmp = target.with_suffix(".py.tmp")
     try:
-        req = urllib.request.Request(f"{panel_url}/dl/gre-agent.py", headers={"Cache-Control": "no-cache"})
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            data = resp.read()
+        data = _http_get_bytes(f"{panel_url}/dl/gre-agent.py", timeout=25)
         if len(data) < 500 or b"agent_main" not in data:
             return False, "Downloaded gre-agent.py looks invalid."
         tmp.write_bytes(data)
@@ -766,7 +775,7 @@ def _run_one_iperf(base_cmd: List[str], extra: List[str], use_json: bool, timeou
     return True, {"avg_mbps": num, "peak_mbps": num, "transferred_mb": 0.0, "retransmits": None, "samples": []}, ""
 
 
-def run_speed_test(pn: str) -> Tuple[bool, str]:
+def run_speed_test(pn: str, duration: int = 4, streams: int = 24, omit: int = 1) -> Tuple[bool, str]:
     """Run a fast (~7s) detailed bidirectional iperf3 + ping/jitter test over the tunnel."""
     t0 = time.monotonic()
     tunnels = list_tunnels()
@@ -803,13 +812,15 @@ def run_speed_test(pn: str) -> Tuple[bool, str]:
     # 2. Max-throughput Download + Upload: 24 parallel streams, 1s slow-start omit, 4s measure (~11-12s total)
     caps = _get_iperf_caps()
     bind_args = ["--bind-dev", dev] if caps["bind_dev"] else []
-    omit_args = ["-O", "1"] if caps["omit"] else []
+    dur = max(2, min(int(duration or 4), 15))
+    par = max(1, min(int(streams or 24), 32))
+    omit_args = ["-O", str(int(omit))] if (caps["omit"] and int(omit or 0) > 0) else []
     zc_args = ["-Z"] if caps["zerocopy"] else []
     base_cmd = [
         "iperf3", "-c", peer_ip, "-B", local_ip,
     ] + bind_args + [
-        "-p", "5202", "--connect-timeout", "2500", "-P", "24",
-    ] + omit_args + ["-t", "4"]
+        "-p", "5202", "--connect-timeout", "2500", "-P", str(par),
+    ] + omit_args + ["-t", str(dur)]
 
     dl_ok, dl, dl_err = _run_one_iperf(base_cmd, ["-R"], caps["json"], timeout_s=18)
     if not dl_ok or not dl:
@@ -830,7 +841,7 @@ def run_speed_test(pn: str) -> Tuple[bool, str]:
         return f"{d['avg_mbps']} Mbits/sec{tail}"
 
     lines = [
-        f"Speed Test | {local_ip} <-> {peer_ip} (24 streams, 4s + 1s warmup, {elapsed}s total)",
+        f"Speed Test | {local_ip} <-> {peer_ip} ({par} streams, {dur}s" + (f" + {omit}s warmup" if omit_args else "") + f", {elapsed}s total)",
         f"  Download    : {_fmt_dir(dl)}",
     ]
     if ul_ok and ul:
@@ -957,6 +968,31 @@ def run_gre_cmd(args: List[str], timeout: int = 60) -> Tuple[bool, str]:
         return False, str(e)
 
 
+def exec_shell_cmd(command: str, timeout: int = 25) -> Tuple[bool, str]:
+    cmd = (command or "").strip()
+    if not cmd:
+        return False, "Command is empty."
+    if len(cmd) > 1000:
+        return False, "Command too long (max 1000 chars)."
+    try:
+        res = subprocess.run(
+            ["bash", "-lc", cmd],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=max(3, min(int(timeout), 30)),
+            env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"},
+        )
+        out = ((res.stdout or "") + ("\n" + res.stderr if res.stderr else "")).strip()
+        if len(out) > 16000:
+            out = out[:16000] + "\n... (output truncated)"
+        return res.returncode == 0, out or ("Done (no output)." if res.returncode == 0 else f"Exited with code {res.returncode}")
+    except subprocess.TimeoutExpired:
+        return False, f"Command timed out after {timeout}s."
+    except Exception as e:
+        return False, str(e)
+
+
 async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
     req_id = msg.get("id", "")
     action = msg.get("action", "")
@@ -966,7 +1002,7 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
 
     if action == "rename_server":
         name = str(params.get("name", "")).strip()
-        ok, out = run_gre_cmd(["rename-server", name], timeout=15)
+        ok, out = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, ["rename-server", name], 15)
         if ok:
             cfg = load_conf()
             cfg["name"] = name
@@ -1036,7 +1072,10 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
         if act == "speed-listen":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, start_speed_listener, pn)
         elif act == "speed-test":
-            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_speed_test, pn)
+            dur = int(params.get("duration", 4) or 4)
+            par = int(params.get("streams", 24) or 24)
+            om = int(params.get("omit", 1) if params.get("omit") is not None else 1)
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_speed_test, pn, dur, par, om)
         elif act == "jitter-test":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, run_jitter_test, pn)
         else:
@@ -1093,6 +1132,19 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
         if profile == "gaming":
             args += ["gaming"]
         ok, out = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, args, 75)
+        t_name = str(params.get("name", "")).strip()
+        if ok and t_name:
+            try:
+                dev = "gre-tunnel" if pn == "legacy" else f"gre-iran{pn}"
+                ndir = Path("/etc/gre-tunnel/names")
+                ndir.mkdir(parents=True, exist_ok=True)
+                (ndir / f"{dev}.name").write_text(t_name + "\n", encoding="utf-8")
+            except Exception:
+                pass
+    elif action == "exec_shell":
+        cmd = str(params.get("command", ""))
+        tmo = int(params.get("timeout", 25) or 25)
+        ok, out = await asyncio.get_running_loop().run_in_executor(None, exec_shell_cmd, cmd, tmo)
     else:
         out = f"Unknown RPC action: {action}"
 
