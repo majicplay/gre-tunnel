@@ -412,13 +412,13 @@ class PanelManager:
         pn = k_pn
         if action == "speedtest":
             l_ok, l_out, _ = await self.send_rpc(
-                t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": "speed-listen"}, timeout=15.0
+                t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": "speed-listen"}, timeout=75.0
             )
             if not l_ok:
                 return False, f"[Kharej listener failed] {l_out}"
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(1.0)
             ok, out, _ = await self.send_rpc(
-                t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "speed-test", "direction": "bidir"}, timeout=95.0
+                t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "speed-test", "direction": "bidir"}, timeout=130.0
             )
             self.db.add_log(source, "tunnel:speedtest", f"#{pn} -> {'OK' if ok else 'Fail'}", ok)
             return ok, out or ("Speed test finished." if ok else "Speed test failed.")
