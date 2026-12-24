@@ -1802,6 +1802,102 @@
   .kpi-bw .bw-rx.active .tf-arr { animation: dlArrowBob 1.3s ease-in-out infinite; }
   .kpi-bw .bw-tx.active .tf-arr { animation: ulArrowBob 1.3s ease-in-out infinite; }
 
+  /* ================================================================
+     TOPOLOGY MAP, WALLBOARD, CHARTS, BENCHMARK, BULK TUNNELS & CONSOLE
+     ================================================================ */
+  @keyframes topoFlow {
+    from { stroke-dashoffset: 36; }
+    to { stroke-dashoffset: 0; }
+  }
+  .topo-canvas {
+    position: relative;
+    background: radial-gradient(circle at 20% 25%, rgba(56, 189, 248, 0.08), transparent 45%),
+                radial-gradient(circle at 80% 75%, rgba(167, 139, 250, 0.08), transparent 45%),
+                #080c16;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 16px;
+    padding: 20px;
+    min-height: 440px;
+    overflow: auto;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.32);
+  }
+  .topo-svg { width: 100%; min-width: 720px; display: block; }
+  .topo-link { fill: none; stroke-linecap: round; cursor: pointer; transition: opacity 0.2s, stroke-width 0.2s; }
+  .topo-link:hover { opacity: 1 !important; filter: drop-shadow(0 0 8px currentColor); }
+  .topo-link-flow { fill: none; stroke-dasharray: 6 12; stroke-linecap: round; animation: topoFlow 1.3s linear infinite; pointer-events: none; }
+  .topo-node { cursor: pointer; transition: transform 0.18s ease; }
+  .topo-node:hover rect { stroke: var(--accent); stroke-width: 1.6; }
+
+  /* Fullscreen NOC Wallboard */
+  .wallboard {
+    position: fixed; inset: 0; z-index: 90;
+    background: radial-gradient(circle at top right, rgba(14, 165, 233, 0.1), transparent 45%), #060912;
+    display: flex; flex-direction: column; padding: 18px 22px; gap: 14px; overflow-y: auto;
+    animation: backdropFade 0.2s ease both;
+  }
+  .wb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+  .wb-tile {
+    background: linear-gradient(180deg, rgba(18, 26, 44, 0.95), rgba(11, 17, 30, 0.96));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+    cursor: pointer; transition: border-color 0.15s, transform 0.15s;
+  }
+  .wb-tile:hover { border-color: rgba(56, 189, 248, 0.45); transform: translateY(-2px); }
+  .wb-tile.bad { border-color: rgba(244, 63, 94, 0.45); background: linear-gradient(180deg, rgba(44, 16, 28, 0.9), rgba(16, 12, 22, 0.95)); }
+
+  /* Inline History Charts */
+  .chart-box {
+    background: rgba(9, 13, 22, 0.56); border: 1px solid var(--border);
+    border-radius: 12px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .chart-legend { display: flex; align-items: center; gap: 10px; font-size: 0.7rem; color: var(--muted); }
+  .chart-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+  .chart-svg { width: 100%; height: 92px; display: block; overflow: visible; }
+
+  /* Speedtest History Strip */
+  .st-hist-list { display: flex; flex-direction: column; gap: 6px; }
+  .st-hist-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 9px; background: rgba(9, 13, 22, 0.5); border: 1px solid var(--border);
+    font-size: 0.75rem;
+  }
+  .st-delta { font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 99px; }
+  .st-delta.up { background: rgba(34, 197, 94, 0.14); color: #4ade80; }
+  .st-delta.down { background: rgba(244, 63, 94, 0.15); color: #fda4af; }
+
+  /* Floating Bulk Tunnel Bar */
+  .bulk-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 10px 14px; border-radius: 12px; margin-bottom: 12px;
+    background: linear-gradient(90deg, rgba(14, 165, 233, 0.14), rgba(99, 102, 241, 0.14));
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    animation: resFadeUp 0.2s ease both;
+  }
+
+  /* Quick Remote Console */
+  .console-box {
+    background: rgba(9, 13, 22, 0.58); border: 1px solid var(--border);
+    border-radius: 12px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .console-row { display: flex; gap: 6px; }
+  .console-row input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; padding: 7px 10px; }
+
+  /* Protocol Benchmark Leaderboard */
+  .bench-row {
+    display: grid; grid-template-columns: 28px 92px 1fr auto; align-items: center; gap: 10px;
+    padding: 10px 12px; border-radius: 11px;
+    background: rgba(9, 13, 22, 0.58); border: 1px solid var(--border);
+    animation: resFadeUp 0.28s ease both;
+  }
+  .bench-row.winner { border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.08); }
+  .bench-rank {
+    width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 0.72rem; font-weight: 800; background: rgba(148, 163, 184, 0.15); color: var(--text-soft);
+  }
+  .bench-row.winner .bench-rank { background: var(--green); color: #052e16; }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
@@ -1896,6 +1992,12 @@
         </span>
         <span class="nav-count" id="navCountTunnels">0</span>
       </button>
+      <button class="nav-item" data-tab="topology" onclick="switchTab('topology')">
+        <span class="nav-item-left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="6" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="18" x2="16" y2="18"/><line x1="7.2" y1="8.2" x2="16.8" y2="15.8"/></svg>
+          Topology
+        </span>
+      </button>
       <button class="nav-item" data-tab="logs" onclick="switchTab('logs')">
         <span class="nav-item-left">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -1945,6 +2047,10 @@
         <div class="live-pill"><span class="pulse-dot"></span>Live sync</div>
       </div>
       <div class="topbar-right">
+        <button class="btn btn-sm" onclick="toggleWallboard(true)" title="Fullscreen NOC Wallboard Mode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          Wallboard
+        </button>
         <button class="cmd-trigger" onclick="openCmdPalette()" title="Quick jump (Ctrl+K)">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           Quick jump
@@ -2002,6 +2108,7 @@
             <button class="btn btn-success btn-sm" onclick="openCreateTunnelModal()">+ New Tunnel</button>
           </div>
         </div>
+        <div id="bulkTunnelBar" class="bulk-bar hidden"></div>
         <div id="tunnelsGrid" class="srv-grid"></div>
 
         <div class="sub-section" id="detectedSection">
@@ -2010,8 +2117,43 @@
         </div>
       </section>
 
+      <!-- TOPOLOGY TAB -->
+      <section id="tab-topology" class="hidden">
+        <div class="toolbar">
+          <div class="sub-title" style="margin:0;">Interactive Network Topology <span class="pill pill-kharej">Live</span></div>
+          <div class="toolbar-right">
+            <span style="font-size:0.75rem; color:var(--muted);">Click any server or link to manage</span>
+            <button class="btn btn-sm" onclick="toggleWallboard(true)">NOC Wallboard</button>
+          </div>
+        </div>
+        <div id="topologyCanvas" class="topo-canvas"></div>
+      </section>
+
       <!-- ACTIVITY TAB -->
       <section id="tab-logs" class="hidden">
+        <div class="toolbar">
+          <div class="btn-row">
+            <div class="segmented" id="logSourceFilter">
+              <button class="seg-btn active" data-src="all" onclick="setLogFilter('source','all')">All</button>
+              <button class="seg-btn" data-src="web" onclick="setLogFilter('source','web')">Web</button>
+              <button class="seg-btn" data-src="telegram" onclick="setLogFilter('source','telegram')">Telegram</button>
+              <button class="seg-btn" data-src="agent" onclick="setLogFilter('source','agent')">Agent</button>
+            </div>
+            <div class="segmented" id="logStatusFilter">
+              <button class="seg-btn active" data-st="all" onclick="setLogFilter('status','all')">All</button>
+              <button class="seg-btn" data-st="ok" onclick="setLogFilter('status','ok')">OK</button>
+              <button class="seg-btn" data-st="fail" onclick="setLogFilter('status','fail')">Failed</button>
+            </div>
+          </div>
+          <div class="toolbar-right">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="logSearch" class="search-input" placeholder="Search action or server..." oninput="renderLogs()">
+            </div>
+            <a class="btn btn-sm" href="/api/logs/export?format=csv" style="text-decoration:none;">Export CSV</a>
+            <a class="btn btn-sm" href="/api/logs/export?format=json" style="text-decoration:none;">Export JSON</a>
+          </div>
+        </div>
         <div class="table-card">
           <div style="overflow-x:auto;">
             <table>
@@ -2063,8 +2205,75 @@
                 <label>New Admin Password (leave blank to keep current)</label>
                 <input id="setNewPass" type="password" placeholder="Min 6 characters">
               </div>
-              <div class="btn-row">
-                <button type="submit" class="btn btn-primary">Save Settings</button>
+
+              <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:14px;">
+                <div class="card-title" style="font-size:0.93rem; margin-bottom:10px;">Custom Alert Thresholds</div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Offline Alert After (sec)</label>
+                    <input id="setAlertOffline" type="number" min="15" max="600" value="45">
+                  </div>
+                  <div class="form-group">
+                    <label>Alert Cooldown (min)</label>
+                    <input id="setAlertCooldown" type="number" min="1" max="1440" value="15">
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Packet Loss Alert (&ge; %)</label>
+                    <input id="setAlertLoss" type="number" min="5" max="100" value="25">
+                  </div>
+                  <div class="form-group">
+                    <label>High Disk Alert (&ge; %)</label>
+                    <input id="setAlertDisk" type="number" min="50" max="99" value="90">
+                  </div>
+                </div>
+              </div>
+
+              <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:6px;">
+                <div class="card-title" style="font-size:0.93rem; margin-bottom:10px;">Auto-Heal &amp; Protocol Failover</div>
+                <div class="form-group">
+                  <label class="check-row">
+                    <input id="setAutoHeal" type="checkbox">
+                    <span>Auto-restart (and optionally failover protocol) when a tunnel degrades</span>
+                  </label>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Trigger Loss Threshold (%)</label>
+                    <input id="setHealLoss" type="number" min="10" max="100" value="30">
+                  </div>
+                  <div class="form-group">
+                    <label>Degraded Duration (sec)</label>
+                    <input id="setHealDur" type="number" min="20" max="600" value="60">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Backup Failover Protocol (optional — after restart fails)</label>
+                  <select id="setHealFailover">
+                    <option value="">Restart only (no protocol switch)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:6px;">
+                <div class="card-title" style="font-size:0.93rem; margin-bottom:10px;">Scheduled Daily Telegram Report</div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="check-row">
+                      <input id="setDailyRep" type="checkbox">
+                      <span>Send daily summary report</span>
+                    </label>
+                  </div>
+                  <div class="form-group">
+                    <label>Report Hour (0–23 server time)</label>
+                    <input id="setDailyHour" type="number" min="0" max="23" value="9">
+                  </div>
+                </div>
+              </div>
+
+              <div class="btn-row" style="margin-top:6px;">
+                <button type="submit" class="btn btn-primary">Save All Settings</button>
                 <button type="button" class="btn btn-ghost btn-sm" onclick="toggleTokenMask()">Show/Hide Token</button>
               </div>
             </form>
@@ -2301,14 +2510,11 @@
     </div>
     <div id="portsTableWrap" class="port-table-wrap"></div>
     <pre class="terminal hidden" id="portsBody" style="margin-bottom:12px;">Loading...</pre>
-    <div class="preset-row">
-      <span style="font-size:0.72rem; color:var(--muted); align-self:center;">Presets:</span>
-      <button type="button" class="preset-chip" onclick="applyPortPreset('443','both')">443</button>
-      <button type="button" class="preset-chip" onclick="applyPortPreset('8443,2053','tcp')">8443, 2053 (TCP)</button>
-      <button type="button" class="preset-chip" onclick="applyPortPreset('51820','udp')">WireGuard 51820</button>
-      <button type="button" class="preset-chip" onclick="applyPortPreset('500,4500','udp')">L2TP/IPsec</button>
-      <button type="button" class="preset-chip" onclick="applyPortPreset('20000-20100','both')">20000-20100</button>
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+      <span style="font-size:0.72rem; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:0.05em;">Saved Port Profiles</span>
+      <button type="button" class="btn btn-ghost btn-xs" onclick="saveCurrentPortProfile()">+ Save Current as Profile</button>
     </div>
+    <div id="portProfilesRow" class="preset-row"></div>
     <form id="portRuleForm" onsubmit="event.preventDefault(); submitPortRule('add');">
       <div class="form-row">
         <div class="form-group">
@@ -2488,6 +2694,44 @@
         <button type="button" class="btn btn-primary btn-sm" id="suDoneBtn" onclick="closeModal('scriptUpdateModal')">Done</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- NOC WALLBOARD OVERLAY -->
+<div id="wallboardOverlay" class="wallboard hidden">
+  <div class="wb-head">
+    <div class="brand">
+      <div class="brand-badge">GP</div>
+      <div>
+        <div>GRE Panel — NOC Wallboard</div>
+        <div class="brand-sub" id="wbClock">Live Monitoring</div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <span class="live-pill"><span class="pulse-dot"></span>Auto-sync 5s</span>
+      <button class="btn btn-sm" onclick="refreshAll(true)">Refresh</button>
+      <button class="btn btn-danger btn-sm" onclick="toggleWallboard(false)">Exit Wallboard (Esc)</button>
+    </div>
+  </div>
+  <div class="stats-strip" id="wbStats"></div>
+  <div>
+    <div class="action-group-title">Paired Tunnels</div>
+    <div id="wbTunnels" class="wb-grid"></div>
+  </div>
+  <div>
+    <div class="action-group-title">Servers</div>
+    <div id="wbServers" class="wb-grid"></div>
+  </div>
+</div>
+
+<!-- PROTOCOL BENCHMARK MODAL -->
+<div id="benchModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('benchModal')">
+  <div class="modal" style="max-width: 620px;">
+    <div class="modal-head">
+      <div class="modal-title" id="benchTitle">Protocol Auto-Benchmark</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('benchModal')">Close</button>
+    </div>
+    <div id="benchBody"></div>
   </div>
 </div>
 
@@ -3505,11 +3749,11 @@ function showApp(username) {
   if (username) document.getElementById('currentUserLabel').textContent = username;
 }
 
-const TAB_TITLES = { servers: 'Servers', tunnels: 'Tunnels', logs: 'Activity', settings: 'Settings' };
+const TAB_TITLES = { servers: 'Servers', tunnels: 'Tunnels', topology: 'Topology', logs: 'Activity', settings: 'Settings' };
 
 function switchTab(name) {
   currentTab = name;
-  ['servers', 'tunnels', 'logs', 'settings'].forEach(t => {
+  ['servers', 'tunnels', 'topology', 'logs', 'settings'].forEach(t => {
     const sec = document.getElementById('tab-' + t);
     const active = t === name;
     sec.classList.toggle('hidden', !active);
@@ -3522,6 +3766,7 @@ function switchTab(name) {
   toggleSidebar(false);
   if (name === 'servers') _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 460);
   if (name === 'tunnels') _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 460);
+  if (name === 'topology') renderTopology();
   if (name === 'settings') loadSettings();
 }
 
@@ -3617,6 +3862,8 @@ async function refreshAll(manual = false) {
       _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 520);
       _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 520);
     }
+    if (currentTab === 'topology') renderTopology();
+    if (!document.getElementById('wallboardOverlay').classList.contains('hidden')) renderWallboard();
     if (activeDrawerNodeId) renderDrawerContent(activeDrawerNodeId);
     if (activeTunnelDrawer) renderTunnelDrawer();
     if (manual) toast('Synced');
@@ -3902,6 +4149,7 @@ function openDrawer(nodeId) {
   renderDrawerContent(nodeId);
   document.getElementById('serverDrawer').classList.remove('hidden');
   _triggerAnim(document.getElementById('drawerBody'), 'drawer-enter', 460);
+  loadNodeChart(nodeId, nodeChartHours);
 }
 
 function closeDrawer() {
@@ -3967,7 +4215,23 @@ function renderDrawerContent(nodeId) {
   ` : '';
 
   document.getElementById('drawerBody').innerHTML = `
+    <div id="srvChartSlot"></div>
     ${tunnelsBlock}
+    <div>
+      <div class="action-group-title">Quick Remote Command</div>
+      <div class="console-box">
+        <div class="preset-row" style="margin-bottom:0;">
+          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','uptime && free -h && df -h /')">System</button>
+          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','ip -br a')">ip -br a</button>
+          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','ss -tulpn | head -n 30')">ss -tulpn</button>
+          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','dmesg -T | tail -n 20')">dmesg</button>
+        </div>
+        <div class="console-row">
+          <input id="execInput-${n.id}" ${dis} placeholder="Run command on ${esc(n.name)}..." onkeydown="if(event.key==='Enter'){event.preventDefault(); runNodeExec('${n.id}','${esc(n.name)}');}">
+          <button type="button" class="btn btn-primary btn-sm" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}')">Run</button>
+        </div>
+      </div>
+    </div>
     <div>
       <div class="action-group-title">Diagnostics &amp; Benchmarks</div>
       <div class="action-grid">
@@ -4061,6 +4325,7 @@ function renderDrawerContent(nodeId) {
       </div>
     </div>
   `;
+  if (_lastSrvChartHtml && document.getElementById('srvChartSlot')) document.getElementById('srvChartSlot').innerHTML = _lastSrvChartHtml;
 }
 
 function renderTunnels() {
@@ -4100,6 +4365,7 @@ function renderTunnels() {
         <table class="srv-table">
           <thead>
             <tr>
+              <th style="width:32px; padding-right:4px;"><input type="checkbox" id="tunSelAll" onchange="toggleAllTunnelsSel(this.checked)" style="width:auto; accent-color:var(--accent);"></th>
               <th class="sortable ${tunnelSort.key==='peer_number'?'sorted':''}" onclick="toggleTunnelSort('peer_number')">Tunnel ${sortArrow(tunnelSort,'peer_number')}</th>
               <th class="sortable ${tunnelSort.key==='protocol'?'sorted':''}" onclick="toggleTunnelSort('protocol')">Protocol ${sortArrow(tunnelSort,'protocol')}</th>
               <th class="sortable ${tunnelSort.key==='route'?'sorted':''}" onclick="toggleTunnelSort('route')">Kharej &rarr; Iran ${sortArrow(tunnelSort,'route')}</th>
@@ -4115,6 +4381,9 @@ function renderTunnels() {
               const tTitle = t.name ? `#${t.peer_number} ${esc(t.name)}` : `#${t.peer_number} ${esc(t.kharej_name || '?')} - ${esc(t.iran_name || '?')}`;
               return `
               <tr class="click-row" onclick="openPairedTunnelDrawer(${t.id})">
+                <td style="padding-right:4px;" onclick="event.stopPropagation()">
+                  <input type="checkbox" class="tun-sel-cb" value="${t.id}" ${selectedTunnelIds.has(t.id) ? 'checked' : ''} onchange="toggleTunnelSel(${t.id}, this.checked)" style="width:auto; accent-color:var(--accent);">
+                </td>
                 <td>
                   <div class="card-title-row" style="gap:8px;">
                     <span class="dot ${dotCls}"></span>
@@ -4205,6 +4474,7 @@ function renderTunnels() {
       detItems.push({ node: n, t });
     }
   }
+  renderBulkTunnelBar();
   document.getElementById('detectedCount').textContent = detItems.length;
   document.getElementById('detectedSection').classList.toggle('hidden', detItems.length === 0);
 
@@ -4317,6 +4587,8 @@ function openPairedTunnelDrawer(tid) {
   renderTunnelDrawer();
   document.getElementById('tunnelDrawer').classList.remove('hidden');
   _triggerAnim(document.getElementById('tDrawerBody'), 'drawer-enter', 460);
+  loadTunnelChart(tid, tunChartHours);
+  loadSpeedtestHistory(tid);
 }
 
 function openNodeTunnelDrawer(nodeId, num) {
@@ -4378,6 +4650,8 @@ function renderTunnelDrawer() {
         </div>
       </div>
 
+      <div id="tunChartSlot"></div>
+      <div id="tunSpeedHistSlot"></div>
       <div class="drawer-ep-row">
         <button type="button" class="drawer-ep-btn" onclick="closeTunnelDrawer(); openDrawer('${t.kharej_node_id}')" title="Open Kharej server panel">
           <span class="ep-role">Kharej</span>
@@ -4425,7 +4699,10 @@ function renderTunnelDrawer() {
       </div>
 
       <div>
-        <div class="action-group-title">Protocol</div>
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:9px;">
+          <div class="action-group-title" style="margin-bottom:0;">Protocol</div>
+          <button type="button" class="btn btn-ghost btn-xs" style="color:var(--accent);" onclick="openBenchProtocolsModal(${t.id})">${_tIcon('speed')}Auto-Benchmark</button>
+        </div>
         <div class="switch-row">
           <select id="sw-${t.id}">${protoOpts(t.protocol)}</select>
           <button class="btn btn-primary btn-sm" onclick="switchTunnelMode(${t.id})">${_tIcon('swap')}Switch Both</button>
@@ -4459,6 +4736,8 @@ function renderTunnelDrawer() {
         <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">${_tIcon('trash')}Delete Tunnel on Both Servers</button>
       </div>
     `;
+    if (_lastTunChartHtml && document.getElementById('tunChartSlot')) document.getElementById('tunChartSlot').innerHTML = _lastTunChartHtml;
+    if (_lastStHistHtml && document.getElementById('tunSpeedHistSlot')) document.getElementById('tunSpeedHistSlot').innerHTML = _lastStHistHtml;
     return;
   }
 
@@ -4583,11 +4862,32 @@ function renderTunnelDrawer() {
   `;
 }
 
+let logFilterSource = 'all';
+let logFilterStatus = 'all';
+
+function setLogFilter(kind, val) {
+  if (kind === 'source') {
+    logFilterSource = val;
+    document.querySelectorAll('#logSourceFilter .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.src === val));
+  } else {
+    logFilterStatus = val;
+    document.querySelectorAll('#logStatusFilter .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.st === val));
+  }
+  renderLogs();
+}
+
 function renderLogs() {
-  const rows = state.logs || [];
+  const q = (document.getElementById('logSearch')?.value || '').trim().toLowerCase();
+  const rows = (state.logs || []).filter(l => {
+    if (logFilterSource !== 'all' && (l.source || '') !== logFilterSource) return false;
+    if (logFilterStatus === 'ok' && !l.ok) return false;
+    if (logFilterStatus === 'fail' && l.ok) return false;
+    if (q && !`${l.source} ${l.action} ${l.detail}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
   const tbody = document.getElementById('logsBody');
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:28px;">No activity recorded yet.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:28px;">No matching activity entries.</td></tr>`;
     return;
   }
   tbody.innerHTML = rows.map(l => `
@@ -4980,6 +5280,7 @@ async function loadPortsModal() {
     pn = _pfSide === 'iran' ? (t.iran_peer_number || t.peer_number) : (t.kharej_peer_number || t.peer_number);
   }
   document.getElementById('portsTitle').textContent = `Port Forwarding — #${pn} (${sname})`;
+  loadPortProfiles();
   document.getElementById('portsBody').textContent = 'Loading...';
   document.getElementById('portsTableWrap').innerHTML = '<div style="padding:12px; color:var(--muted); font-size:0.8rem;">Loading rules...</div>';
   try {
@@ -5132,6 +5433,21 @@ async function loadSettings() {
     document.getElementById('setTgAlerts').checked = !!s.tg_alerts;
     document.getElementById('setNewPass').value = '';
     document.getElementById('settingsJoinToken').textContent = s.join_token || '';
+    document.getElementById('setAlertOffline').value = s.alert_offline_sec ?? 45;
+    document.getElementById('setAlertCooldown').value = s.alert_cooldown_min ?? 15;
+    document.getElementById('setAlertLoss').value = s.alert_loss_pct ?? 25;
+    document.getElementById('setAlertDisk').value = s.alert_disk_pct ?? 90;
+    document.getElementById('setAutoHeal').checked = !!s.auto_heal_enabled;
+    document.getElementById('setHealLoss').value = s.auto_heal_loss_pct ?? 30;
+    document.getElementById('setHealDur').value = s.auto_heal_duration_sec ?? 60;
+    const fpSel = document.getElementById('setHealFailover');
+    if (fpSel) {
+      fpSel.innerHTML = '<option value="">Restart only (no protocol switch)</option>' +
+        (state.protocols || []).map(p => `<option value="${p}">${p.toUpperCase()}</option>`).join('');
+      fpSel.value = s.auto_heal_failover_proto || '';
+    }
+    document.getElementById('setDailyRep').checked = !!s.daily_report_enabled;
+    document.getElementById('setDailyHour').value = s.daily_report_hour ?? 9;
     const errBox = document.getElementById('tgErrorBox');
     if (state.tg_error) {
       errBox.textContent = `Telegram API Error: ${state.tg_error}`;
@@ -5153,6 +5469,16 @@ document.getElementById('settingsForm').addEventListener('submit', async (e) => 
         tg_chat_id: document.getElementById('setTgChat').value.trim(),
         tg_alerts: document.getElementById('setTgAlerts').checked,
         new_password: document.getElementById('setNewPass').value || null,
+        alert_offline_sec: parseInt(document.getElementById('setAlertOffline').value || '45', 10),
+        alert_cooldown_min: parseInt(document.getElementById('setAlertCooldown').value || '15', 10),
+        alert_loss_pct: parseInt(document.getElementById('setAlertLoss').value || '25', 10),
+        alert_disk_pct: parseInt(document.getElementById('setAlertDisk').value || '90', 10),
+        auto_heal_enabled: document.getElementById('setAutoHeal').checked,
+        auto_heal_loss_pct: parseInt(document.getElementById('setHealLoss').value || '30', 10),
+        auto_heal_duration_sec: parseInt(document.getElementById('setHealDur').value || '60', 10),
+        auto_heal_failover_proto: document.getElementById('setHealFailover').value || '',
+        daily_report_enabled: document.getElementById('setDailyRep').checked,
+        daily_report_hour: parseInt(document.getElementById('setDailyHour').value || '9', 10),
       }),
     });
     toast('Settings saved');
@@ -5387,6 +5713,8 @@ function renderCmdPalette() {
     { label: 'Download panel.db Backup', tag: 'Backup', fn: () => { closeModal('cmdModal'); window.location.href = '/api/backup/db'; } },
     { label: 'Go to Servers', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('servers'); } },
     { label: 'Go to Tunnels', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('tunnels'); } },
+    { label: 'Go to Topology Map', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('topology'); } },
+    { label: 'Open NOC Wallboard Mode', tag: 'View', fn: () => { closeModal('cmdModal'); toggleWallboard(true); } },
     { label: 'Go to Activity', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('logs'); } },
     { label: 'Go to Settings', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('settings'); } },
     ...(state.nodes || []).map(n => ({ label: `Server: ${n.name} (${n.public_ip || ''})`, tag: n.role, fn: () => { closeModal('cmdModal'); openDrawer(n.id); } })),
@@ -5404,14 +5732,445 @@ function renderCmdPalette() {
   });
 }
 
+/* ================================================================
+   INTERACTIVE TOPOLOGY MAP, NOC WALLBOARD, CHARTS, BENCHMARK,
+   BULK TUNNELS, PORT PROFILES & QUICK REMOTE CONSOLE
+   ================================================================ */
+let selectedTunnelIds = new Set();
+let nodeChartHours = 6;
+let tunChartHours = 6;
+let _lastSrvChartHtml = '';
+let _lastTunChartHtml = '';
+let _lastStHistHtml = '';
+
+function renderTopology() {
+  const wrap = document.getElementById('topologyCanvas');
+  if (!wrap) return;
+  const khNodes = (state.nodes || []).filter(n => n.role !== 'iran');
+  const irNodes = (state.nodes || []).filter(n => n.role === 'iran');
+  if (!khNodes.length && !irNodes.length) {
+    wrap.innerHTML = '<div class="empty">Connect Kharej and Iran servers to visualize the network topology.</div>';
+    return;
+  }
+  const rows = Math.max(khNodes.length, irNodes.length, 1);
+  const rowH = 92;
+  const H = Math.max(360, rows * rowH + 70);
+  const W = 900;
+  const leftX = 34, rightX = 636, boxW = 230, boxH = 64;
+  const posMap = {};
+
+  khNodes.forEach((n, i) => {
+    const y = 44 + i * rowH + Math.max(0, (H - 88 - khNodes.length * rowH) / 2);
+    posMap[n.id] = { x: leftX, y, cx: leftX + boxW, cy: y + boxH / 2, node: n };
+  });
+  irNodes.forEach((n, i) => {
+    const y = 44 + i * rowH + Math.max(0, (H - 88 - irNodes.length * rowH) / 2);
+    posMap[n.id] = { x: rightX, y, cx: rightX, cy: y + boxH / 2, node: n };
+  });
+
+  const linksSvg = (state.tunnels || []).map((t, idx) => {
+    const a = posMap[t.kharej_node_id], b = posMap[t.iran_node_id];
+    if (!a || !b) return '';
+    const tr = getPairedTraffic(t);
+    const stroke = !tr.up ? '#f43f5e' : (tr.pingMs === null || (tr.lossPct || 0) >= 20 ? '#f43f5e' : ((tr.lossPct || 0) > 0 || tr.pingMs >= 140 ? '#f59e0b' : '#22c55e'));
+    const width = Math.max(2, Math.min(6, 2 + Math.log10(tr.totalMbps + 1) * 1.4));
+    const offset = ((idx % 3) - 1) * 16;
+    const midX = (a.cx + b.cx) / 2;
+    const midY = (a.cy + b.cy) / 2 + offset;
+    const d = `M ${a.cx} ${a.cy} C ${midX - 60} ${a.cy + offset}, ${midX + 60} ${b.cy + offset}, ${b.cx} ${b.cy}`;
+    const lbl = `#${t.peer_number} ${t.protocol.toUpperCase()} • ${tr.pingMs !== null ? tr.pingMs.toFixed(0)+'ms' : 'Down'}${tr.totalMbps >= 0.5 ? ' • '+tr.totalMbps.toFixed(0)+'M' : ''}`;
+    return `
+      <g onclick="openPairedTunnelDrawer(${t.id})" style="cursor:pointer;">
+        <path class="topo-link" d="${d}" stroke="${stroke}" stroke-width="${width}" opacity="0.55" />
+        ${tr.up ? `<path class="topo-link-flow" d="${d}" stroke="${stroke}" stroke-width="${Math.max(1.5, width - 0.8)}" opacity="0.95" />` : ''}
+        <rect x="${midX - 72}" y="${midY - 11}" width="144" height="22" rx="11" fill="#0b1222" stroke="${stroke}" stroke-opacity="0.5" stroke-width="1"/>
+        <text x="${midX}" y="${midY + 4}" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-family="ui-monospace, monospace" font-weight="600">${esc(lbl)}</text>
+      </g>`;
+  }).join('');
+
+  const drawNode = (p) => {
+    const n = p.node, on = n.status === 'online', m = n.metrics || {};
+    const stroke = on ? (n.role === 'iran' ? 'rgba(167,139,250,0.5)' : 'rgba(56,189,248,0.5)') : 'rgba(244,63,94,0.55)';
+    return `
+      <g class="topo-node" onclick="openDrawer('${n.id}')">
+        <rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="12" fill="#111a2e" stroke="${stroke}" stroke-width="1.2"/>
+        <circle cx="${p.x + 16}" cy="${p.y + 22}" r="4.5" fill="${on ? '#22c55e' : '#f43f5e'}"/>
+        <text x="${p.x + 28}" y="${p.y + 26}" fill="#f1f5f9" font-size="13" font-weight="700">${esc((n.name || '').slice(0, 20))}</text>
+        <text x="${p.x + 16}" y="${p.y + 47}" fill="#8494ad" font-size="11" font-family="ui-monospace, monospace">${esc(n.public_ip || '-')} • CPU ${esc(m.cpu || '-')}</text>
+      </g>`;
+  };
+
+  wrap.innerHTML = `
+    <svg class="topo-svg" viewBox="0 0 ${W} ${H}">
+      <text x="${leftX}" y="22" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="1">KHAREJ NODES (${khNodes.length})</text>
+      <text x="${rightX}" y="22" fill="#a78bfa" font-size="11" font-weight="700" letter-spacing="1">IRAN NODES (${irNodes.length})</text>
+      ${linksSvg}
+      ${Object.values(posMap).map(drawNode).join('')}
+    </svg>`;
+}
+
+function toggleWallboard(show) {
+  const el = document.getElementById('wallboardOverlay');
+  el.classList.toggle('hidden', !show);
+  if (show) renderWallboard();
+}
+
+function renderWallboard() {
+  const clk = document.getElementById('wbClock');
+  if (clk) clk.textContent = `Live NOC View • Updated ${new Date().toLocaleTimeString()}`;
+  const wbStats = document.getElementById('wbStats');
+  if (wbStats) wbStats.innerHTML = document.getElementById('statsRow').innerHTML;
+
+  document.getElementById('wbTunnels').innerHTML = (state.tunnels || []).map(t => {
+    const tr = getPairedTraffic(t);
+    const bad = !tr.up || (tr.probes > 0 && (tr.pingMs === null || (tr.lossPct || 0) >= 20));
+    return `
+      <div class="wb-tile ${bad ? 'bad' : ''}" onclick="toggleWallboard(false); openPairedTunnelDrawer(${t.id})">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <strong style="font-size:0.86rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">#${t.peer_number} ${esc(t.name || t.kharej_name + ' - ' + t.iran_name)}</strong>
+          <span class="pill pill-proto">${esc(t.protocol.toUpperCase())}</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          ${renderPingCompact(tr.up, tr.pingMs, tr.lossPct, tr.probes)}
+          <span class="mono" style="font-size:0.72rem; color:var(--muted);">${formatBytes(tr.totalBytes)}</span>
+        </div>
+        ${renderTrafficCell(tr.rxMbps, tr.txMbps, null, tr.hasStats)}
+      </div>`;
+  }).join('') || '<div class="empty">No paired tunnels.</div>';
+
+  document.getElementById('wbServers').innerHTML = (state.nodes || []).map(n => {
+    const on = n.status === 'online', m = n.metrics || {};
+    return `
+      <div class="wb-tile ${!on ? 'bad' : ''}" onclick="toggleWallboard(false); openDrawer('${n.id}')">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong style="font-size:0.86rem;"><span class="dot ${on ? 'dot-up' : 'dot-down'}" style="display:inline-block; margin-right:6px;"></span>${esc(n.name)}</strong>
+          <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+        </div>
+        <div class="mono" style="font-size:0.74rem; color:var(--muted);">CPU ${esc(m.cpu || '-')} &bull; RAM ${esc(m.ram_pct || '-')} &bull; Disk ${esc(m.disk_pct || '-')}</div>
+        ${renderTrafficCell(parseFloat(m.rx_mbps || '0') || 0, parseFloat(m.tx_mbps || '0') || 0, null, on)}
+      </div>`;
+  }).join('');
+}
+
+/* SVG Area Chart Builder */
+function _buildAreaChartSvg(points, seriesDefs, ySuffix = '') {
+  if (!points || points.length < 2) {
+    return '<div style="font-size:0.75rem; color:var(--muted); padding:18px 0; text-align:center;">Collecting history samples (updates every 30s)...</div>';
+  }
+  const W = 380, H = 90, padT = 8, padB = 14;
+  let maxV = 1;
+  for (const s of seriesDefs) {
+    for (const p of points) {
+      const v = Number(p[s.key] ?? 0);
+      if (!isNaN(v) && v > maxV) maxV = v;
+    }
+  }
+  const usableH = H - padT - padB;
+  const xOf = (i) => (i / Math.max(1, points.length - 1)) * W;
+  const yOf = (v) => padT + usableH - (Math.max(0, v) / maxV) * usableH;
+
+  const paths = seriesDefs.map((s, si) => {
+    const coords = points.map((p, i) => [xOf(i), yOf(Number(p[s.key] ?? 0) || 0)]);
+    const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ');
+    const areaD = `${lineD} L${W},${padT + usableH} L0,${padT + usableH} Z`;
+    const gid = `cg_${s.key}_${si}_${Math.floor(Math.random()*9999)}`;
+    return `
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${s.color}" stop-opacity="0.34"/><stop offset="100%" stop-color="${s.color}" stop-opacity="0.02"/></linearGradient></defs>
+      <path d="${areaD}" fill="url(#${gid})"/>
+      <path d="${lineD}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).join('');
+
+  const tStart = new Date(points[0].ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const tEnd = new Date(points[points.length - 1].ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `
+    <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <line x1="0" y1="${padT}" x2="${W}" y2="${padT}" stroke="rgba(148,163,184,0.1)" stroke-dasharray="3 3"/>
+      <line x1="0" y1="${padT + usableH}" x2="${W}" y2="${padT + usableH}" stroke="rgba(148,163,184,0.14)"/>
+      ${paths}
+      <text x="2" y="${padT + 9}" fill="#8494ad" font-size="9" font-family="ui-monospace, monospace">${maxV.toFixed(maxV < 10 ? 1 : 0)}${ySuffix}</text>
+      <text x="2" y="${H - 2}" fill="#64748b" font-size="8.5" font-family="ui-monospace, monospace">${tStart}</text>
+      <text x="${W - 2}" y="${H - 2}" text-anchor="end" fill="#64748b" font-size="8.5" font-family="ui-monospace, monospace">${tEnd}</text>
+    </svg>`;
+}
+
+async function loadNodeChart(nodeId, hours = 6) {
+  nodeChartHours = hours;
+  const slot = document.getElementById('srvChartSlot');
+  if (!slot) return;
+  try {
+    const res = await api(`/api/history/node/${nodeId}?hours=${hours}`);
+    const pts = res.points || [];
+    const btns = [0.25, 1, 6, 24].map(h => `<button type="button" class="seg-btn ${hours === h ? 'active' : ''}" style="padding:2px 7px; font-size:0.7rem;" onclick="loadNodeChart('${nodeId}',${h})">${h < 1 ? '15m' : h + 'h'}</button>`).join('');
+    _lastSrvChartHtml = `
+      <div class="chart-box">
+        <div class="chart-head">
+          <div class="chart-legend"><span><i style="background:#38bdf8"></i>CPU %</span><span><i style="background:#a78bfa"></i>RAM %</span></div>
+          <div class="segmented">${btns}</div>
+        </div>
+        ${_buildAreaChartSvg(pts, [{ key: 'cpu', color: '#38bdf8' }, { key: 'ram', color: '#a78bfa' }], '%')}
+      </div>`;
+    if (document.getElementById('srvChartSlot')) document.getElementById('srvChartSlot').innerHTML = _lastSrvChartHtml;
+  } catch {}
+}
+
+async function loadTunnelChart(tid, hours = 6) {
+  tunChartHours = hours;
+  const slot = document.getElementById('tunChartSlot');
+  if (!slot) return;
+  try {
+    const res = await api(`/api/history/tunnel/${tid}?hours=${hours}`);
+    const pts = res.points || [];
+    const btns = [0.25, 1, 6, 24].map(h => `<button type="button" class="seg-btn ${hours === h ? 'active' : ''}" style="padding:2px 7px; font-size:0.7rem;" onclick="loadTunnelChart(${tid},${h})">${h < 1 ? '15m' : h + 'h'}</button>`).join('');
+    _lastTunChartHtml = `
+      <div class="chart-box">
+        <div class="chart-head">
+          <div class="chart-legend"><span><i style="background:#4ade80"></i>Ping ms</span><span><i style="background:#38bdf8"></i>DL Mbps</span><span><i style="background:#a78bfa"></i>UL Mbps</span></div>
+          <div class="segmented">${btns}</div>
+        </div>
+        ${_buildAreaChartSvg(pts, [{ key: 'ping_ms', color: '#4ade80' }], 'ms')}
+        ${_buildAreaChartSvg(pts, [{ key: 'rx', color: '#38bdf8' }, { key: 'tx', color: '#a78bfa' }], 'M')}
+      </div>`;
+    if (document.getElementById('tunChartSlot')) document.getElementById('tunChartSlot').innerHTML = _lastTunChartHtml;
+  } catch {}
+}
+
+async function loadSpeedtestHistory(tid) {
+  const slot = document.getElementById('tunSpeedHistSlot');
+  if (!slot) return;
+  try {
+    const res = await api(`/api/speedtests/${tid}?limit=5`);
+    const items = res.items || [];
+    if (!items.length) { _lastStHistHtml = ''; slot.innerHTML = ''; return; }
+    _lastStHistHtml = `
+      <div>
+        <div class="action-group-title">Recent Speed Tests</div>
+        <div class="st-hist-list mono">
+          ${items.map((it, idx) => {
+            const prev = items[idx + 1];
+            let delta = '';
+            if (prev && prev.dl_mbps && it.dl_mbps) {
+              const pct = Math.round(((it.dl_mbps - prev.dl_mbps) / prev.dl_mbps) * 100);
+              if (Math.abs(pct) >= 3) delta = `<span class="st-delta ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? '+' : ''}${pct}%</span>`;
+            }
+            const dt = new Date(it.ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+            return `
+              <div class="st-hist-row">
+                <span style="color:var(--muted);">${dt}</span>
+                <span><span class="bw-rx">&darr; ${it.dl_mbps ?? '-'}</span> / <span class="bw-tx">&uarr; ${it.ul_mbps ?? '-'}</span> Mbps ${delta}</span>
+                <span style="color:var(--muted);">${it.ping_ms != null ? it.ping_ms + 'ms' : ''}</span>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+    if (document.getElementById('tunSpeedHistSlot')) document.getElementById('tunSpeedHistSlot').innerHTML = _lastStHistHtml;
+  } catch {}
+}
+
+/* Protocol Auto-Benchmark Modal */
+async function openBenchProtocolsModal(tid) {
+  const t = (state.tunnels || []).find(x => x.id === tid);
+  if (!t) return;
+  const defProtos = ['gre', 'xgre', 'ipip', 'fou-gre', 'vxlan'];
+  if (!confirm(`Benchmark protocols (${defProtos.join(', ').toUpperCase()}) on Tunnel #${t.peer_number}?\nThis briefly switches the tunnel between protocols (~30-45s) and restores ${t.protocol.toUpperCase()} afterward.`)) return;
+
+  document.getElementById('benchTitle').textContent = `Protocol Auto-Benchmark — #${t.peer_number}`;
+  document.getElementById('benchBody').innerHTML = `
+    <div class="res-stage res-loader">
+      <div class="res-radar"><div class="res-radar-ring"></div><div class="res-radar-ring r2"></div><div class="res-radar-core">${_svgIcon('speed')}</div></div>
+      <div>
+        <div class="res-loader-title">Benchmarking ${defProtos.length} protocols across Kharej &harr; Iran...</div>
+        <div class="res-loader-sub">Measuring throughput, ping, jitter &amp; loss for each protocol</div>
+      </div>
+      <div class="res-sweep-track"><div class="res-sweep-bar"></div></div>
+    </div>`;
+  document.getElementById('benchModal').classList.remove('hidden');
+
+  try {
+    const res = await api(`/api/tunnels/${tid}/benchmark-protocols`, {
+      method: 'POST',
+      body: JSON.stringify({ protocols: defProtos }),
+    });
+    const rows = res.results || [];
+    const winner = res.winner || t.protocol;
+    document.getElementById('benchBody').innerHTML = `
+      <div class="res-stage">
+        <div class="res-banner">
+          <div class="res-banner-left">
+            <div class="res-badge-ico ok">${_svgIcon('ok')}</div>
+            <div>
+              <div class="res-headline">Best Protocol: ${esc(winner.toUpperCase())}</div>
+              <div class="res-meta">Restored original (${esc((res.original || t.protocol).toUpperCase())}) &bull; click Switch to apply winner</div>
+            </div>
+          </div>
+          <button class="btn btn-success btn-sm" onclick="applyBenchWinner(${tid},'${esc(winner)}')">Switch to ${esc(winner.toUpperCase())}</button>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          ${rows.map((r, idx) => `
+            <div class="bench-row ${idx === 0 && r.ok ? 'winner' : ''}" style="animation-delay:${idx * 0.05}s">
+              <span class="bench-rank">${idx + 1}</span>
+              <span class="pill pill-proto">${esc(r.protocol.toUpperCase())}</span>
+              <div class="mono" style="font-size:0.78rem;">
+                ${r.ok
+                  ? `<span class="bw-rx">&darr; ${r.dl_mbps}</span> / <span class="bw-tx">&uarr; ${r.ul_mbps} Mbps</span> &bull; <span class="lat-good">${r.ping_ms ?? '-'} ms</span> &bull; Jit ${r.jitter_ms ?? '-'}ms`
+                  : `<span style="color:var(--red);">${esc(r.error || 'Failed')}</span>`}
+              </div>
+              <button class="btn btn-xs ${idx === 0 && r.ok ? 'btn-primary' : ''}" ${!r.ok ? 'disabled' : ''} onclick="applyBenchWinner(${tid},'${esc(r.protocol)}')">Use</button>
+            </div>`).join('')}
+        </div>
+      </div>`;
+  } catch (e) {
+    document.getElementById('benchBody').innerHTML = `<div class="res-banner"><div class="res-headline" style="color:var(--red);">${esc(e.message)}</div></div>`;
+  }
+}
+
+async function applyBenchWinner(tid, proto) {
+  closeModal('benchModal');
+  showOutputLoading(`Switch Mode → ${proto.toUpperCase()}`, 'Switching both servers to benchmark winner...', 'switch_mode');
+  try {
+    const res = await api(`/api/tunnels/${tid}/switch-mode`, { method: 'POST', body: JSON.stringify({ mode: proto }) });
+    showOutputResult(`Switch Mode → ${proto.toUpperCase()}`, res.output || (res.ok ? 'Switched!' : 'Failed'), !!res.ok, 'switch_mode');
+    refreshAll();
+  } catch (e) { showOutputResult(`Switch Mode → ${proto.toUpperCase()}`, e.message, false, 'switch_mode'); }
+}
+
+/* Bulk Tunnel Selection & Batch Operations */
+function toggleTunnelSel(tid, checked) {
+  if (checked) selectedTunnelIds.add(tid);
+  else selectedTunnelIds.delete(tid);
+  renderBulkTunnelBar();
+}
+
+function toggleAllTunnelsSel(checked) {
+  selectedTunnelIds.clear();
+  if (checked) (state.tunnels || []).forEach(t => selectedTunnelIds.add(t.id));
+  document.querySelectorAll('.tun-sel-cb').forEach(cb => { cb.checked = checked; });
+  renderBulkTunnelBar();
+}
+
+function renderBulkTunnelBar() {
+  const bar = document.getElementById('bulkTunnelBar');
+  if (!bar) return;
+  const ids = Array.from(selectedTunnelIds).filter(id => (state.tunnels || []).some(t => t.id === id));
+  bar.classList.toggle('hidden', ids.length === 0);
+  if (!ids.length) { bar.innerHTML = ''; return; }
+  const protoOpts = (state.protocols || []).map(p => `<option value="${p}">${p.toUpperCase()}</option>`).join('');
+  bar.innerHTML = `
+    <span style="font-size:0.82rem; font-weight:600; color:var(--text);">${ids.length} tunnel${ids.length > 1 ? 's' : ''} selected</span>
+    <div class="btn-row">
+      <button class="btn btn-xs" onclick="runBulkTunnels('restart','Restart Selected Tunnels')">Restart</button>
+      <button class="btn btn-xs" onclick="runBulkTunnels('ping_both','Ping Selected Tunnels')">Ping Both</button>
+      <button class="btn btn-xs" onclick="runBulkTunnels('speedtest','Speed Test Selected Tunnels')">Speed Test</button>
+      <select id="bulkTunProto" style="width:auto; padding:4px 8px; font-size:0.75rem;">${protoOpts}</select>
+      <button class="btn btn-primary btn-xs" onclick="runBulkTunnels('switch_mode','Batch Switch Protocol')">Switch Proto</button>
+      <button class="btn btn-ghost btn-xs" onclick="toggleAllTunnelsSel(false)">Clear</button>
+    </div>`;
+}
+
+async function runBulkTunnels(action, title) {
+  const ids = Array.from(selectedTunnelIds);
+  if (!ids.length) return;
+  const proto = action === 'switch_mode' ? document.getElementById('bulkTunProto')?.value : '';
+  if (action === 'switch_mode' && !confirm(`Switch ${ids.length} selected tunnel(s) to ${proto.toUpperCase()}?`)) return;
+
+  document.getElementById('bulkTitle').textContent = title;
+  document.getElementById('bulkPickView').classList.add('hidden');
+  document.getElementById('bulkRunView').classList.remove('hidden');
+  document.getElementById('bulkModal').classList.remove('hidden');
+  const doneBtn = document.getElementById('bulkDoneBtn');
+  doneBtn.disabled = true;
+
+  const tMap = Object.fromEntries((state.tunnels || []).map(t => [t.id, t]));
+  const items = ids.map(id => ({ id, name: `#${tMap[id]?.peer_number || id} ${tMap[id]?.name || ''}`.trim(), status: 'wait', msg: 'Queued' }));
+  const renderList = () => {
+    const okC = items.filter(x => x.status === 'ok').length;
+    const errC = items.filter(x => x.status === 'err').length;
+    document.getElementById('bulkProgressMeta').textContent = `Completed ${okC + errC}/${items.length} (${okC} OK, ${errC} failed)`;
+    document.getElementById('bulkList').innerHTML = items.map(x => `
+      <div class="bulk-row">
+        <div class="bulk-left"><span class="chk-ico ${x.status}">${x.status === 'ok' ? '✓' : (x.status === 'err' ? '!' : '')}</span><strong>${esc(x.name)}</strong></div>
+        <span class="mono" style="font-size:0.73rem; color:${x.status==='err'?'var(--red)':'var(--muted)'}; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(x.msg)}</span>
+      </div>`).join('');
+  };
+  renderList();
+
+  for (const cur of items) {
+    cur.status = 'spin'; cur.msg = 'Running...'; renderList();
+    try {
+      const res = action === 'switch_mode'
+        ? await api(`/api/tunnels/${cur.id}/switch-mode`, { method: 'POST', body: JSON.stringify({ mode: proto }) })
+        : await api(`/api/tunnels/${cur.id}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+      cur.status = res.ok ? 'ok' : 'err';
+      cur.msg = (res.output || (res.ok ? 'Done' : 'Failed')).split('\n')[0].slice(0, 80);
+    } catch (e) {
+      cur.status = 'err'; cur.msg = e.message;
+    }
+    renderList();
+  }
+  doneBtn.disabled = false;
+  refreshAll();
+}
+
+/* Saved Port Forwarding Profiles */
+async function loadPortProfiles() {
+  const row = document.getElementById('portProfilesRow');
+  if (!row) return;
+  try {
+    const res = await api('/api/port-profiles');
+    const profs = res.profiles || [];
+    row.innerHTML = profs.map(p => `
+      <span class="preset-chip" style="display:inline-flex; align-items:center; gap:5px;">
+        <span onclick="applyPortPreset('${esc(p.ports)}','${esc(p.proto)}'); if('${esc(p.peer_port || '')}') document.getElementById('pfPeerPort').value='${esc(p.peer_port || '')}';">${esc(p.name)}</span>
+        <span onclick="event.stopPropagation(); deletePortProfile(${p.id})" style="opacity:0.55; font-weight:700;" title="Delete profile">&times;</span>
+      </span>`).join('') || '<span style="font-size:0.73rem; color:var(--muted);">No saved profiles yet.</span>';
+  } catch {}
+}
+
+async function saveCurrentPortProfile() {
+  const ports = document.getElementById('pfPorts').value.trim();
+  const proto = document.getElementById('pfProto').value;
+  const peer_port = document.getElementById('pfPeerPort').value.trim();
+  if (!ports) { toast('Enter port(s) first'); return; }
+  const name = prompt('Profile name:', `${proto.toUpperCase()} ${ports}`);
+  if (!name || !name.trim()) return;
+  try {
+    await api('/api/port-profiles', { method: 'POST', body: JSON.stringify({ name: name.trim(), proto, ports, peer_port }) });
+    toast('Port profile saved');
+    await loadPortProfiles();
+  } catch (e) { toast(e.message); }
+}
+
+async function deletePortProfile(pid) {
+  if (!confirm('Delete this saved port profile?')) return;
+  try {
+    await api(`/api/port-profiles/${pid}`, { method: 'DELETE' });
+    await loadPortProfiles();
+  } catch (e) { toast(e.message); }
+}
+
+/* Quick Remote Command Runner */
+async function runNodeExec(nid, nodeName, presetCmd = '') {
+  const inp = document.getElementById(`execInput-${nid}`);
+  const cmd = (presetCmd || (inp ? inp.value : '')).trim();
+  if (!cmd) { toast('Enter a command'); return; }
+  if (inp && presetCmd) inp.value = presetCmd;
+  showOutputLoading(`Exec on ${nodeName}`, `$ ${cmd}`, 'logs');
+  try {
+    const res = await api(`/api/nodes/${nid}/exec`, { method: 'POST', body: JSON.stringify({ command: cmd }) });
+    showOutputResult(`$ ${cmd} — ${nodeName}`, res.output || (res.ok ? 'Done.' : 'Failed.'), !!res.ok, 'logs');
+  } catch (e) {
+    showOutputResult(`$ ${cmd} — ${nodeName}`, e.message, false, 'logs');
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     openCmdPalette();
   } else if (e.key === 'Escape') {
+    toggleWallboard(false);
     closeDrawer();
     closeTunnelDrawer();
-    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal', 'trafficLimitModal'].forEach(closeModal);
+    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal', 'trafficLimitModal', 'benchModal'].forEach(closeModal);
   }
 });
 
