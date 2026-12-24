@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 import hashlib
 import hmac
 import json
@@ -148,6 +150,196 @@ def _remove_existing_paired_slot(kharej_node_id: str, iran_node_id: str, peer_nu
         conn.commit()
     finally:
         conn.close()
+
+
+def _init_extra_tables() -> None:
+    db_path = _get_db_path()
+    if not db_path:
+        return
+    os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS node_history (
+                ts INTEGER NOT NULL,
+                node_id TEXT NOT NULL,
+                cpu REAL DEFAULT 0,
+                ram REAL DEFAULT 0,
+                rx REAL DEFAULT 0,
+                tx REAL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_node_hist_nid_ts ON node_history(node_id, ts);
+
+            CREATE TABLE IF NOT EXISTS tunnel_history (
+                ts INTEGER NOT NULL,
+                tunnel_id INTEGER NOT NULL,
+                ping_ms REAL,
+                loss_pct REAL DEFAULT 0,
+                rx REAL DEFAULT 0,
+                tx REAL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_tun_hist_tid_ts ON tunnel_history(tunnel_id, ts);
+
+            CREATE TABLE IF NOT EXISTS speedtest_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                tunnel_id INTEGER NOT NULL,
+                dl_mbps REAL,
+                ul_mbps REAL,
+                ping_ms REAL,
+                jitter_ms REAL,
+                loss_pct REAL,
+                protocol TEXT DEFAULT '',
+                raw TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_st_hist_tid_ts ON speedtest_history(tunnel_id, ts);
+
+            CREATE TABLE IF NOT EXISTS port_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT UNIQUE NOT NULL,
+                proto TEXT NOT NULL DEFAULT 'both',
+                ports TEXT NOT NULL,
+                peer_port TEXT DEFAULT ''
+            );
+            """
+        )
+        # Seed helpful default profiles only if empty
+        cnt = conn.execute("SELECT COUNT(*) FROM port_profiles").fetchone()[0]
+        if cnt == 0:
+            conn.executemany(
+                "INSERT OR IGNORE INTO port_profiles(name, proto, ports, peer_port) VALUES(?, ?, ?, ?)",
+                [
+                    ("Xray / TLS (443, 8443, 2053)", "tcp", "443,8443,2053", ""),
+                    ("HTTPS + QUIC (443)", "both", "443", ""),
+                    ("WireGuard (51820)", "udp", "51820", ""),
+                    ("L2TP / IPsec (500, 4500)", "udp", "500,4500", ""),
+                    ("Gaming Range (20000-20100)", "both", "20000-20100", ""),
+                ],
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _parse_float_pct(val: Any) -> float:
+    try:
+        return float(str(val or "0").replace("%", "").strip())
+    except Exception:
+        return 0.0
+
+
+def _record_metrics_snapshot(nodes: List[Dict[str, Any]], tunnels: List[Dict[str, Any]]) -> None:
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return
+    now = int(time.time())
+    cutoff = now - 86400
+    node_map = {n["id"]: n for n in nodes}
+    node_rows = []
+    for n in nodes:
+        if n.get("status") != "online":
+            continue
+        m = n.get("metrics") or {}
+        node_rows.append((
+            now,
+            n["id"],
+            _parse_float_pct(m.get("cpu")),
+            _parse_float_pct(m.get("ram_pct")),
+            _parse_float_pct(m.get("rx_mbps")),
+            _parse_float_pct(m.get("tx_mbps")),
+        ))
+
+    tun_rows = []
+    for t in tunnels:
+        kn = node_map.get(t.get("kharej_node_id"))
+        in_ = node_map.get(t.get("iran_node_id"))
+        k_pn = str(t.get("kharej_peer_number") or t.get("peer_number"))
+        i_pn = str(t.get("iran_peer_number") or t.get("peer_number"))
+        kt = next((x for x in (kn or {}).get("tunnels", []) if str(x.get("num")) == k_pn), None)
+        it = next((x for x in (in_ or {}).get("tunnels", []) if str(x.get("num")) == i_pn), None)
+        ref = kt or it or {}
+        pref = kt if (kt and (kt.get("probes") or 0) > 0) else (it if (it and (it.get("probes") or 0) > 0) else ref)
+        ping_ms = pref.get("ping_ms")
+        loss_pct = pref.get("loss_pct") if pref.get("loss_pct") is not None else (0.0 if ping_ms is not None else 100.0)
+        rx = _parse_float_pct(ref.get("rx_mbps"))
+        tx = _parse_float_pct(ref.get("tx_mbps"))
+        tun_rows.append((now, int(t["id"]), float(ping_ms) if ping_ms is not None else None, float(loss_pct), rx, tx))
+
+    conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        if node_rows:
+            conn.executemany("INSERT INTO node_history(ts, node_id, cpu, ram, rx, tx) VALUES(?,?,?,?,?,?)", node_rows)
+        if tun_rows:
+            conn.executemany("INSERT INTO tunnel_history(ts, tunnel_id, ping_ms, loss_pct, rx, tx) VALUES(?,?,?,?,?,?)", tun_rows)
+        conn.execute("DELETE FROM node_history WHERE ts < ?", (cutoff,))
+        conn.execute("DELETE FROM tunnel_history WHERE ts < ?", (cutoff,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _parse_speedtest_metrics(raw: str) -> Dict[str, Optional[float]]:
+    clean = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", raw or "")
+    def _to_mbps(m: Optional[re.Match]) -> Optional[float]:
+        if not m:
+            return None
+        v = float(m.group(1))
+        u = (m.group(2) or "Mbps").lower()
+        if u.startswith("g"):
+            v *= 1000.0
+        elif u.startswith("k"):
+            v /= 1000.0
+        return round(v, 1)
+    dl = _to_mbps(re.search(r"Download\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*(Mbits/sec|Mbps|Gbits/sec|Gbps|Kbits/sec|Kbps)?", clean, re.I))
+    ul = _to_mbps(re.search(r"Upload\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*(Mbits/sec|Mbps|Gbits/sec|Gbps|Kbits/sec|Kbps)?", clean, re.I))
+    pm = re.search(r"Ping\s*:\s*min\s+[0-9.]+\s*ms\s*/\s*avg\s+([0-9.]+)\s*ms", clean, re.I)
+    jm = re.search(r"Jitter\s*:\s*([0-9.]+)\s*ms", clean, re.I)
+    lm = re.search(r"Packet\s+loss\s*:\s*([0-9.]+)%", clean, re.I)
+    return {
+        "dl_mbps": dl,
+        "ul_mbps": ul,
+        "ping_ms": round(float(pm.group(1)), 1) if pm else None,
+        "jitter_ms": round(float(jm.group(1)), 1) if jm else None,
+        "loss_pct": round(float(lm.group(1)), 1) if lm else None,
+    }
+
+
+def _save_speedtest_result(tid: int, protocol: str, raw: str) -> Dict[str, Any]:
+    parsed = _parse_speedtest_metrics(raw)
+    db_path = _get_db_path()
+    if os.path.isfile(db_path) and (parsed["dl_mbps"] is not None or parsed["ul_mbps"] is not None):
+        conn = sqlite3.connect(db_path, timeout=10)
+        try:
+            conn.execute(
+                """
+                INSERT INTO speedtest_history(ts, tunnel_id, dl_mbps, ul_mbps, ping_ms, jitter_ms, loss_pct, protocol, raw)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(time.time()),
+                    int(tid),
+                    parsed["dl_mbps"],
+                    parsed["ul_mbps"],
+                    parsed["ping_ms"],
+                    parsed["jitter_ms"],
+                    parsed["loss_pct"],
+                    protocol or "",
+                    (raw or "")[:4000],
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return parsed
+
+
+def _get_setting_int(key: str, default: int, lo: int, hi: int) -> int:
+    try:
+        v = int(float(db.get_setting(key, str(default))))
+        return max(lo, min(hi, v))
+    except Exception:
+        return default
 
 
 class PanelManager:
@@ -494,6 +686,11 @@ class PanelManager:
             ok, out, _ = await self.send_rpc(
                 t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "speed-test", "direction": "bidir"}, timeout=65.0
             )
+            if ok and out:
+                try:
+                    _save_speedtest_result(tid, t.get("protocol", ""), out)
+                except Exception:
+                    pass
             self.db.add_log(source, "tunnel:speedtest", f"#{pn} -> {'OK' if ok else 'Fail'}", ok)
             return ok, out or ("Speed test finished." if ok else "Speed test failed.")
         if action == "logs_iran":
@@ -553,6 +750,72 @@ class PanelManager:
         self.db.add_log(source, "switch_mode", f"#{pn} -> {mode.upper()}", ok)
         return ok, out
 
+    async def benchmark_paired_tunnel_protocols(
+        self, tid: int, protocols: Optional[List[str]] = None, source: str = "web"
+    ) -> Tuple[bool, Dict[str, Any]]:
+        t = self.db.get_paired_tunnel(tid)
+        if not t:
+            return False, {"error": "Paired tunnel not found."}
+        orig_proto = (t.get("protocol") or "gre").lower()
+        k_pn = t.get("kharej_peer_number") or t["peer_number"]
+        i_pn = t.get("iran_peer_number") or t["peer_number"]
+        candidates = [p.lower().strip() for p in (protocols or ["gre", "xgre", "ipip", "fou-gre", "vxlan"]) if p.lower().strip() in VALID_MODES]
+        if orig_proto not in candidates:
+            candidates.insert(0, orig_proto)
+        results: List[Dict[str, Any]] = []
+        current_proto = orig_proto
+        try:
+            for proto in candidates:
+                if proto != current_proto:
+                    sw_ok, sw_out = await self.switch_paired_tunnel_mode(tid, proto, source=source)
+                    if not sw_ok:
+                        results.append({"protocol": proto, "ok": False, "error": sw_out[:180], "score": -1})
+                        continue
+                    current_proto = proto
+                    await asyncio.sleep(1.0)
+                l_ok, l_out, _ = await self.send_rpc(
+                    t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": "speed-listen"}, timeout=35.0
+                )
+                if not l_ok:
+                    results.append({"protocol": proto, "ok": False, "error": l_out[:180], "score": -1})
+                    continue
+                if "already running" not in (l_out or "").lower() and "active" not in (l_out or "").lower():
+                    await asyncio.sleep(0.25)
+                st_ok, st_out, _ = await self.send_rpc(
+                    t["iran_node_id"],
+                    "tunnel_action",
+                    {"peer_number": i_pn, "action": "speed-test", "duration": 2, "streams": 12, "omit": 0},
+                    timeout=35.0,
+                )
+                m = _parse_speedtest_metrics(st_out or "")
+                dl = m.get("dl_mbps") or 0.0
+                ul = m.get("ul_mbps") or 0.0
+                ping = m.get("ping_ms")
+                jit = m.get("jitter_ms")
+                loss = m.get("loss_pct") if m.get("loss_pct") is not None else (0.0 if st_ok else 100.0)
+                score = round((dl + ul) / 2.0 - (ping or 120.0) * 1.5 - (jit or 20.0) * 3.0 - loss * 10.0, 1) if st_ok else -1
+                results.append({
+                    "protocol": proto,
+                    "ok": bool(st_ok),
+                    "dl_mbps": dl,
+                    "ul_mbps": ul,
+                    "ping_ms": ping,
+                    "jitter_ms": jit,
+                    "loss_pct": loss,
+                    "score": score,
+                    "error": "" if st_ok else (st_out or "Failed")[:180],
+                })
+        finally:
+            if current_proto != orig_proto:
+                try:
+                    await self.switch_paired_tunnel_mode(tid, orig_proto, source=source)
+                except Exception:
+                    pass
+        results.sort(key=lambda r: (1 if r.get("ok") else 0, r.get("score", -1)), reverse=True)
+        winner = next((r["protocol"] for r in results if r.get("ok")), orig_proto)
+        self.db.add_log(source, "tunnel:benchmark", f"#{k_pn} tested {len(results)} protocols -> winner {winner.upper()}", True)
+        return True, {"original": orig_proto, "winner": winner, "results": results}
+
     async def delete_paired_tunnel(self, tid: int, source: str = "web") -> Tuple[bool, str]:
         t = self.db.get_paired_tunnel(tid)
         if not t:
@@ -577,23 +840,132 @@ manager.bot = tg_bot
 
 async def _watchdog_loop():
     alerted_offline = set()
+    alert_cooldowns: Dict[str, float] = {}
+    bad_tunnel_since: Dict[int, float] = {}
+    heal_stage: Dict[int, int] = {}
+    last_hist_ts = 0.0
+    last_report_day = ""
+
+    def _can_alert(key: str, cooldown_sec: float) -> bool:
+        now_t = time.time()
+        if now_t - alert_cooldowns.get(key, 0.0) >= cooldown_sec:
+            alert_cooldowns[key] = now_t
+            return True
+        return False
+
     while True:
         try:
             await asyncio.sleep(15.0)
             now = time.time()
-            for n in db.list_nodes():
+            offline_sec = _get_setting_int("alert_offline_sec", 45, 15, 600)
+            loss_thresh = _get_setting_int("alert_loss_pct", 25, 5, 100)
+            disk_thresh = _get_setting_int("alert_disk_pct", 90, 50, 99)
+            cooldown_sec = _get_setting_int("alert_cooldown_min", 15, 1, 1440) * 60.0
+
+            auto_heal_on = db.get_setting("auto_heal_enabled", "0") == "1"
+            heal_loss = _get_setting_int("auto_heal_loss_pct", 30, 10, 100)
+            heal_dur = _get_setting_int("auto_heal_duration_sec", 60, 20, 600)
+            failover_proto = (db.get_setting("auto_heal_failover_proto", "") or "").lower().strip()
+
+            nodes = db.list_nodes()
+            tunnels = db.list_paired_tunnels()
+            node_map = {n["id"]: n for n in nodes}
+
+            # 1. Server offline + disk threshold alerts
+            for n in nodes:
                 nid = n["id"]
                 if n["status"] == "online":
-                    if not manager.is_connected(nid) or (now - n.get("last_seen", 0) > 40.0):
+                    if not manager.is_connected(nid) or (now - n.get("last_seen", 0) > offline_sec):
                         db.set_node_status(nid, "offline")
-                        if nid not in alerted_offline:
+                        if nid not in alerted_offline and _can_alert(f"off:{nid}", cooldown_sec):
                             alerted_offline.add(nid)
                             await tg_bot.send_alert(
-                                f"⚠️ <b>Server Offline</b>\n<b>{html_esc(n['name'])}</b> (<code>{html_esc(n['public_ip'])}</code>) lost connection to the panel."
+                                f"⚠️ <b>Server Offline</b>\n<b>{html_esc(n['name'])}</b> (<code>{html_esc(n['public_ip'])}</code>) offline &gt;{offline_sec}s."
+                            )
+                    else:
+                        disk_p = _parse_float_pct((n.get("metrics") or {}).get("disk_pct"))
+                        if disk_p >= disk_thresh and _can_alert(f"disk:{nid}", cooldown_sec):
+                            await tg_bot.send_alert(
+                                f"💾 <b>High Disk Usage</b>\n<b>{html_esc(n['name'])}</b> is at <b>{disk_p:.0f}%</b> (threshold {disk_thresh}%)."
                             )
                 else:
                     if manager.is_connected(nid) and nid in alerted_offline:
                         alerted_offline.discard(nid)
+
+            # 2. Record rolling 24h history every 30s
+            if now - last_hist_ts >= 30.0:
+                last_hist_ts = now
+                try:
+                    _record_metrics_snapshot(nodes, tunnels)
+                except Exception:
+                    pass
+
+            # 3. Packet-loss alerts & Auto-Heal / Protocol Failover
+            for t in tunnels:
+                tid = int(t["id"])
+                kn = node_map.get(t.get("kharej_node_id"))
+                in_ = node_map.get(t.get("iran_node_id"))
+                if not (kn and in_ and kn.get("status") == "online" and in_.get("status") == "online"):
+                    bad_tunnel_since.pop(tid, None)
+                    continue
+                k_pn = str(t.get("kharej_peer_number") or t.get("peer_number"))
+                kt = next((x for x in kn.get("tunnels", []) if str(x.get("num")) == k_pn), None)
+                if not kt:
+                    continue
+                probes = int(kt.get("probes") or 0)
+                loss = float(kt.get("loss_pct") if kt.get("loss_pct") is not None else 0.0)
+                is_down = kt.get("state") != "Connected"
+                is_lossy = probes >= 3 and (kt.get("ping_ms") is None or loss >= loss_thresh)
+
+                if is_lossy and _can_alert(f"loss:{tid}", cooldown_sec):
+                    await tg_bot.send_alert(
+                        f"📉 <b>Tunnel Packet Loss</b>\n<b>#{t['peer_number']} {html_esc(t.get('name') or '')}</b>: <b>{loss:.0f}% loss</b>."
+                    )
+
+                if auto_heal_on:
+                    bad = is_down or (probes >= 3 and (kt.get("ping_ms") is None or loss >= heal_loss))
+                    if bad:
+                        since = bad_tunnel_since.setdefault(tid, now)
+                        if now - since >= heal_dur:
+                            stage = heal_stage.get(tid, 0)
+                            if stage == 0:
+                                heal_stage[tid] = 1
+                                bad_tunnel_since[tid] = now
+                                ok_h, _ = await manager.run_paired_tunnel_action(tid, "restart", source="auto-heal")
+                                await tg_bot.send_alert(
+                                    f"🩹 <b>Auto-Heal Restart</b>\n<b>#{t['peer_number']} {html_esc(t.get('name') or '')}</b> restarted (loss {loss:.0f}%): {'OK' if ok_h else 'Failed'}"
+                                )
+                            elif stage == 1 and failover_proto in VALID_MODES and failover_proto != (t.get("protocol") or "").lower():
+                                heal_stage[tid] = 2
+                                bad_tunnel_since[tid] = now
+                                ok_f, _ = await manager.switch_paired_tunnel_mode(tid, failover_proto, source="auto-heal")
+                                await tg_bot.send_alert(
+                                    f"🔀 <b>Auto-Heal Failover</b>\n<b>#{t['peer_number']} {html_esc(t.get('name') or '')}</b> switched to <b>{failover_proto.upper()}</b>: {'OK' if ok_f else 'Failed'}"
+                                )
+                    else:
+                        bad_tunnel_since.pop(tid, None)
+                        heal_stage.pop(tid, None)
+
+            # 4. Scheduled Daily Telegram Summary Report
+            if db.get_setting("daily_report_enabled", "0") == "1":
+                rep_hour = _get_setting_int("daily_report_hour", 9, 0, 23)
+                today_str = time.strftime("%Y-%m-%d")
+                cur_hour = int(time.strftime("%H"))
+                if cur_hour == rep_hour and last_report_day != today_str:
+                    last_report_day = today_str
+                    on_cnt = sum(1 for n in nodes if n.get("status") == "online")
+                    msg_lines = [
+                        f"📊 <b>Daily GRE Panel Report ({today_str})</b>",
+                        f"Servers Online: <b>{on_cnt}/{len(nodes)}</b> | Paired Tunnels: <b>{len(tunnels)}</b>",
+                    ]
+                    for t in tunnels[:12]:
+                        kn = node_map.get(t.get("kharej_node_id")) or {}
+                        k_pn = str(t.get("kharej_peer_number") or t.get("peer_number"))
+                        kt = next((x for x in kn.get("tunnels", []) if str(x.get("num")) == k_pn), {})
+                        p_str = f"{kt['ping_ms']}ms" if kt.get("ping_ms") is not None else "Down"
+                        l_str = f"{kt.get('loss_pct', 0)}%"
+                        msg_lines.append(f"• <b>#{t['peer_number']} {html_esc(t.get('name') or '')}</b> ({t['protocol'].upper()}): {p_str}, {l_str} loss")
+                    await tg_bot.send_alert("\n".join(msg_lines))
         except asyncio.CancelledError:
             break
         except Exception:
@@ -603,6 +975,7 @@ async def _watchdog_loop():
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     try:
+        _init_extra_tables()
         _dedupe_paired_tunnels()
     except Exception:
         pass
@@ -736,6 +1109,22 @@ class PortRuleReq(BaseModel):
     peer_port: str = ""
 
 
+class ExecShellReq(BaseModel):
+    command: str
+    timeout: int = 25
+
+
+class PortProfileReq(BaseModel):
+    name: str
+    proto: str = "both"
+    ports: str
+    peer_port: str = ""
+
+
+class BenchProtocolsReq(BaseModel):
+    protocols: Optional[List[str]] = None
+
+
 class SettingsReq(BaseModel):
     panel_url: Optional[str] = None
     tg_bot_token: Optional[str] = None
@@ -743,6 +1132,16 @@ class SettingsReq(BaseModel):
     tg_alerts: Optional[bool] = None
     new_password: Optional[str] = None
     regenerate_join_token: bool = False
+    alert_offline_sec: Optional[int] = None
+    alert_loss_pct: Optional[int] = None
+    alert_disk_pct: Optional[int] = None
+    alert_cooldown_min: Optional[int] = None
+    auto_heal_enabled: Optional[bool] = None
+    auto_heal_loss_pct: Optional[int] = None
+    auto_heal_duration_sec: Optional[int] = None
+    auto_heal_failover_proto: Optional[str] = None
+    daily_report_enabled: Optional[bool] = None
+    daily_report_hour: Optional[int] = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -864,7 +1263,7 @@ async def api_overview(request: Request, _user: str = Depends(require_auth)):
     return {
         "nodes": nodes,
         "tunnels": tunnels,
-        "logs": db.list_logs(25),
+        "logs": db.list_logs(100),
         "panel_url": panel_url,
         "join_token": join_token,
         "protocols": list(VALID_MODES),
@@ -1147,6 +1546,16 @@ async def api_get_settings(_user: str = Depends(require_auth)):
         "tg_bot_token": db.get_setting("tg_bot_token"),
         "tg_chat_id": db.get_setting("tg_chat_id"),
         "tg_alerts": db.get_setting("tg_alerts", "1") == "1",
+        "alert_offline_sec": _get_setting_int("alert_offline_sec", 45, 15, 600),
+        "alert_loss_pct": _get_setting_int("alert_loss_pct", 25, 5, 100),
+        "alert_disk_pct": _get_setting_int("alert_disk_pct", 90, 50, 99),
+        "alert_cooldown_min": _get_setting_int("alert_cooldown_min", 15, 1, 1440),
+        "auto_heal_enabled": db.get_setting("auto_heal_enabled", "0") == "1",
+        "auto_heal_loss_pct": _get_setting_int("auto_heal_loss_pct", 30, 10, 100),
+        "auto_heal_duration_sec": _get_setting_int("auto_heal_duration_sec", 60, 20, 600),
+        "auto_heal_failover_proto": db.get_setting("auto_heal_failover_proto", ""),
+        "daily_report_enabled": db.get_setting("daily_report_enabled", "0") == "1",
+        "daily_report_hour": _get_setting_int("daily_report_hour", 9, 0, 23),
     }
 
 
@@ -1164,5 +1573,167 @@ async def api_save_settings(req: SettingsReq, _user: str = Depends(require_auth)
         db.set_setting("admin_pass_hash", hash_password(req.new_password))
     if req.regenerate_join_token:
         db.set_setting("join_token", secrets.token_hex(20))
+    if req.alert_offline_sec is not None:
+        db.set_setting("alert_offline_sec", str(max(15, min(600, req.alert_offline_sec))))
+    if req.alert_loss_pct is not None:
+        db.set_setting("alert_loss_pct", str(max(5, min(100, req.alert_loss_pct))))
+    if req.alert_disk_pct is not None:
+        db.set_setting("alert_disk_pct", str(max(50, min(99, req.alert_disk_pct))))
+    if req.alert_cooldown_min is not None:
+        db.set_setting("alert_cooldown_min", str(max(1, min(1440, req.alert_cooldown_min))))
+    if req.auto_heal_enabled is not None:
+        db.set_setting("auto_heal_enabled", "1" if req.auto_heal_enabled else "0")
+    if req.auto_heal_loss_pct is not None:
+        db.set_setting("auto_heal_loss_pct", str(max(10, min(100, req.auto_heal_loss_pct))))
+    if req.auto_heal_duration_sec is not None:
+        db.set_setting("auto_heal_duration_sec", str(max(20, min(600, req.auto_heal_duration_sec))))
+    if req.auto_heal_failover_proto is not None:
+        fp = req.auto_heal_failover_proto.strip().lower()
+        db.set_setting("auto_heal_failover_proto", fp if fp in VALID_MODES else "")
+    if req.daily_report_enabled is not None:
+        db.set_setting("daily_report_enabled", "1" if req.daily_report_enabled else "0")
+    if req.daily_report_hour is not None:
+        db.set_setting("daily_report_hour", str(max(0, min(23, req.daily_report_hour))))
     db.add_log("web", "update_settings", "Settings saved", True)
     return {"ok": True, "join_token": db.get_setting("join_token")}
+
+
+@app.get("/api/history/node/{node_id}")
+async def api_node_history(node_id: str, hours: float = 6.0, _user: str = Depends(require_auth)):
+    _init_extra_tables()
+    since = int(time.time() - max(0.25, min(24.0, hours)) * 3600)
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT ts, cpu, ram, rx, tx FROM node_history WHERE node_id = ? AND ts >= ? ORDER BY ts ASC",
+            (node_id, since),
+        ).fetchall()
+        pts = [dict(r) for r in rows]
+        if len(pts) > 120:
+            step = max(1, len(pts) // 120)
+            pts = pts[::step]
+        return {"ok": True, "points": pts}
+    finally:
+        conn.close()
+
+
+@app.get("/api/history/tunnel/{tid}")
+async def api_tunnel_history(tid: int, hours: float = 6.0, _user: str = Depends(require_auth)):
+    _init_extra_tables()
+    since = int(time.time() - max(0.25, min(24.0, hours)) * 3600)
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT ts, ping_ms, loss_pct, rx, tx FROM tunnel_history WHERE tunnel_id = ? AND ts >= ? ORDER BY ts ASC",
+            (tid, since),
+        ).fetchall()
+        pts = [dict(r) for r in rows]
+        if len(pts) > 120:
+            step = max(1, len(pts) // 120)
+            pts = pts[::step]
+        return {"ok": True, "points": pts}
+    finally:
+        conn.close()
+
+
+@app.get("/api/speedtests/{tid}")
+async def api_speedtest_history(tid: int, limit: int = 10, _user: str = Depends(require_auth)):
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT id, ts, dl_mbps, ul_mbps, ping_ms, jitter_ms, loss_pct, protocol FROM speedtest_history WHERE tunnel_id = ? ORDER BY ts DESC LIMIT ?",
+            (tid, max(1, min(30, limit))),
+        ).fetchall()
+        return {"ok": True, "items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/tunnels/{tid}/benchmark-protocols")
+async def api_benchmark_protocols(tid: int, req: BenchProtocolsReq, _user: str = Depends(require_auth)):
+    ok, data = await manager.benchmark_paired_tunnel_protocols(tid, protocols=req.protocols, source="web")
+    if not ok:
+        raise HTTPException(400, data.get("error", "Benchmark failed"))
+    return {"ok": True, **data}
+
+
+@app.get("/api/port-profiles")
+async def api_list_port_profiles(_user: str = Depends(require_auth)):
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute("SELECT id, name, proto, ports, peer_port FROM port_profiles ORDER BY id ASC").fetchall()
+        return {"ok": True, "profiles": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/port-profiles")
+async def api_save_port_profile(req: PortProfileReq, _user: str = Depends(require_auth)):
+    _init_extra_tables()
+    name = (req.name or "").strip()[:48]
+    ports = (req.ports or "").strip()[:120]
+    proto = req.proto if req.proto in ("both", "tcp", "udp") else "both"
+    if not name or not ports:
+        raise HTTPException(400, "Profile name and ports are required.")
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO port_profiles(name, proto, ports, peer_port) VALUES(?, ?, ?, ?)",
+            (name, proto, ports, (req.peer_port or "").strip()[:16]),
+        )
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/port-profiles/{pid}")
+async def api_delete_port_profile(pid: int, _user: str = Depends(require_auth)):
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute("DELETE FROM port_profiles WHERE id = ?", (pid,))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.post("/api/nodes/{node_id}/exec")
+async def api_node_exec(node_id: str, req: ExecShellReq, _user: str = Depends(require_auth)):
+    cmd = (req.command or "").strip()
+    if not cmd:
+        raise HTTPException(400, "Command is required.")
+    ok, out, _ = await manager.send_rpc(node_id, "exec_shell", {"command": cmd, "timeout": min(30, max(3, req.timeout))}, timeout=35.0)
+    n = db.get_node(node_id) or {"name": node_id}
+    db.add_log("web", "node:exec", f"{n['name']}: {cmd[:90]}", ok)
+    return {"ok": ok, "output": out}
+
+
+@app.get("/api/logs/export")
+async def api_export_logs(format: str = "csv", limit: int = 200, _user: str = Depends(require_auth)):
+    rows = db.list_logs(max(10, min(500, limit)))
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    if format.lower() == "json":
+        return Response(
+            content=json.dumps(rows, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="gre-activity-{ts}.json"'},
+        )
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["timestamp", "time_utc", "source", "action", "detail", "status"])
+    for r in rows:
+        t_str = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(r.get("ts", 0)))
+        w.writerow([r.get("ts", 0), t_str, r.get("source", ""), r.get("action", ""), r.get("detail", ""), "OK" if r.get("ok") else "Failed"])
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="gre-activity-{ts}.csv"'},
+    )
