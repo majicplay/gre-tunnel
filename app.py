@@ -1,0 +1,1041 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import random
+import re
+import secrets
+import sqlite3
+import subprocess
+import tempfile
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse, PlainTextResponse
+from pydantic import BaseModel
+
+from db import Database, DEFAULT_PANEL_URL, hash_password, verify_password
+from ssh_bootstrap import bootstrap_node_via_ssh
+from tg_bot import PanelTelegramBot, VALID_MODES, html_esc
+
+BASE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BASE_DIR.parent
+STATIC_INDEX = BASE_DIR / "static" / "index.html"
+GRE_TUNNEL_SH = Path(os.environ.get("GRE_TUNNEL_SH", str(ROOT_DIR / "gre-tunnel.sh")))
+AGENT_PY = ROOT_DIR / "agent" / "gre-agent.py"
+INSTALL_NODE_SH = ROOT_DIR / "install-node.sh"
+
+SESSION_COOKIE = "gre_panel_session"
+SESSION_TTL = 86400 * 7
+NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,31}$")
+
+db = Database()
+
+
+def _get_db_path() -> str:
+    for attr in ("db_path", "path", "filename"):
+        val = getattr(db, attr, None)
+        if val:
+            return str(val)
+    return os.environ.get("GRE_PANEL_DB", "/var/lib/gre-panel/panel.db")
+
+
+def _sync_paired_tunnel_names(node_id: Optional[str] = None) -> int:
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return 0
+    conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        cur = conn.cursor()
+        if node_id:
+            cur.execute(
+                '''
+                UPDATE paired_tunnels
+                SET name = COALESCE((SELECT name FROM nodes WHERE id = paired_tunnels.kharej_node_id), '?')
+                           || ' - ' ||
+                           COALESCE((SELECT name FROM nodes WHERE id = paired_tunnels.iran_node_id), '?')
+                WHERE kharej_node_id = ? OR iran_node_id = ?
+                ''',
+                (node_id, node_id),
+            )
+        else:
+            cur.execute(
+                '''
+                UPDATE paired_tunnels
+                SET name = COALESCE((SELECT name FROM nodes WHERE id = paired_tunnels.kharej_node_id), '?')
+                           || ' - ' ||
+                           COALESCE((SELECT name FROM nodes WHERE id = paired_tunnels.iran_node_id), '?')
+                WHERE kharej_node_id IS NOT NULL AND iran_node_id IS NOT NULL
+                '''
+            )
+        changed = cur.rowcount or 0
+        conn.commit()
+        return changed
+    finally:
+        conn.close()
+
+
+def _rename_paired_tunnel(tid: int, new_name: str) -> bool:
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return False
+    conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        cur = conn.cursor()
+        cur.execute("UPDATE paired_tunnels SET name = ? WHERE id = ?", (new_name, tid))
+        ok = (cur.rowcount or 0) > 0
+        conn.commit()
+        return ok
+    finally:
+        conn.close()
+
+
+class PanelManager:
+    def __init__(self, database: Database):
+        self.db = database
+        self.sockets: Dict[str, WebSocket] = {}
+        self.pending: Dict[str, asyncio.Future] = {}
+        self.bot: Optional[PanelTelegramBot] = None
+
+    def is_connected(self, node_id: str) -> bool:
+        return node_id in self.sockets
+
+    async def attach(self, node_id: str, ws: WebSocket):
+        prev = self.sockets.get(node_id)
+        if prev and prev is not ws:
+            try:
+                await prev.close()
+            except Exception:
+                pass
+        was_offline = (self.db.get_node(node_id) or {}).get("status") != "online"
+        self.sockets[node_id] = ws
+        self.db.set_node_status(node_id, "online")
+        if was_offline and self.bot:
+            n = self.db.get_node(node_id)
+            if n and n.get("last_seen", 0) > 0:
+                await self.bot.send_alert(
+                    f"✅ <b>Server Online</b>\n<b>{html_esc(n['name'])}</b> (<code>{html_esc(n['public_ip'])}</code>) connected."
+                )
+
+    async def detach(self, node_id: str, ws: WebSocket):
+        if self.sockets.get(node_id) is ws:
+            del self.sockets[node_id]
+            self.db.set_node_status(node_id, "offline")
+
+    def resolve_rpc(self, req_id: str, payload: Dict[str, Any]):
+        fut = self.pending.pop(req_id, None)
+        if fut and not fut.done():
+            fut.set_result(payload)
+
+    async def send_rpc(
+        self, node_id: str, action: str, params: Optional[Dict[str, Any]] = None, timeout: float = 65.0
+    ) -> Tuple[bool, str, Any]:
+        ws = self.sockets.get(node_id)
+        if not ws:
+            return False, "Server agent is offline.", None
+        req_id = secrets.token_hex(8)
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self.pending[req_id] = fut
+        try:
+            await ws.send_json({"type": "rpc", "id": req_id, "action": action, "params": params or {}})
+            res = await asyncio.wait_for(fut, timeout=timeout)
+            return bool(res.get("ok")), str(res.get("output", "")), res.get("data")
+        except asyncio.TimeoutError:
+            self.pending.pop(req_id, None)
+            return False, f"Timed out after {int(timeout)}s waiting for agent.", None
+        except Exception as e:
+            self.pending.pop(req_id, None)
+            return False, f"Agent RPC error: {e}", None
+
+    async def ssh_add_node(
+        self,
+        host: str,
+        port: int,
+        username: str,
+        password: Optional[str],
+        private_key: Optional[str],
+        role: str,
+        name: str,
+        panel_url: Optional[str] = None,
+        source: str = "web",
+        key_passphrase: Optional[str] = None,
+    ) -> Tuple[bool, str]:
+        p_url = (panel_url or self.db.get_setting("panel_url") or DEFAULT_PANEL_URL).rstrip("/")
+        j_tok = self.db.get_setting("join_token")
+        ok, out = await bootstrap_node_via_ssh(
+            host=host,
+            port=port,
+            username=username,
+            password=password,
+            private_key=private_key,
+            key_passphrase=key_passphrase,
+            panel_url=p_url,
+            join_token=j_tok,
+            role=role,
+            node_name=name,
+        )
+        self.db.add_log(source, "ssh_add_node", f"{host} ({role}): {'OK' if ok else 'Failed'}", ok)
+        return ok, out
+
+    async def rename_node(self, node_id: str, new_name: str, role: Optional[str] = None, source: str = "web") -> Tuple[bool, str]:
+        clean = (new_name or "").strip()
+        if not NAME_RE.match(clean) or clean.endswith(" "):
+            return False, "Use 1-32 letters, numbers, spaces, . _ or - (start with letter/number)."
+        if not self.db.rename_node(node_id, clean, role=role):
+            return False, "Server not found."
+        try:
+            _sync_paired_tunnel_names(node_id)
+        except Exception:
+            pass
+        if self.is_connected(node_id):
+            await self.send_rpc(node_id, "rename_server", {"name": clean}, timeout=10.0)
+        self.db.add_log(source, "rename_node", f"{node_id} -> {clean}", True)
+        return True, f"Renamed to {clean}"
+
+    async def toggle_node_role(self, node_id: str, source: str = "web") -> Tuple[bool, str]:
+        n = self.db.get_node(node_id)
+        if not n:
+            return False, "Server not found."
+        new_role = "kharej" if n["role"] == "iran" else "iran"
+        self.db.set_node_role(node_id, new_role)
+        self.db.add_log(source, "change_role", f"{n['name']} -> {new_role}", True)
+        return True, f"{n['name']} role changed to {new_role.upper()}"
+
+    async def delete_node(self, node_id: str, source: str = "web") -> Tuple[bool, str]:
+        n = self.db.get_node(node_id)
+        if not n:
+            return False, "Server not found."
+        self.db.delete_node(node_id)
+        self.db.add_log(source, "delete_node", f"Removed {n['name']}", True)
+        return True, f"Removed {n['name']} from panel."
+
+    async def run_node_action(self, node_id: str, action: str, source: str = "web") -> Tuple[bool, str]:
+        allowed = {
+            "doctor", "automtu", "fixip", "optimize", "cleandisk", "osupdate", "reboot", "update_script", "update_script_github", "update_agent",
+            "bbr", "forwarding", "ipv6_on", "ipv6_off", "file_limit", "tcp_cleanup", "socket_buffers",
+            "swap_auto", "swap_remove", "dns_test", "auto_update_on", "auto_update_off",
+            "auto_update_status", "shortcut_install", "shortcut_remove", "setup_monitoring", "telegram_report",
+        }
+        if action not in allowed:
+            return False, f"Unsupported action: {action}"
+        timeout = 300.0 if action in ("optimize", "osupdate") else 75.0
+        ok, out, _ = await self.send_rpc(node_id, "server_action", {"action": action}, timeout=timeout)
+        n = self.db.get_node(node_id) or {"name": node_id}
+        self.db.add_log(source, f"node:{action}", f"{n['name']}: {out[:160]}", ok)
+        return ok, out or ("Done." if ok else "Failed.")
+
+    async def run_node_tunnel_action(
+        self, node_id: str, peer_number: Any, action: str, source: str = "web"
+    ) -> Tuple[bool, str]:
+        n = self.db.get_node(node_id)
+        if not n:
+            return False, "Server not found."
+        rpc_act = {
+            "test": "test", "jitter": "jitter-test", "mtu": "mtu-test", "delete": "uninstall",
+            "speedtest": "speed-test", "speedlisten": "speed-listen",
+        }.get(action, action)
+        tmo = 95.0 if rpc_act == "speed-test" else 55.0
+        ok, out, _ = await self.send_rpc(
+            node_id, "tunnel_action", {"peer_number": str(peer_number), "action": rpc_act}, timeout=tmo
+        )
+        self.db.add_log(source, f"node_tunnel:{action}", f"{n['name']} #{peer_number}: {out[:140]}", ok)
+        return ok, out or ("Done." if ok else "Failed.")
+
+    async def switch_node_tunnel_mode(
+        self, node_id: str, peer_number: Any, new_mode: str, source: str = "web"
+    ) -> Tuple[bool, str]:
+        n = self.db.get_node(node_id)
+        if not n:
+            return False, "Server not found."
+        if new_mode not in VALID_MODES:
+            return False, f"Invalid protocol: {new_mode}"
+        ok, out, _ = await self.send_rpc(
+            node_id, "switch_mode", {"peer_number": str(peer_number), "mode": new_mode}, timeout=60.0
+        )
+        self.db.add_log(source, "node_tunnel:switch_mode", f"{n['name']} #{peer_number} -> {new_mode}", ok)
+        return ok, out or ("Done." if ok else "Failed.")
+
+    async def port_list(self, node_id: str, peer_number: Any) -> Tuple[bool, str]:
+        ok, out, _ = await self.send_rpc(
+            node_id, "tunnel_action", {"peer_number": str(peer_number), "action": "ports"}, timeout=20.0
+        )
+        return ok, out or ("No port rules." if ok else "Failed to list ports.")
+
+    async def port_rule(
+        self,
+        node_id: str,
+        op: str,
+        peer_number: Any,
+        proto: str,
+        listen_ip: str,
+        ports: str,
+        peer_port: str = "",
+        source: str = "web",
+    ) -> Tuple[bool, str]:
+        ok, out, _ = await self.send_rpc(
+            node_id,
+            "port_rule",
+            {
+                "op": op,
+                "peer_number": str(peer_number),
+                "proto": proto,
+                "listen_ip": listen_ip,
+                "ports": ports,
+                "peer_port": peer_port,
+            },
+            timeout=30.0,
+        )
+        self.db.add_log(source, op, f"{node_id} #{peer_number} {proto} {listen_ip}:{ports}", ok)
+        return ok, out or ("Done." if ok else "Failed.")
+
+    async def create_paired_tunnel(
+        self,
+        kharej_node_id: str,
+        iran_node_id: str,
+        protocol: str,
+        profile: str = "normal",
+        enable_ipsec: bool = False,
+        name: str = "",
+        udp_port: str = "",
+        vni: str = "",
+        source: str = "web",
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        proto = (protocol or "gre").lower().strip()
+        if proto not in VALID_MODES:
+            return False, f"Invalid protocol: {proto}", None
+        prof = "gaming" if (profile or "").lower() == "gaming" else "normal"
+        if kharej_node_id == iran_node_id:
+            return False, "Kharej and Iran must be two different servers.", None
+
+        kh = self.db.get_node(kharej_node_id)
+        ir = self.db.get_node(iran_node_id)
+        if not kh or not ir:
+            return False, "Selected Kharej or Iran server not found.", None
+        if not self.is_connected(kharej_node_id):
+            return False, f"Kharej server '{kh['name']}' is offline.", None
+        if not self.is_connected(iran_node_id):
+            return False, f"Iran server '{ir['name']}' is offline.", None
+        if not kh.get("public_ip") or not ir.get("public_ip"):
+            return False, "Both servers must report a valid public IP before creating a tunnel.", None
+
+        peer_num = self.db.next_free_peer_number(kharej_node_id, iran_node_id)
+        block = (peer_num - 1) * 4
+        inner_a = f"10.200.{block // 256}.{block % 256 + 1}"
+        inner_b = f"10.200.{block // 256}.{block % 256 + 2}"
+
+        if proto in ("vxlan", "geneve"):
+            vni = str(vni or random.randint(1000, 16000000))
+            udp_port = str(udp_port or random.randint(20000, 59000))
+        elif proto in ("fou-gre", "gue-ipip", "l2tp"):
+            udp_port = str(udp_port or random.randint(20000, 59000))
+            vni = ""
+        else:
+            udp_port, vni = "", ""
+
+        ipsec_psk = secrets.token_hex(16) if enable_ipsec else ""
+
+        kh_params = {
+            "peer_number": peer_num,
+            "role": "a",
+            "local_ip": kh["public_ip"],
+            "remote_ip": ir["public_ip"],
+            "inner_a": inner_a,
+            "inner_b": inner_b,
+            "protocol": proto,
+            "profile": prof,
+            "udp_port": udp_port,
+            "vni": vni,
+            "ipsec_psk": ipsec_psk,
+            "name": name,
+        }
+        ir_params = {
+            **kh_params,
+            "role": "b",
+            "local_ip": ir["public_ip"],
+            "remote_ip": kh["public_ip"],
+        }
+
+        (kh_ok, kh_out, _), (ir_ok, ir_out, _) = await asyncio.gather(
+            self.send_rpc(kharej_node_id, "install_tunnel", kh_params, timeout=75.0),
+            self.send_rpc(iran_node_id, "install_tunnel", ir_params, timeout=75.0),
+        )
+
+        if not (kh_ok and ir_ok):
+            rollback_tasks = []
+            if kh_ok:
+                rollback_tasks.append(self.send_rpc(kharej_node_id, "tunnel_action", {"peer_number": peer_num, "action": "uninstall"}, timeout=30.0))
+            if ir_ok:
+                rollback_tasks.append(self.send_rpc(iran_node_id, "tunnel_action", {"peer_number": peer_num, "action": "uninstall"}, timeout=30.0))
+            if rollback_tasks:
+                await asyncio.gather(*rollback_tasks)
+            err = f"Kharej ({kh['name']}): {'OK' if kh_ok else kh_out}\nIran ({ir['name']}): {'OK' if ir_ok else ir_out}"
+            self.db.add_log(source, "create_tunnel", err[:240], False)
+            return False, err, None
+
+        record = self.db.create_paired_tunnel({
+            "name": name,
+            "peer_number": peer_num,
+            "kharej_node_id": kharej_node_id,
+            "iran_node_id": iran_node_id,
+            "kharej_ip": kh["public_ip"],
+            "iran_ip": ir["public_ip"],
+            "inner_a": inner_a,
+            "inner_b": inner_b,
+            "protocol": proto,
+            "profile": prof,
+            "udp_port": udp_port,
+            "vni": vni,
+            "ipsec_psk": ipsec_psk,
+        })
+        p_ok, _, _ = await self.send_rpc(kharej_node_id, "tunnel_action", {"peer_number": peer_num, "action": "test"}, timeout=15.0)
+        summary = (
+            f"Paired tunnel #{peer_num} ({proto.upper()}{'+IPsec' if ipsec_psk else ''}, {prof}) deployed!\n"
+            f"Kharej ({kh['name']}): {inner_a}\n"
+            f"Iran ({ir['name']}): {inner_b}\n"
+            f"Ping: {'Connected' if p_ok else 'No reply yet (check firewall)'}"
+        )
+        self.db.add_log(source, "create_tunnel", f"#{peer_num} {proto.upper()} {kh['name']} <-> {ir['name']}", True)
+        return True, summary, record
+
+    async def run_paired_tunnel_action(self, tid: int, action: str, source: str = "web") -> Tuple[bool, str]:
+        t = self.db.get_paired_tunnel(tid)
+        if not t:
+            return False, "Paired tunnel not found."
+        k_pn = t.get("kharej_peer_number") or t["peer_number"]
+        i_pn = t.get("iran_peer_number") or t["peer_number"]
+        pn = k_pn
+        if action == "speedtest":
+            l_ok, l_out, _ = await self.send_rpc(
+                t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": "speed-listen"}, timeout=15.0
+            )
+            if not l_ok:
+                return False, f"[Kharej listener failed] {l_out}"
+            await asyncio.sleep(1.5)
+            ok, out, _ = await self.send_rpc(
+                t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "speed-test", "direction": "bidir"}, timeout=95.0
+            )
+            self.db.add_log(source, "tunnel:speedtest", f"#{pn} -> {'OK' if ok else 'Fail'}", ok)
+            return ok, out or ("Speed test finished." if ok else "Speed test failed.")
+        if action in ("test", "jitter", "mtu", "bandwidth", "logs"):
+            map_act = {"test": "test", "jitter": "jitter-test", "mtu": "mtu-test", "bandwidth": "bandwidth", "logs": "logs"}[action]
+            ok, out, _ = await self.send_rpc(t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": map_act}, timeout=45.0)
+            return ok, out
+        if action not in ("start", "restart", "down", "upgrade"):
+            return False, f"Unsupported tunnel action: {action}"
+        (k_ok, k_out, _), (i_ok, i_out, _) = await asyncio.gather(
+            self.send_rpc(t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": action}, timeout=40.0),
+            self.send_rpc(t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": action}, timeout=40.0),
+        )
+        ok = k_ok and i_ok
+        out = f"[Kharej] {k_out or ('OK' if k_ok else 'Failed')}\n[Iran] {i_out or ('OK' if i_ok else 'Failed')}"
+        self.db.add_log(source, f"tunnel:{action}", f"#{pn} -> {'OK' if ok else 'Partial/Fail'}", ok)
+        return ok, out
+
+    async def switch_paired_tunnel_mode(self, tid: int, new_mode: str, source: str = "web") -> Tuple[bool, str]:
+        mode = (new_mode or "").lower().strip()
+        if mode not in VALID_MODES:
+            return False, f"Invalid mode: {mode}"
+        t = self.db.get_paired_tunnel(tid)
+        if not t:
+            return False, "Paired tunnel not found."
+        k_pn = t.get("kharej_peer_number") or t["peer_number"]
+        i_pn = t.get("iran_peer_number") or t["peer_number"]
+        pn = k_pn
+        (k_ok, k_out, _), (i_ok, i_out, _) = await asyncio.gather(
+            self.send_rpc(t["kharej_node_id"], "switch_mode", {"peer_number": k_pn, "mode": mode}, timeout=50.0),
+            self.send_rpc(t["iran_node_id"], "switch_mode", {"peer_number": i_pn, "mode": mode}, timeout=50.0),
+        )
+        ok = k_ok and i_ok
+        if ok:
+            self.db.update_paired_tunnel_protocol(tid, mode)
+        out = f"[Kharej] {k_out or ('OK' if k_ok else 'Failed')}\n[Iran] {i_out or ('OK' if i_ok else 'Failed')}"
+        self.db.add_log(source, "switch_mode", f"#{pn} -> {mode.upper()}", ok)
+        return ok, out
+
+    async def delete_paired_tunnel(self, tid: int, source: str = "web") -> Tuple[bool, str]:
+        t = self.db.get_paired_tunnel(tid)
+        if not t:
+            return False, "Paired tunnel not found."
+        k_pn = t.get("kharej_peer_number") or t["peer_number"]
+        i_pn = t.get("iran_peer_number") or t["peer_number"]
+        pn = k_pn
+        (k_ok, k_out, _), (i_ok, i_out, _) = await asyncio.gather(
+            self.send_rpc(t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": "uninstall"}, timeout=40.0),
+            self.send_rpc(t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "uninstall"}, timeout=40.0),
+        )
+        self.db.delete_paired_tunnel(tid)
+        out = f"[Kharej] {k_out or ('Removed' if k_ok else 'Offline/Skipped')}\n[Iran] {i_out or ('Removed' if i_ok else 'Offline/Skipped')}"
+        self.db.add_log(source, "delete_tunnel", f"#{pn} removed", True)
+        return True, out
+
+
+manager = PanelManager(db)
+tg_bot = PanelTelegramBot(db, manager)
+manager.bot = tg_bot
+
+
+async def _watchdog_loop():
+    alerted_offline = set()
+    while True:
+        try:
+            await asyncio.sleep(15.0)
+            now = time.time()
+            for n in db.list_nodes():
+                nid = n["id"]
+                if n["status"] == "online":
+                    if not manager.is_connected(nid) or (now - n.get("last_seen", 0) > 40.0):
+                        db.set_node_status(nid, "offline")
+                        if nid not in alerted_offline:
+                            alerted_offline.add(nid)
+                            await tg_bot.send_alert(
+                                f"⚠️ <b>Server Offline</b>\n<b>{html_esc(n['name'])}</b> (<code>{html_esc(n['public_ip'])}</code>) lost connection to the panel."
+                            )
+                else:
+                    if manager.is_connected(nid) and nid in alerted_offline:
+                        alerted_offline.discard(nid)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await tg_bot.start()
+    wd_task = asyncio.create_task(_watchdog_loop())
+    try:
+        yield
+    finally:
+        wd_task.cancel()
+        await tg_bot.stop()
+
+
+app = FastAPI(title="GRE Panel", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+def _sign_session(username: str) -> str:
+    secret = db.get_setting("session_secret").encode("utf-8")
+    exp = int(time.time()) + SESSION_TTL
+    payload = f"{username}:{exp}"
+    sig = hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def _verify_session(cookie_val: Optional[str]) -> Optional[str]:
+    if not cookie_val:
+        return None
+    try:
+        user, exp_str, sig = cookie_val.rsplit(":", 2)
+        if int(exp_str) < int(time.time()):
+            return None
+        secret = db.get_setting("session_secret").encode("utf-8")
+        expected = hmac.new(secret, f"{user}:{exp_str}".encode("utf-8"), hashlib.sha256).hexdigest()
+        return user if hmac.compare_digest(sig, expected) else None
+    except Exception:
+        return None
+
+
+def require_auth(request: Request) -> str:
+    user = _verify_session(request.cookies.get(SESSION_COOKIE))
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user
+
+
+class LoginReq(BaseModel):
+    username: str
+    password: str
+
+
+class RegisterNodeReq(BaseModel):
+    join_token: str
+    name: str = ""
+    hostname: str = ""
+    role: str = "kharej"
+    public_ip: str = ""
+
+
+class SshAddReq(BaseModel):
+    name: str = ""
+    role: str = "iran"
+    host: str
+    port: int = 22
+    username: str = "root"
+    password: Optional[str] = None
+    private_key: Optional[str] = None
+    key_passphrase: Optional[str] = None
+    panel_url: Optional[str] = None
+
+
+class RenameNodeReq(BaseModel):
+    name: str
+    role: Optional[str] = None
+
+
+class NodeActionReq(BaseModel):
+    action: str
+
+
+class NodeTunnelActionReq(BaseModel):
+    peer_number: str
+    action: str
+
+
+class NodeTunnelSwitchReq(BaseModel):
+    peer_number: str
+    mode: str
+
+
+class CreateTunnelReq(BaseModel):
+    kharej_node_id: str
+    iran_node_id: str
+    protocol: str = "gre"
+    profile: str = "normal"
+    enable_ipsec: bool = False
+    name: str = ""
+    udp_port: str = ""
+    vni: str = ""
+
+
+class TunnelActionReq(BaseModel):
+    action: str
+
+
+class SwitchModeReq(BaseModel):
+    mode: str
+
+
+class RenameTunnelReq(BaseModel):
+    name: str
+
+
+class UploadScriptReq(BaseModel):
+    content: str
+
+
+class PortRuleReq(BaseModel):
+    peer_number: str = "1"
+    proto: str = "both"
+    listen_ip: str
+    ports: str
+    peer_port: str = ""
+
+
+class SettingsReq(BaseModel):
+    panel_url: Optional[str] = None
+    tg_bot_token: Optional[str] = None
+    tg_chat_id: Optional[str] = None
+    tg_alerts: Optional[bool] = None
+    new_password: Optional[str] = None
+    regenerate_join_token: bool = False
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index():
+    if STATIC_INDEX.is_file():
+        return HTMLResponse(STATIC_INDEX.read_text(encoding="utf-8"))
+    return HTMLResponse("<h1>GRE Panel UI missing</h1>", status_code=500)
+
+
+@app.get("/dl/install-node.sh", response_class=PlainTextResponse)
+async def dl_install_node():
+    if not INSTALL_NODE_SH.is_file():
+        raise HTTPException(404, "install-node.sh not found")
+    return PlainTextResponse(INSTALL_NODE_SH.read_text(encoding="utf-8"))
+
+
+@app.get("/dl/gre-agent.py", response_class=PlainTextResponse)
+async def dl_agent():
+    if not AGENT_PY.is_file():
+        raise HTTPException(404, "gre-agent.py not found")
+    return PlainTextResponse(AGENT_PY.read_text(encoding="utf-8"))
+
+
+@app.get("/dl/gre-tunnel.sh", response_class=PlainTextResponse)
+async def dl_gre_tunnel():
+    if not GRE_TUNNEL_SH.is_file():
+        raise HTTPException(404, "gre-tunnel.sh not found on panel server")
+    return PlainTextResponse(GRE_TUNNEL_SH.read_text(encoding="utf-8"))
+
+
+@app.post("/api/auth/login")
+async def login(req: LoginReq, response: Response):
+    u = db.get_setting("admin_user", "ata")
+    pw_hash = db.get_setting("admin_pass_hash", "")
+    if req.username != u or not verify_password(req.password, pw_hash):
+        raise HTTPException(401, "Invalid username or password")
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=_sign_session(u),
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL,
+    )
+    return {"ok": True, "username": u}
+
+
+@app.post("/api/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie(SESSION_COOKIE)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+async def auth_me(request: Request):
+    user = _verify_session(request.cookies.get(SESSION_COOKIE))
+    return {"authenticated": bool(user), "username": user}
+
+
+@app.post("/api/nodes/register")
+async def register_node(req: RegisterNodeReq, request: Request):
+    expected = db.get_setting("join_token")
+    if not hmac.compare_digest(req.join_token.strip(), expected):
+        raise HTTPException(403, "Invalid join token")
+    ip = req.public_ip.strip() or (request.client.host if request.client else "")
+    node = db.register_node(req.name, req.hostname, req.role, ip)
+    db.add_log("agent", "register_node", f"{node['name']} ({node['role']}) {node['public_ip']}", True)
+    return {"ok": True, "node_id": node["id"], "node_token": node["node_token"]}
+
+
+@app.websocket("/ws/agent")
+async def ws_agent(ws: WebSocket):
+    token = ws.query_params.get("token", "").strip()
+    node = db.get_node_by_token(token)
+    if not node:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    node_id = node["id"]
+    await manager.attach(node_id, ws)
+    try:
+        while True:
+            msg = await ws.receive_json()
+            mtype = msg.get("type")
+            if mtype == "heartbeat":
+                db.update_node_heartbeat(
+                    node_id=node_id,
+                    public_ip=msg.get("public_ip") or None,
+                    metrics=msg.get("metrics") or {},
+                    tunnels=msg.get("tunnels") or [],
+                )
+                try:
+                    db.auto_pair_discovered_tunnels()
+                except Exception:
+                    pass
+            elif mtype == "rpc_result":
+                req_id = msg.get("id", "")
+                if req_id:
+                    manager.resolve_rpc(req_id, msg)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        await manager.detach(node_id, ws)
+
+
+@app.get("/api/overview")
+async def api_overview(request: Request, _user: str = Depends(require_auth)):
+    try:
+        db.auto_pair_discovered_tunnels()
+    except Exception:
+        pass
+    nodes = db.list_nodes()
+    for n in nodes:
+        n.pop("node_token", None)
+    tunnels = db.list_paired_tunnels()
+    panel_url = db.get_setting("panel_url") or str(request.base_url).rstrip("/")
+    join_token = db.get_setting("join_token")
+    return {
+        "nodes": nodes,
+        "tunnels": tunnels,
+        "logs": db.list_logs(25),
+        "panel_url": panel_url,
+        "join_token": join_token,
+        "protocols": list(VALID_MODES),
+        "tg_configured": bool(db.get_setting("tg_bot_token") and db.get_setting("tg_chat_id")),
+        "tg_error": getattr(tg_bot, "last_error", ""),
+    }
+
+
+@app.post("/api/nodes/ssh-add")
+async def api_ssh_add(req: SshAddReq, request: Request, _user: str = Depends(require_auth)):
+    p_url = (req.panel_url or db.get_setting("panel_url") or str(request.base_url)).rstrip("/")
+    ok, out = await manager.ssh_add_node(
+        host=req.host,
+        port=req.port,
+        username=req.username,
+        password=req.password,
+        private_key=req.private_key,
+        key_passphrase=req.key_passphrase,
+        role=req.role,
+        name=req.name,
+        panel_url=p_url,
+        source="web",
+    )
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/rename")
+async def api_rename_node(node_id: str, req: RenameNodeReq, _user: str = Depends(require_auth)):
+    ok, msg = await manager.rename_node(node_id, req.name, role=req.role, source="web")
+    if not ok:
+        raise HTTPException(400, msg)
+    return {"ok": True, "message": msg}
+
+
+@app.post("/api/nodes/{node_id}/toggle-role")
+async def api_toggle_role(node_id: str, _user: str = Depends(require_auth)):
+    ok, msg = await manager.toggle_node_role(node_id, source="web")
+    if not ok:
+        raise HTTPException(404, msg)
+    return {"ok": True, "message": msg}
+
+
+@app.post("/api/nodes/{node_id}/action")
+async def api_node_action(node_id: str, req: NodeActionReq, _user: str = Depends(require_auth)):
+    ok, out = await manager.run_node_action(node_id, req.action, source="web")
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/tunnels/action")
+async def api_node_tunnel_action(node_id: str, req: NodeTunnelActionReq, _user: str = Depends(require_auth)):
+    ok, out = await manager.run_node_tunnel_action(node_id, req.peer_number, req.action, source="web")
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/tunnels/switch-mode")
+async def api_node_tunnel_switch(node_id: str, req: NodeTunnelSwitchReq, _user: str = Depends(require_auth)):
+    ok, out = await manager.switch_node_tunnel_mode(node_id, req.peer_number, req.mode, source="web")
+    return {"ok": ok, "output": out}
+
+
+@app.delete("/api/nodes/{node_id}")
+async def api_delete_node(node_id: str, _user: str = Depends(require_auth)):
+    ok, msg = await manager.delete_node(node_id, source="web")
+    if not ok:
+        raise HTTPException(404, msg)
+    return {"ok": True}
+
+
+@app.get("/api/nodes/{node_id}/ports/{peer_number}")
+async def api_node_ports(node_id: str, peer_number: str, _user: str = Depends(require_auth)):
+    ok, out = await manager.port_list(node_id, peer_number)
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/ports/add")
+async def api_node_port_add(node_id: str, req: PortRuleReq, _user: str = Depends(require_auth)):
+    ok, out = await manager.port_rule(
+        node_id, "port-add", req.peer_number, req.proto, req.listen_ip, req.ports, req.peer_port, source="web"
+    )
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/ports/remove")
+async def api_node_port_remove(node_id: str, req: PortRuleReq, _user: str = Depends(require_auth)):
+    ok, out = await manager.port_rule(
+        node_id, "port-remove", req.peer_number, req.proto, req.listen_ip, req.ports, "", source="web"
+    )
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/tunnels/create")
+async def api_create_tunnel(req: CreateTunnelReq, _user: str = Depends(require_auth)):
+    ok, msg, tunnel = await manager.create_paired_tunnel(
+        kharej_node_id=req.kharej_node_id,
+        iran_node_id=req.iran_node_id,
+        protocol=req.protocol,
+        profile=req.profile,
+        enable_ipsec=req.enable_ipsec,
+        name=req.name,
+        udp_port=req.udp_port,
+        vni=req.vni,
+        source="web",
+    )
+    return {"ok": ok, "output": msg, "tunnel": tunnel}
+
+
+@app.post("/api/tunnels/{tid}/action")
+async def api_tunnel_action(tid: int, req: TunnelActionReq, _user: str = Depends(require_auth)):
+    ok, out = await manager.run_paired_tunnel_action(tid, req.action, source="web")
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/tunnels/{tid}/switch-mode")
+async def api_tunnel_switch(tid: int, req: SwitchModeReq, _user: str = Depends(require_auth)):
+    ok, out = await manager.switch_paired_tunnel_mode(tid, req.mode, source="web")
+    return {"ok": ok, "output": out}
+
+
+@app.delete("/api/tunnels/{tid}")
+async def api_tunnel_delete(tid: int, _user: str = Depends(require_auth)):
+    ok, out = await manager.delete_paired_tunnel(tid, source="web")
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/tunnels/{tid}/rename")
+async def api_tunnel_rename(tid: int, req: RenameTunnelReq, _user: str = Depends(require_auth)):
+    clean = (req.name or "").strip()
+    if not clean or len(clean) > 48:
+        raise HTTPException(400, "Tunnel name must be 1-48 characters.")
+    if not _rename_paired_tunnel(tid, clean):
+        raise HTTPException(404, "Paired tunnel not found.")
+    db.add_log("web", "rename_tunnel", f"#{tid} -> {clean}", True)
+    return {"ok": True, "name": clean}
+
+
+@app.post("/api/tunnels/sync-names")
+async def api_tunnels_sync_names(_user: str = Depends(require_auth)):
+    changed = _sync_paired_tunnel_names(None)
+    db.add_log("web", "sync_tunnel_names", f"Synced {changed} paired tunnel(s)", True)
+    return {"ok": True, "updated": changed}
+
+
+@app.get("/api/backup/db")
+async def api_backup_db(_user: str = Depends(require_auth)):
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        raise HTTPException(404, f"Database file not found at {db_path}")
+    with tempfile.NamedTemporaryFile(prefix="gre-panel-backup-", suffix=".db", delete=False) as tf:
+        tmp_path = tf.name
+    try:
+        src = sqlite3.connect(db_path, timeout=10)
+        dst = sqlite3.connect(tmp_path)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        data = Path(tmp_path).read_bytes()
+    finally:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="gre-panel-{ts}.db"'},
+    )
+
+
+@app.get("/api/backup/json")
+async def api_backup_json(_user: str = Depends(require_auth)):
+    nodes = db.list_nodes()
+    for n in nodes:
+        n.pop("node_token", None)
+    payload = {
+        "exported_at": int(time.time()),
+        "panel_url": db.get_setting("panel_url"),
+        "nodes": nodes,
+        "paired_tunnels": db.list_paired_tunnels(),
+    }
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=json.dumps(payload, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="gre-panel-topology-{ts}.json"'},
+    )
+
+
+def _file_meta(p: Path) -> Dict[str, Any]:
+    if not p.is_file():
+        return {"exists": False, "size": 0, "mtime": 0, "sha256": ""}
+    data = p.read_bytes()
+    st = p.stat()
+    return {
+        "exists": True,
+        "size": st.st_size,
+        "mtime": int(st.st_mtime),
+        "sha256": hashlib.sha256(data).hexdigest()[:12],
+    }
+
+
+@app.get("/api/script/info")
+async def api_script_info(_user: str = Depends(require_auth)):
+    return {
+        "ok": True,
+        "gre_tunnel": _file_meta(GRE_TUNNEL_SH),
+        "gre_agent": _file_meta(AGENT_PY),
+    }
+
+
+@app.post("/api/script/upload")
+async def api_script_upload(req: UploadScriptReq, _user: str = Depends(require_auth)):
+    content = (req.content or "").replace("\r\n", "\n")
+    if len(content) < 500 or "#!/usr/bin/env bash" not in content[:200] or "owner=gre-tunnel.sh" not in content[:2000]:
+        raise HTTPException(400, "Invalid gre-tunnel.sh file (missing expected script header/markers).")
+    if len(content.encode("utf-8")) > 2 * 1024 * 1024:
+        raise HTTPException(400, "Script file is too large (max 2 MB).")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="gre-upload-", suffix=".sh", delete=False) as tf:
+        tf.write(content)
+        tmp_path = tf.name
+    try:
+        res = subprocess.run(["bash", "-n", tmp_path], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "bash -n failed").strip()
+            raise HTTPException(400, f"Bash syntax error: {err[:300]}")
+        GRE_TUNNEL_SH.parent.mkdir(parents=True, exist_ok=True)
+        if GRE_TUNNEL_SH.is_file():
+            backup_p = GRE_TUNNEL_SH.with_name(GRE_TUNNEL_SH.name + ".previous")
+            try:
+                backup_p.write_bytes(GRE_TUNNEL_SH.read_bytes())
+            except Exception:
+                pass
+        os.chmod(tmp_path, 0o755)
+        os.replace(tmp_path, GRE_TUNNEL_SH)
+    except HTTPException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    except Exception as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise HTTPException(500, f"Could not save script: {e}")
+
+    meta = _file_meta(GRE_TUNNEL_SH)
+    db.add_log("web", "upload_script", f"Updated panel gre-tunnel.sh ({meta['size']} B, {meta['sha256']})", True)
+    return {"ok": True, "gre_tunnel": meta}
+
+
+@app.get("/api/settings")
+async def api_get_settings(_user: str = Depends(require_auth)):
+    return {
+        "panel_url": db.get_setting("panel_url"),
+        "join_token": db.get_setting("join_token"),
+        "tg_bot_token": db.get_setting("tg_bot_token"),
+        "tg_chat_id": db.get_setting("tg_chat_id"),
+        "tg_alerts": db.get_setting("tg_alerts", "1") == "1",
+    }
+
+
+@app.post("/api/settings")
+async def api_save_settings(req: SettingsReq, _user: str = Depends(require_auth)):
+    if req.panel_url is not None:
+        db.set_setting("panel_url", req.panel_url.strip().rstrip("/"))
+    if req.tg_bot_token is not None:
+        db.set_setting("tg_bot_token", req.tg_bot_token.strip())
+    if req.tg_chat_id is not None:
+        db.set_setting("tg_chat_id", req.tg_chat_id.strip())
+    if req.tg_alerts is not None:
+        db.set_setting("tg_alerts", "1" if req.tg_alerts else "0")
+    if req.new_password and len(req.new_password) >= 3:
+        db.set_setting("admin_pass_hash", hash_password(req.new_password))
+    if req.regenerate_join_token:
+        db.set_setting("join_token", secrets.token_hex(20))
+    db.add_log("web", "update_settings", "Settings saved", True)
+    return {"ok": True, "join_token": db.get_setting("join_token")}

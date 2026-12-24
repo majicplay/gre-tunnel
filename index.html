@@ -1,0 +1,3296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GRE Panel — Network Control</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090d16;
+    --bg-elevated: #0f1524;
+    --card: #121a2b;
+    --card-hover: #172136;
+    --surface: #1a253c;
+    --border: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.24);
+    --text: #f1f5f9;
+    --text-soft: #cbd5e1;
+    --muted: #8494ad;
+    --accent: #38bdf8;
+    --accent-strong: #0284c7;
+    --accent-bg: rgba(56, 189, 248, 0.12);
+    --green: #22c55e;
+    --green-bg: rgba(34, 197, 94, 0.13);
+    --red: #f43f5e;
+    --red-bg: rgba(244, 63, 94, 0.13);
+    --amber: #f59e0b;
+    --amber-bg: rgba(245, 158, 11, 0.13);
+    --purple: #a78bfa;
+    --purple-bg: rgba(167, 139, 250, 0.14);
+    --radius: 14px;
+    --radius-sm: 9px;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    --sidebar-w: 248px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at top right, rgba(14, 165, 233, 0.08), transparent 45%), var(--bg);
+    color: var(--text);
+    line-height: 1.48;
+    -webkit-font-smoothing: antialiased;
+  }
+  .hidden { display: none !important; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }
+
+  /* Login View */
+  .login-wrap {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background:
+      radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.12), transparent 40%),
+      radial-gradient(circle at 80% 80%, rgba(99, 102, 241, 0.12), transparent 40%),
+      var(--bg);
+  }
+  .login-box {
+    width: 100%;
+    max-width: 400px;
+    background: rgba(18, 26, 43, 0.92);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+    border-radius: 18px;
+    padding: 32px 28px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-weight: 700;
+    font-size: 1.05rem;
+    letter-spacing: -0.02em;
+  }
+  .brand-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 800;
+    font-size: 0.9rem;
+    box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+    flex-shrink: 0;
+  }
+  .brand-sub { font-size: 0.76rem; color: var(--muted); font-weight: 400; margin-top: 1px; }
+
+  /* App Shell */
+  .app-shell {
+    display: flex;
+    min-height: 100vh;
+  }
+  .sidebar {
+    width: var(--sidebar-w);
+    background: rgba(15, 21, 36, 0.94);
+    border-right: 1px solid var(--border);
+    padding: 20px 14px;
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    transition: transform 0.22s ease;
+  }
+  .sidebar-brand { padding: 4px 8px 20px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .nav-group-label {
+    font-size: 0.69rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 0 10px 8px;
+  }
+  .nav-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 20px; }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-soft);
+    font-size: 0.89rem;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+    width: 100%;
+  }
+  .nav-item-left { display: flex; align-items: center; gap: 10px; }
+  .nav-item svg { width: 17px; height: 17px; opacity: 0.78; flex-shrink: 0; }
+  .nav-item:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+  .nav-item.active {
+    background: var(--accent-bg);
+    color: var(--accent);
+    border-color: rgba(56, 189, 248, 0.24);
+  }
+  .nav-item.active svg { opacity: 1; }
+  .nav-count {
+    font-size: 0.73rem;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: rgba(148, 163, 184, 0.12);
+    color: var(--muted);
+  }
+  .nav-item.active .nav-count {
+    background: rgba(56, 189, 248, 0.2);
+    color: var(--accent);
+  }
+  .sidebar-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  .sidebar-footer {
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tg-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    font-size: 0.78rem;
+  }
+  .user-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  /* Main Content */
+  .main-wrap {
+    flex: 1;
+    margin-left: var(--sidebar-w);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    background: rgba(9, 13, 22, 0.82);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 12px; }
+  .mobile-menu-btn { display: none; }
+  .page-title { font-size: 1.15rem; font-weight: 700; letter-spacing: -0.02em; }
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.74rem;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 99px;
+  }
+  .pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.65);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.6); }
+    70% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+  }
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .content {
+    padding: 24px 26px 64px;
+    max-width: 1360px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  /* Buttons */
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    padding: 8px 14px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 0.84rem;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+  .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+  .btn:hover:not(:disabled) { background: #22304d; border-color: rgba(148, 163, 184, 0.38); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary {
+    background: linear-gradient(135deg, #0284c7, #0ea5e9);
+    border-color: rgba(56, 189, 248, 0.5);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg, #0284c7, #0ea5e9); }
+  .btn-success {
+    background: linear-gradient(135deg, #15803d, #16a34a);
+    border-color: rgba(34, 197, 94, 0.5);
+    color: #fff;
+  }
+  .btn-success:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg, #15803d, #16a34a); }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--text-soft); }
+  .btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); border-color: transparent; color: var(--text); }
+  .btn-danger { background: var(--red-bg); border-color: rgba(244, 63, 94, 0.35); color: #fda4af; }
+  .btn-danger:hover:not(:disabled) { background: rgba(244, 63, 94, 0.24); border-color: rgba(244, 63, 94, 0.55); }
+  .btn-sm { padding: 5px 10px; font-size: 0.78rem; border-radius: 7px; gap: 5px; }
+  .btn-xs { padding: 4px 8px; font-size: 0.74rem; border-radius: 6px; gap: 4px; }
+  .btn-icon { padding: 6px; width: 32px; height: 32px; }
+
+  /* KPI Summary Row */
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-bottom: 24px;
+  }
+  .stat-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .stat-top { display: flex; align-items: center; justify-content: space-between; }
+  .stat-label { font-size: 0.76rem; color: var(--muted); font-weight: 500; }
+  .stat-val { font-size: 1.55rem; font-weight: 700; letter-spacing: -0.02em; }
+  .stat-sub { font-size: 0.75rem; color: var(--muted); }
+
+  /* Toolbar / Filter Bar */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .segmented {
+    display: inline-flex;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.25); }
+  .search-wrap { position: relative; min-width: 220px; max-width: 300px; flex: 1; }
+  .search-wrap svg {
+    position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+    width: 15px; height: 15px; color: var(--muted); pointer-events: none;
+  }
+  .search-input {
+    width: 100%;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 7px 11px 7px 32px;
+    border-radius: 9px;
+    font-size: 0.83rem;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+
+  /* Cards Grid */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+  .card:hover { border-color: var(--border-strong); }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .card-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card-title { font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
+  .ip-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.79rem;
+    color: var(--muted);
+    margin-top: 3px;
+    cursor: pointer;
+    border-radius: 5px;
+    padding: 1px 4px;
+    margin-left: -4px;
+    transition: color 0.15s, background 0.15s;
+  }
+  .ip-copy:hover { color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+
+  /* Pills */
+  .pill {
+    font-size: 0.71rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 99px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    letter-spacing: 0.01em;
+  }
+  .pill-online { background: var(--green-bg); color: var(--green); }
+  .pill-offline { background: var(--red-bg); color: var(--red); }
+  .pill-iran { background: var(--purple-bg); color: var(--purple); }
+  .pill-kharej { background: var(--accent-bg); color: var(--accent); }
+  .pill-proto { background: var(--amber-bg); color: var(--amber); font-family: ui-monospace, monospace; }
+  .pill-neutral { background: rgba(148, 163, 184, 0.12); color: var(--text-soft); }
+
+  /* Resource Bars */
+  .res-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    background: rgba(9, 13, 22, 0.55);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 12px;
+  }
+  .res-item { display: flex; flex-direction: column; gap: 5px; }
+  .res-head { display: flex; justify-content: space-between; font-size: 0.73rem; }
+  .res-k { color: var(--muted); }
+  .res-v { font-weight: 600; color: var(--text); }
+  .bar-track {
+    height: 5px;
+    background: rgba(148, 163, 184, 0.14);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--accent);
+    transition: width 0.4s ease;
+  }
+  .bar-fill.warn { background: var(--amber); }
+  .bar-fill.crit { background: var(--red); }
+  .bw-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    color: var(--muted);
+    padding: 0 2px;
+  }
+  .bw-vals { display: flex; gap: 12px; color: var(--text-soft); font-weight: 500; }
+
+  /* Clean Server Cards & List View */
+  .srv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 14px;
+  }
+  .srv-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .srv-card:hover { border-color: var(--border-strong); background: #141d30; }
+  .srv-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.77rem;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+  .srv-bw-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.77rem;
+    color: var(--muted);
+    padding: 0 2px;
+  }
+  .srv-tunnel-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.025);
+    color: var(--text-soft);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .srv-tunnel-btn:hover { border-color: rgba(56, 189, 248, 0.4); color: var(--accent); background: var(--accent-bg); }
+  .srv-tunnel-btn.empty-t { color: var(--muted); }
+  .toolbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .srv-table td { vertical-align: middle; }
+  .srv-table tr:hover td { background: rgba(255, 255, 255, 0.02); }
+  .mini-bar-wrap { display: flex; align-items: center; gap: 10px; font-size: 0.78rem; }
+  .mini-metric { display: flex; flex-direction: column; gap: 3px; min-width: 54px; }
+  .mini-metric span { font-size: 0.72rem; color: var(--text-soft); font-weight: 600; }
+
+  /* Compact Server Tunnel Rows */
+  .mini-tunnels { display: flex; flex-direction: column; gap: 7px; }
+  .mini-t-row {
+    background: rgba(9, 13, 22, 0.48);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .mini-t-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .mini-t-top { display: flex; align-items: center; gap: 6px; font-size: 0.83rem; font-weight: 600; }
+  .mini-t-sub { font-size: 0.74rem; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .dot-up { background: var(--green); }
+  .dot-down { background: var(--red); }
+
+  /* Card Footer */
+  .card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .btn-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  /* Paired Tunnel Visual Route */
+  .route-box {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 10px;
+    background: rgba(9, 13, 22, 0.55);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 12px;
+  }
+  .endpoint { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .endpoint.right { text-align: right; align-items: flex-end; }
+  .ep-role { font-size: 0.69rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+  .ep-name { font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .ep-ip { font-size: 0.75rem; color: var(--muted); }
+  .ep-inner { font-size: 0.77rem; color: var(--accent); font-weight: 600; margin-top: 2px; }
+  .route-mid {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted);
+    font-size: 0.7rem;
+  }
+  .route-line {
+    width: 48px;
+    height: 2px;
+    background: linear-gradient(90deg, var(--accent), var(--purple));
+    border-radius: 99px;
+  }
+
+  /* Switcher Row */
+  .switch-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    background: rgba(9, 13, 22, 0.4);
+    border: 1px solid var(--border);
+    padding: 6px 8px;
+    border-radius: 9px;
+  }
+  .switch-row select {
+    flex: 1;
+    padding: 5px 8px;
+    font-size: 0.8rem;
+    background: transparent;
+    border: none;
+    color: var(--text);
+  }
+
+  /* Section Divider */
+  .sub-section { margin-top: 28px; }
+  .sub-title {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--text-soft);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Drawer (Slide-Over Server Control Panel) */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.72);
+    backdrop-filter: blur(4px);
+    z-index: 60;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .drawer {
+    width: 100%;
+    max-width: 460px;
+    background: var(--bg-elevated);
+    border-left: 1px solid var(--border-strong);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    box-shadow: -18px 0 50px rgba(0, 0, 0, 0.55);
+    animation: slideIn 0.18s ease-out;
+  }
+  @keyframes slideIn {
+    from { transform: translateX(30px); opacity: 0.6; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  .drawer-head {
+    padding: 18px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .drawer-body {
+    padding: 18px 20px 32px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .action-group-title {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+    font-weight: 600;
+    margin-bottom: 9px;
+  }
+  .action-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .action-tile {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text);
+    transition: all 0.15s;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .action-tile:hover:not(:disabled) {
+    background: var(--card-hover);
+    border-color: rgba(56, 189, 248, 0.35);
+  }
+  .action-tile:disabled { opacity: 0.45; cursor: not-allowed; }
+  .action-tile strong { font-size: 0.83rem; font-weight: 600; }
+  .action-tile span { font-size: 0.72rem; color: var(--muted); }
+  .danger-zone {
+    border: 1px solid rgba(244, 63, 94, 0.25);
+    background: rgba(244, 63, 94, 0.05);
+    border-radius: 12px;
+    padding: 12px;
+  }
+
+  /* Modals */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.76);
+    backdrop-filter: blur(4px);
+    display: grid;
+    place-items: center;
+    z-index: 70;
+    padding: 16px;
+    overflow-y: auto;
+  }
+  .modal {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    width: 100%;
+    max-width: 560px;
+    padding: 22px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  }
+  .modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-title { font-size: 1.05rem; font-weight: 700; }
+
+  /* Forms */
+  .form-group { margin-bottom: 13px; }
+  label { display: block; font-size: 0.79rem; color: var(--muted); margin-bottom: 5px; font-weight: 500; }
+  input, select, textarea {
+    width: 100%;
+    background: #090d16;
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    padding: 9px 11px;
+    border-radius: 9px;
+    font-size: 0.88rem;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  select { cursor: pointer; }
+  select option, select optgroup { background-color: #0f1524; color: #f1f5f9; }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .check-row input { width: auto; accent-color: var(--accent); }
+  .check-row span { font-size: 0.84rem; color: var(--text-soft); }
+
+  pre.terminal {
+    background: #050810;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.79rem;
+    color: #cbd5e1;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 380px;
+    overflow-y: auto;
+    line-height: 1.5;
+  }
+  .code-box {
+    background: #050810;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.79rem;
+    color: #7dd3fc;
+    word-break: break-all;
+    margin: 8px 0 12px;
+  }
+
+  /* Tables & Empty States */
+  .table-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+  th, td { padding: 11px 14px; border-bottom: 1px solid var(--border); text-align: left; }
+  th {
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 0.73rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    background: rgba(9, 13, 22, 0.45);
+  }
+  tr:last-child td { border-bottom: none; }
+  .empty {
+    background: var(--card);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    padding: 40px 20px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+
+  /* Settings Layout */
+  .settings-grid {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 22px;
+    right: 22px;
+    background: #162238;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    z-index: 95;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  }
+
+  /* Compact Top Stats Strip */
+  .stats-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 10px 16px;
+    margin-bottom: 14px;
+  }
+  .strip-group { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .strip-item { display: flex; align-items: center; gap: 7px; font-size: 0.81rem; color: var(--muted); white-space: nowrap; }
+  .strip-item strong { color: var(--text); font-weight: 700; font-size: 0.88rem; }
+  .strip-div { width: 1px; height: 16px; background: var(--border-strong); }
+
+  /* Passive Needs Attention Banner */
+  .attention-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: rgba(245, 158, 11, 0.07);
+    border: 1px solid rgba(245, 158, 11, 0.25);
+    border-radius: 11px;
+    padding: 9px 14px;
+    margin-bottom: 14px;
+  }
+  .att-label { font-size: 0.78rem; font-weight: 600; color: var(--amber); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .att-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    background: rgba(15, 21, 36, 0.85);
+    border: 1px solid var(--border-strong);
+    color: var(--text-soft);
+    cursor: pointer;
+    transition: border-color 0.14s, color 0.14s;
+  }
+  .att-chip:hover { border-color: var(--accent); color: var(--text); }
+  .att-chip.crit { border-color: rgba(244, 63, 94, 0.45); color: #fda4af; }
+
+  /* Sortable Table Headers & Clickable Rows */
+  th.sortable { cursor: pointer; user-select: none; white-space: nowrap; transition: color 0.14s; }
+  th.sortable:hover { color: var(--text); }
+  th.sortable .sort-ind { margin-left: 4px; opacity: 0.55; font-size: 0.68rem; }
+  th.sortable.sorted { color: var(--accent); }
+  th.sortable.sorted .sort-ind { opacity: 1; }
+  tr.click-row { cursor: pointer; }
+  tr.click-row:hover td { background: rgba(56, 189, 248, 0.045); }
+
+  /* Topbar Command Palette Trigger */
+  .cmd-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: border-color 0.14s, color 0.14s;
+  }
+  .cmd-trigger:hover { border-color: var(--border-strong); color: var(--text-soft); }
+  .kbd {
+    font-size: 0.68rem;
+    font-family: ui-monospace, monospace;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border);
+    color: var(--text-soft);
+  }
+  .cmd-list { display: flex; flex-direction: column; gap: 3px; max-height: 320px; overflow-y: auto; margin-top: 10px; }
+  .cmd-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 10px; border-radius: 8px; background: transparent;
+    border: 1px solid transparent; color: var(--text-soft);
+    font-size: 0.83rem; cursor: pointer; text-align: left; width: 100%;
+  }
+  .cmd-item:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
+
+  /* Script Updater Picker */
+  .srv-pick-list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; padding: 8px; background: #070b13; margin-bottom: 12px; }
+  .srv-pick-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 7px; font-size: 0.81rem; cursor: pointer; }
+  .srv-pick-item:hover { background: rgba(255, 255, 255, 0.04); }
+  .srv-pick-item input { width: auto; accent-color: var(--accent); margin-right: 6px; }
+  .script-meta-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: rgba(9, 13, 22, 0.55); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 0.8rem; }
+
+  /* Bulk Progress Checklist */
+  .bulk-list { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; margin: 12px 0; }
+  .bulk-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border-radius: 9px; background: rgba(9, 13, 22, 0.55); border: 1px solid var(--border);
+    font-size: 0.82rem;
+  }
+  .bulk-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .chk-ico {
+    width: 19px; height: 19px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 0.7rem; font-weight: 700; flex-shrink: 0;
+  }
+  .chk-ico.wait { border: 1px solid var(--border-strong); color: var(--muted); }
+  .chk-ico.spin { border: 2px solid rgba(56, 189, 248, 0.25); border-top-color: var(--accent); animation: bspin 0.8s linear infinite; }
+  .chk-ico.ok { background: var(--green); color: #052e16; }
+  .chk-ico.err { background: var(--red); color: #fff; }
+  @keyframes bspin { to { transform: rotate(360deg); } }
+
+  /* Port Presets & Structured Rules */
+  .preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .preset-chip {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    color: var(--text-soft);
+    padding: 3px 9px;
+    border-radius: 99px;
+    font-size: 0.73rem;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .preset-chip:hover { background: rgba(56, 189, 248, 0.18); color: var(--text); border-color: var(--accent); }
+  .port-table-wrap { max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; margin-bottom: 12px; background: #070b13; }
+  .port-table-wrap table { font-size: 0.79rem; }
+  .port-table-wrap th, .port-table-wrap td { padding: 7px 10px; }
+
+  /* Sidebar overlay for mobile */
+  .sidebar-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.65);
+    z-index: 35;
+  }
+
+  @media (max-width: 980px) {
+    .stats-row { grid-template-columns: repeat(2, 1fr); }
+    .settings-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 820px) {
+    .sidebar { transform: translateX(-100%); }
+    .sidebar.open { transform: translateX(0); }
+    .sidebar-overlay.open { display: block; }
+    .main-wrap { margin-left: 0; }
+    .mobile-menu-btn { display: inline-flex; }
+    .topbar, .content { padding-left: 16px; padding-right: 16px; }
+    .grid { grid-template-columns: 1fr; }
+    .form-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- LOGIN VIEW -->
+<div id="loginView" class="login-wrap hidden">
+  <div class="login-box">
+    <div class="brand" style="margin-bottom: 24px;">
+      <div class="brand-badge">GP</div>
+      <div>
+        <div>GRE Panel</div>
+        <div class="brand-sub">Centralized Tunnel &amp; Server Control</div>
+      </div>
+    </div>
+    <form id="loginForm">
+      <div class="form-group">
+        <label>Username</label>
+        <input id="loginUser" value="ata" required autocomplete="username">
+      </div>
+      <div class="form-group">
+        <label>Password</label>
+        <input id="loginPass" type="password" placeholder="Enter admin password" required autocomplete="current-password">
+      </div>
+      <div id="loginErr" style="color:var(--red); font-size:0.83rem; margin-bottom:12px;" class="hidden"></div>
+      <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">Sign In</button>
+    </form>
+  </div>
+</div>
+
+<!-- MAIN APP -->
+<div id="appView" class="app-shell hidden">
+  <div id="sidebarOverlay" class="sidebar-overlay" onclick="toggleSidebar(false)"></div>
+
+  <!-- SIDEBAR -->
+  <aside id="sidebar" class="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand">
+        <div class="brand-badge">GP</div>
+        <div>
+          <div>GRE Panel</div>
+          <div class="brand-sub">Network Control</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="nav-group-label">Navigation</div>
+    <div class="nav-list">
+      <button class="nav-item active" data-tab="servers" onclick="switchTab('servers')">
+        <span class="nav-item-left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+          Servers
+        </span>
+        <span class="nav-count" id="navCountServers">0</span>
+      </button>
+      <button class="nav-item" data-tab="tunnels" onclick="switchTab('tunnels')">
+        <span class="nav-item-left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16"/><circle cx="6" cy="12" r="2"/><circle cx="18" cy="12" r="2"/><path d="M12 5v14"/></svg>
+          Tunnels
+        </span>
+        <span class="nav-count" id="navCountTunnels">0</span>
+      </button>
+      <button class="nav-item" data-tab="logs" onclick="switchTab('logs')">
+        <span class="nav-item-left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Activity
+        </span>
+      </button>
+      <button class="nav-item" data-tab="settings" onclick="switchTab('settings')">
+        <span class="nav-item-left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </span>
+      </button>
+    </div>
+
+    <div class="nav-group-label">Quick Deploy</div>
+    <div class="sidebar-actions">
+      <button class="btn btn-primary" onclick="openAddServerModal(); toggleSidebar(false);">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add Server
+      </button>
+      <button class="btn btn-success" onclick="openCreateTunnelModal(); toggleSidebar(false);">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+        New Paired Tunnel
+      </button>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="tg-chip" id="sidebarTgChip" onclick="switchTab('settings')" style="cursor:pointer;">
+        <span style="color:var(--muted);">Telegram Bot</span>
+        <span id="sidebarTgStatus" class="pill pill-neutral">Checking</span>
+      </div>
+      <div class="user-row">
+        <span id="currentUserLabel">Signed in</span>
+        <button class="btn btn-ghost btn-xs" onclick="logout()">Sign out</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN AREA -->
+  <div class="main-wrap">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="btn btn-icon mobile-menu-btn" onclick="toggleSidebar(true)" aria-label="Menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div class="page-title" id="pageTitle">Servers</div>
+        <div class="live-pill"><span class="pulse-dot"></span>Live sync</div>
+      </div>
+      <div class="topbar-right">
+        <button class="cmd-trigger" onclick="openCmdPalette()" title="Quick jump (Ctrl+K)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          Quick jump
+          <span class="kbd">Ctrl K</span>
+        </button>
+        <button class="btn btn-sm" onclick="refreshAll(true)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          Refresh
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="stats-strip" id="statsRow"></div>
+      <div class="attention-bar hidden" id="attentionBar"></div>
+
+      <!-- SERVERS TAB -->
+      <section id="tab-servers">
+        <div class="toolbar">
+          <div class="segmented" id="roleFilter">
+            <button class="seg-btn active" data-role="all" onclick="setRoleFilter('all')">All Servers</button>
+            <button class="seg-btn" data-role="kharej" onclick="setRoleFilter('kharej')">Kharej</button>
+            <button class="seg-btn" data-role="iran" onclick="setRoleFilter('iran')">Iran</button>
+          </div>
+          <div class="toolbar-right">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="serverSearch" class="search-input" placeholder="Search server or IP..." oninput="renderServers()">
+            </div>
+            <div class="segmented" id="viewSwitch">
+              <button class="seg-btn active" data-view="list" onclick="setServerView('list')" title="Compact table view">List</button>
+              <button class="seg-btn" data-view="cards" onclick="setServerView('cards')" title="Card view">Cards</button>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="openScriptUpdateModal()" title="Upload gre-tunnel.sh and push updates to servers">Update Scripts</button>
+            <button class="btn btn-sm" onclick="openBulkModal()" title="Run an action across all online servers">Bulk Actions</button>
+          </div>
+        </div>
+        <div id="serversGrid" class="srv-grid"></div>
+      </section>
+
+      <!-- TUNNELS TAB -->
+      <section id="tab-tunnels" class="hidden">
+        <div class="toolbar">
+          <div class="sub-title" style="margin:0;">Paired Tunnels <span class="pill pill-kharej">Synced</span></div>
+          <div class="toolbar-right">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="tunnelSearch" class="search-input" placeholder="Search tunnel, server, or IP..." oninput="renderTunnels()">
+            </div>
+            <div class="segmented" id="tunnelViewSwitch">
+              <button class="seg-btn active" data-view="list" onclick="setTunnelView('list')" title="Compact table view">List</button>
+              <button class="seg-btn" data-view="cards" onclick="setTunnelView('cards')" title="Card view">Cards</button>
+            </div>
+            <button class="btn btn-sm" onclick="syncAllTunnelNames()" title="Sync all tunnel names to current server names">Sync Names</button>
+            <button class="btn btn-success btn-sm" onclick="openCreateTunnelModal()">+ New Tunnel</button>
+          </div>
+        </div>
+        <div id="tunnelsGrid" class="srv-grid"></div>
+
+        <div class="sub-section" id="detectedSection">
+          <div class="sub-title">Standalone Tunnels <span class="pill pill-neutral" id="detectedCount">0</span></div>
+          <div id="detectedTunnelsGrid" class="srv-grid"></div>
+        </div>
+      </section>
+
+      <!-- ACTIVITY TAB -->
+      <section id="tab-logs" class="hidden">
+        <div class="table-card">
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Source</th>
+                  <th>Action</th>
+                  <th>Details</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="logsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS TAB -->
+      <section id="tab-settings" class="hidden">
+        <div class="settings-grid">
+          <div class="card">
+            <div>
+              <div class="card-title">Panel &amp; Telegram Sync</div>
+              <div class="brand-sub">Configure public URL, Telegram bot credentials, and admin access.</div>
+            </div>
+            <form id="settingsForm">
+              <div class="form-group">
+                <label>Public Panel URL</label>
+                <input id="setPanelUrl" placeholder="https://panel.yourdomain.com">
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Telegram Bot Token</label>
+                  <input id="setTgToken" type="password" placeholder="123456:ABC-DEF...">
+                </div>
+                <div class="form-group">
+                  <label>Telegram Admin Chat ID</label>
+                  <input id="setTgChat" placeholder="5143060814">
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="check-row">
+                  <input id="setTgAlerts" type="checkbox">
+                  <span>Send Telegram alerts when servers go offline or recover</span>
+                </label>
+              </div>
+              <div class="form-group">
+                <label>New Admin Password (leave blank to keep current)</label>
+                <input id="setNewPass" type="password" placeholder="Min 6 characters">
+              </div>
+              <div class="btn-row">
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="toggleTokenMask()">Show/Hide Token</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div>
+              <div class="card-title">Node Join Token</div>
+              <div class="brand-sub">Used by new servers when pairing via the auto-connect script.</div>
+            </div>
+            <div class="code-box" id="settingsJoinToken">Loading...</div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm" onclick="copyText(state.join_token, 'Join token copied')">Copy Token</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="regenJoinToken()">Regenerate Token</button>
+            </div>
+            <div id="tgErrorBox" class="hidden" style="margin-top:8px; padding:10px 12px; border-radius:9px; background:var(--red-bg); border:1px solid rgba(244,63,94,0.3); font-size:0.8rem; color:#fda4af;"></div>
+
+            <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:4px;">
+              <div class="card-title" style="font-size:0.93rem;">Backup &amp; Migration</div>
+              <div class="brand-sub" style="margin-bottom:10px;">Download a consistent SQLite snapshot or JSON topology export for migrating to a new VPS.</div>
+              <div class="btn-row">
+                <a class="btn btn-primary btn-sm" href="/api/backup/db" style="text-decoration:none;">Download panel.db</a>
+                <a class="btn btn-sm" href="/api/backup/json" style="text-decoration:none;">Export Topology JSON</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- TUNNEL MANAGEMENT DRAWER -->
+<div id="tunnelDrawer" class="drawer-backdrop hidden" onclick="if(event.target===this) closeTunnelDrawer()">
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <div class="card-title-row">
+          <span class="card-title" id="tDrawerTitle">Tunnel</span>
+          <span class="pill pill-proto" id="tDrawerProto">GRE</span>
+          <span class="pill pill-neutral" id="tDrawerProfile">normal</span>
+        </div>
+        <div class="mono" id="tDrawerSub" style="font-size:0.78rem; color:var(--muted); margin-top:4px;"></div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeTunnelDrawer()">Close</button>
+    </div>
+    <div class="drawer-body" id="tDrawerBody"></div>
+  </div>
+</div>
+
+<!-- SERVER MANAGEMENT DRAWER -->
+<div id="serverDrawer" class="drawer-backdrop hidden" onclick="if(event.target===this) closeDrawer()">
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <div class="card-title-row">
+          <span class="card-title" id="drawerName">Server</span>
+          <span class="pill" id="drawerRole">ROLE</span>
+          <span class="pill" id="drawerStatus">Status</span>
+        </div>
+        <div class="mono" id="drawerSub" style="font-size:0.78rem; color:var(--muted); margin-top:4px;"></div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">Close</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </div>
+</div>
+
+<!-- ADD SERVER MODAL -->
+<div id="addServerModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('addServerModal')">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title">Add Server</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('addServerModal')">Close</button>
+    </div>
+    <div class="segmented" style="margin-bottom:16px; width:100%;">
+      <button class="seg-btn active" id="addTabAutoBtn" style="flex:1;" onclick="switchAddTab('auto')">Auto-Connect Script</button>
+      <button class="seg-btn" id="addTabSshBtn" style="flex:1;" onclick="switchAddTab('ssh')">Connect via SSH</button>
+    </div>
+
+    <div id="addTab-auto">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Server Role</label>
+          <select id="autoRole" onchange="updateAutoCmd()">
+            <option value="iran">Iran (Role B)</option>
+            <option value="kharej">Kharej (Role A)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Display Name (optional)</label>
+          <input id="autoName" placeholder="e.g. Iran-Asiatech-1" oninput="updateAutoCmd()">
+        </div>
+      </div>
+      <label>Run on your Ubuntu server:</label>
+      <div class="code-box" id="autoCmdBox"></div>
+      <button class="btn btn-primary" onclick="copyText(document.getElementById('autoCmdBox').textContent, 'Install command copied')">Copy Command</button>
+    </div>
+
+    <div id="addTab-ssh" class="hidden">
+      <form id="sshAddForm">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Server Name</label>
+            <input id="sshName" placeholder="e.g. Germany-1" required>
+          </div>
+          <div class="form-group">
+            <label>Role</label>
+            <select id="sshRole">
+              <option value="iran">Iran (Role B)</option>
+              <option value="kharej">Kharej (Role A)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Server IP</label>
+            <input id="sshHost" placeholder="1.2.3.4" required>
+          </div>
+          <div class="form-group">
+            <label>SSH Port</label>
+            <input id="sshPort" type="number" value="22" required>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>SSH Username</label>
+            <input id="sshUser" value="root" required>
+          </div>
+          <div class="form-group">
+            <label>Auth Method</label>
+            <div class="segmented" style="width:100%;">
+              <button type="button" class="seg-btn active" id="sshAuthKeyBtn" style="flex:1;" onclick="setSshAuthMode('key')">SSH Key</button>
+              <button type="button" class="seg-btn" id="sshAuthPassBtn" style="flex:1;" onclick="setSshAuthMode('pass')">Password</button>
+            </div>
+          </div>
+        </div>
+        <div id="sshAuthPassWrap" class="form-group hidden">
+          <label>SSH Password (never saved)</label>
+          <input id="sshPass" type="password" placeholder="Server SSH password">
+        </div>
+        <div id="sshAuthKeyWrap">
+          <div class="form-group">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+              <label style="margin:0;">SSH Private Key (.ppk, .pem, or OpenSSH — never saved)</label>
+              <button type="button" class="btn btn-xs" onclick="document.getElementById('sshKeyFile').click()">Load Key File</button>
+              <input id="sshKeyFile" type="file" accept=".ppk,.pem,.key,.txt,*" class="hidden" onchange="loadSshKeyFile(this)">
+            </div>
+            <textarea id="sshKey" rows="4" placeholder="Paste PuTTY .ppk or -----BEGIN OPENSSH PRIVATE KEY----- text here..."></textarea>
+          </div>
+          <div class="form-group">
+            <label>SSH Key Passphrase (optional — never saved)</label>
+            <input id="sshKeyPass" type="password" placeholder="Enter key passphrase (leave blank if none)">
+          </div>
+        </div>
+        <button type="submit" id="sshSubmitBtn" class="btn btn-primary" style="width:100%;">Connect &amp; Install Agent</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- CREATE TUNNEL MODAL -->
+<div id="createTunnelModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('createTunnelModal')">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title">Create Paired Tunnel</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('createTunnelModal')">Close</button>
+    </div>
+    <form id="createTunnelForm">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Kharej Server (Role A)</label>
+          <select id="ctKharej" required></select>
+        </div>
+        <div class="form-group">
+          <label>Iran Server (Role B)</label>
+          <select id="ctIran" required></select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Protocol</label>
+          <select id="ctProto" onchange="toggleProtoFields()"></select>
+        </div>
+        <div class="form-group">
+          <label>Profile</label>
+          <select id="ctProfile">
+            <option value="gaming">Gaming (fq_codel + low-jitter MTU)</option>
+            <option value="normal">Normal (Auto MTU)</option>
+          </select>
+        </div>
+      </div>
+      <div id="ctUdpRow" class="form-row hidden">
+        <div class="form-group">
+          <label>UDP Port (blank = random)</label>
+          <input id="ctUdpPort" placeholder="Auto">
+        </div>
+        <div class="form-group" id="ctVniWrap">
+          <label>VNI (blank = random)</label>
+          <input id="ctVni" placeholder="Auto">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Tunnel Name (optional)</label>
+        <input id="ctName" placeholder="e.g. Main-DE-IR">
+      </div>
+      <div class="form-group">
+        <label class="check-row">
+          <input id="ctIpsec" type="checkbox">
+          <span>Enable strongSwan IPsec encryption (auto-syncs PSK on both servers)</span>
+        </label>
+      </div>
+      <button type="submit" id="ctSubmitBtn" class="btn btn-success" style="width:100%;">Deploy on Both Servers</button>
+    </form>
+  </div>
+</div>
+
+<!-- PORTS MODAL -->
+<div id="portsModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('portsModal')">
+  <div class="modal" style="max-width: 620px;">
+    <div class="modal-head">
+      <div class="modal-title" id="portsTitle">Port Forwarding</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('portsModal')">Close</button>
+    </div>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+      <div id="pfSideWrap" class="segmented">
+        <button class="seg-btn active" id="pfTabIran" onclick="switchPortsSide('iran')">Iran Side</button>
+        <button class="seg-btn" id="pfTabKharej" onclick="switchPortsSide('kharej')">Kharej Side</button>
+      </div>
+      <button type="button" class="btn btn-ghost btn-xs" id="pfRawToggleBtn" onclick="togglePortsRaw()">Raw output</button>
+    </div>
+    <div id="portsTableWrap" class="port-table-wrap"></div>
+    <pre class="terminal hidden" id="portsBody" style="margin-bottom:12px;">Loading...</pre>
+    <div class="preset-row">
+      <span style="font-size:0.72rem; color:var(--muted); align-self:center;">Presets:</span>
+      <button type="button" class="preset-chip" onclick="applyPortPreset('443','both')">443</button>
+      <button type="button" class="preset-chip" onclick="applyPortPreset('8443,2053','tcp')">8443, 2053 (TCP)</button>
+      <button type="button" class="preset-chip" onclick="applyPortPreset('51820','udp')">WireGuard 51820</button>
+      <button type="button" class="preset-chip" onclick="applyPortPreset('500,4500','udp')">L2TP/IPsec</button>
+      <button type="button" class="preset-chip" onclick="applyPortPreset('20000-20100','both')">20000-20100</button>
+    </div>
+    <form id="portRuleForm" onsubmit="event.preventDefault(); submitPortRule('add');">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Protocol</label>
+          <select id="pfProto">
+            <option value="both">TCP + UDP</option>
+            <option value="tcp">TCP</option>
+            <option value="udp">UDP</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Incoming Port(s) or Range</label>
+          <input id="pfPorts" placeholder="443 or 8443,2053 or 20000-20100" required>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Target Peer Port (optional, single port only)</label>
+        <input id="pfPeerPort" placeholder="Leave blank to keep same port">
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-success btn-sm" onclick="submitPortRule('add')">Add Rule</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="submitPortRule('remove')">Remove Rule</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- TUNNEL TOOLS MODAL -->
+<div id="tunnelToolsModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('tunnelToolsModal')">
+  <div class="modal" style="max-width: 480px;">
+    <div class="modal-head">
+      <div class="modal-title" id="ttTitle">Tunnel Diagnostics</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('tunnelToolsModal')">Close</button>
+    </div>
+    <div id="ttBody"></div>
+  </div>
+</div>
+
+<!-- OUTPUT MODAL -->
+<div id="outputModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('outputModal')">
+  <div class="modal" style="max-width: 680px;">
+    <div class="modal-head">
+      <div class="modal-title" id="outputTitle">Command Output</div>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" onclick="copyText(document.getElementById('outputBody').textContent, 'Output copied')">Copy</button>
+        <button class="btn btn-ghost btn-sm" onclick="closeModal('outputModal')">Close</button>
+      </div>
+    </div>
+    <pre class="terminal" id="outputBody"></pre>
+  </div>
+</div>
+
+<!-- COMMAND PALETTE MODAL (Ctrl+K) -->
+<div id="cmdModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('cmdModal')">
+  <div class="modal" style="max-width:500px; padding:16px;">
+    <input id="cmdInput" placeholder="Jump to server, tunnel, or bulk action..." oninput="renderCmdPalette()" autocomplete="off">
+    <div id="cmdList" class="cmd-list"></div>
+  </div>
+</div>
+
+<!-- BULK OPERATIONS MODAL -->
+<div id="bulkModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('bulkModal')">
+  <div class="modal" style="max-width:540px;">
+    <div class="modal-head">
+      <div class="modal-title" id="bulkTitle">Bulk Operations</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('bulkModal')">Close</button>
+    </div>
+    <div id="bulkPickView">
+      <div style="font-size:0.82rem; color:var(--muted); margin-bottom:12px;">Run a maintenance action across all online servers with live per-server progress.</div>
+      <div class="action-grid">
+        <button class="action-tile" onclick="runBulkAction('update_script','Update Script on All Servers')"><strong>Update All Servers</strong><span>Pull latest gre-tunnel.sh on every node</span></button>
+        <button class="action-tile" onclick="runBulkAction('doctor','Run Doctor on All Servers')"><strong>Doctor All</strong><span>Health &amp; kernel check on every node</span></button>
+        <button class="action-tile" onclick="runBulkAction('optimize','Optimize All Servers')"><strong>Optimize All</strong><span>7-step network &amp; sysctl tuning</span></button>
+        <button class="action-tile" onclick="runBulkAction('automtu','Auto-MTU on All Servers')"><strong>Auto-MTU All</strong><span>Probe &amp; apply best MTU on every node</span></button>
+      </div>
+    </div>
+    <div id="bulkRunView" class="hidden">
+      <div id="bulkProgressMeta" style="font-size:0.8rem; color:var(--muted);"></div>
+      <div id="bulkList" class="bulk-list"></div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button class="btn btn-sm" id="bulkDoneBtn" onclick="closeModal('bulkModal')">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- UPDATE SERVER SCRIPTS MODAL -->
+<div id="scriptUpdateModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('scriptUpdateModal')">
+  <div class="modal" style="max-width:580px;">
+    <div class="modal-head">
+      <div class="modal-title">Update Server Scripts</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('scriptUpdateModal')">Close</button>
+    </div>
+
+    <div class="script-meta-box">
+      <div>
+        <div style="font-weight:600; color:var(--text);">Panel <span class="mono">gre-tunnel.sh</span></div>
+        <div id="panelScriptMeta" class="mono" style="font-size:0.74rem; color:var(--muted); margin-top:2px;">Loading...</div>
+      </div>
+      <div class="btn-row">
+        <input id="panelScriptFile" type="file" accept=".sh,text/x-shellscript,text/plain,*" class="hidden" onchange="uploadPanelScript(this)">
+        <button type="button" class="btn btn-sm" id="uploadScriptBtn" onclick="document.getElementById('panelScriptFile').click()">Upload New .sh</button>
+      </div>
+    </div>
+
+    <div id="suPickView">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+        <label style="margin:0;">Download Source</label>
+        <div class="segmented" id="suSourceSwitch">
+          <button type="button" class="seg-btn active" data-src="panel" onclick="setScriptSource('panel')">From Panel</button>
+          <button type="button" class="seg-btn" data-src="github" onclick="setScriptSource('github')">From GitHub</button>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <label style="margin:0;">Target Online Servers</label>
+        <label style="margin:0; display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:0.78rem; color:var(--text-soft);">
+          <input type="checkbox" id="suSelectAll" checked onchange="toggleAllScriptTargets(this.checked)" style="width:auto; accent-color:var(--accent);">
+          Select all online
+        </label>
+      </div>
+      <div id="suServerList" class="srv-pick-list"></div>
+      <div class="btn-row" style="justify-content:space-between;">
+        <button type="button" class="btn btn-sm" onclick="pushScriptToSelected('update_agent','Update gre-agent.py on Selected Servers')">Update Agent (.py)</button>
+        <button type="button" class="btn btn-primary" id="suPushBtn" onclick="pushSelectedScript()">Push from Panel to Selected</button>
+      </div>
+    </div>
+
+    <div id="suRunView" class="hidden">
+      <div id="suProgressMeta" style="font-size:0.8rem; color:var(--muted);"></div>
+      <div id="suRunList" class="bulk-list"></div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-sm" id="suBackBtn" onclick="showScriptPickView()">Back</button>
+        <button type="button" class="btn btn-primary btn-sm" id="suDoneBtn" onclick="closeModal('scriptUpdateModal')">Done</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>
+let state = { nodes: [], tunnels: [], logs: [], panel_url: '', join_token: '', protocols: [], tg_configured: false, tg_error: '' };
+let currentTab = 'servers';
+let roleFilter = 'all';
+let serverView = localStorage.getItem('gre_server_view') || 'list';
+let tunnelView = localStorage.getItem('gre_tunnel_view') || 'list';
+let serverSort = { key: 'name', dir: 1 };
+let tunnelSort = { key: 'peer_number', dir: 1 };
+let portsRawMode = false;
+let lastPortsRawText = '';
+let activeDrawerNodeId = null;
+let activeTunnelDrawer = null; // { type: 'paired', id } or { type: 'node', nodeId, num }
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) {
+    showLogin();
+    throw new Error('Unauthorized');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || data.output || `HTTP ${res.status}`);
+  return data;
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function parsePct(v) {
+  const n = parseFloat(String(v || '0').replace('%', ''));
+  return isNaN(n) ? 0 : Math.max(0, Math.min(100, n));
+}
+
+function barClass(pct) {
+  if (pct >= 85) return 'crit';
+  if (pct >= 65) return 'warn';
+  return '';
+}
+
+function formatBytes(b) {
+  const n = Number(b || 0);
+  if (!n || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let idx = 0, val = n;
+  while (val >= 1024 && idx < units.length - 1) { val /= 1024; idx++; }
+  return `${val >= 100 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+}
+
+function toggleServerSort(key) {
+  if (serverSort.key === key) serverSort.dir *= -1;
+  else { serverSort.key = key; serverSort.dir = key === 'name' ? 1 : -1; }
+  renderServers();
+}
+
+function toggleTunnelSort(key) {
+  if (tunnelSort.key === key) tunnelSort.dir *= -1;
+  else { tunnelSort.key = key; tunnelSort.dir = key === 'peer_number' ? 1 : -1; }
+  renderTunnels();
+}
+
+function sortArrow(sortObj, key) {
+  if (sortObj.key !== key) return '<span class="sort-ind">↕</span>';
+  return `<span class="sort-ind">${sortObj.dir === 1 ? '▲' : '▼'}</span>`;
+}
+
+function getPairedTraffic(t) {
+  const kNode = state.nodes.find(n => n.id === t.kharej_node_id);
+  const iNode = state.nodes.find(n => n.id === t.iran_node_id);
+  const kNum = String(t.kharej_peer_number || t.peer_number);
+  const iNum = String(t.iran_peer_number || t.peer_number);
+  const kTun = (kNode?.tunnels || []).find(x => String(x.num) === kNum);
+  const iTun = (iNode?.tunnels || []).find(x => String(x.num) === iNum);
+  const ref = kTun || iTun || {};
+  const rxMbps = parseFloat(ref.rx_mbps || '0') || 0;
+  const txMbps = parseFloat(ref.tx_mbps || '0') || 0;
+  const rxBytes = Number(ref.rx_bytes || 0);
+  const txBytes = Number(ref.tx_bytes || 0);
+  const hasStats = ('rx_bytes' in ref) || ('rx_mbps' in ref);
+  return { rxMbps, txMbps, rxBytes, txBytes, totalMbps: rxMbps + txMbps, totalBytes: rxBytes + txBytes, hasStats };
+}
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+function copyText(text, label = 'Copied') {
+  navigator.clipboard.writeText(text || '').then(() => toast(label)).catch(() => toast('Copy failed'));
+}
+
+function showOutput(title, body) {
+  document.getElementById('outputTitle').textContent = title;
+  document.getElementById('outputBody').textContent = body || 'Done.';
+  document.getElementById('outputModal').classList.remove('hidden');
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.add('hidden');
+}
+
+function toggleSidebar(open) {
+  document.getElementById('sidebar').classList.toggle('open', open);
+  document.getElementById('sidebarOverlay').classList.toggle('open', open);
+}
+
+function showLogin() {
+  document.getElementById('appView').classList.add('hidden');
+  document.getElementById('loginView').classList.remove('hidden');
+}
+
+function showApp(username) {
+  document.getElementById('loginView').classList.add('hidden');
+  document.getElementById('appView').classList.remove('hidden');
+  if (username) document.getElementById('currentUserLabel').textContent = username;
+}
+
+const TAB_TITLES = { servers: 'Servers', tunnels: 'Tunnels', logs: 'Activity', settings: 'Settings' };
+
+function switchTab(name) {
+  currentTab = name;
+  ['servers', 'tunnels', 'logs', 'settings'].forEach(t => {
+    document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+  });
+  document.querySelectorAll('.sidebar .nav-item').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === name);
+  });
+  document.getElementById('pageTitle').textContent = TAB_TITLES[name] || 'Dashboard';
+  toggleSidebar(false);
+  if (name === 'settings') loadSettings();
+}
+
+function setRoleFilter(role) {
+  roleFilter = role;
+  document.querySelectorAll('#roleFilter .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.role === role);
+  });
+  renderServers();
+}
+
+function setServerView(view) {
+  serverView = view;
+  localStorage.setItem('gre_server_view', view);
+  document.querySelectorAll('#viewSwitch .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === view);
+  });
+  renderServers();
+}
+
+function setTunnelView(view) {
+  tunnelView = view;
+  localStorage.setItem('gre_tunnel_view', view);
+  document.querySelectorAll('#tunnelViewSwitch .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === view);
+  });
+  renderTunnels();
+}
+
+async function init() {
+  try {
+    const me = await fetch('/api/auth/me').then(r => r.json());
+    if (!me.authenticated) { showLogin(); return; }
+    showApp(me.username);
+    document.querySelectorAll('#viewSwitch .seg-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.view === serverView);
+    });
+    document.querySelectorAll('#tunnelViewSwitch .seg-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.view === tunnelView);
+    });
+    await refreshAll();
+    setInterval(() => {
+      if (!document.getElementById('appView').classList.contains('hidden')) refreshAll();
+    }, 5000);
+  } catch { showLogin(); }
+}
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = document.getElementById('loginErr');
+  errEl.classList.add('hidden');
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: document.getElementById('loginUser').value,
+        password: document.getElementById('loginPass').value,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'Invalid credentials');
+    showApp(data.username);
+    await refreshAll();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+});
+
+async function logout() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  showLogin();
+}
+
+async function refreshAll(manual = false) {
+  try {
+    state = await api('/api/overview');
+    renderStats();
+    renderServers();
+    renderTunnels();
+    renderLogs();
+    if (activeDrawerNodeId) renderDrawerContent(activeDrawerNodeId);
+    if (activeTunnelDrawer) renderTunnelDrawer();
+    if (manual) toast('Synced');
+  } catch {}
+}
+
+function renderStats() {
+  const online = state.nodes.filter(n => n.status === 'online').length;
+  const ir = state.nodes.filter(n => n.role === 'iran').length;
+  const kh = state.nodes.filter(n => n.role === 'kharej').length;
+  const liveAll = state.nodes.reduce((a, n) => a + (n.tunnels || []).length, 0);
+  const liveUp = state.nodes.reduce((a, n) => a + (n.tunnels || []).filter(t => t.state === 'Connected').length, 0);
+  let totalRx = 0, totalTx = 0;
+  for (const n of state.nodes) {
+    const m = n.metrics || {};
+    totalRx += parseFloat(m.rx_mbps || '0') || 0;
+    totalTx += parseFloat(m.tx_mbps || '0') || 0;
+  }
+
+  document.getElementById('navCountServers').textContent = state.nodes.length;
+  document.getElementById('navCountTunnels').textContent = state.tunnels.length;
+
+  const tgBadge = document.getElementById('sidebarTgStatus');
+  if (state.tg_error) {
+    tgBadge.className = 'pill pill-offline';
+    tgBadge.textContent = 'Error';
+    document.getElementById('sidebarTgChip').title = state.tg_error;
+  } else if (state.tg_configured) {
+    tgBadge.className = 'pill pill-online';
+    tgBadge.textContent = 'Connected';
+    document.getElementById('sidebarTgChip').title = 'Telegram bot active';
+  } else {
+    tgBadge.className = 'pill pill-proto';
+    tgBadge.textContent = 'Setup';
+  }
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="strip-group">
+      <div class="strip-item">
+        <span class="dot ${online === state.nodes.length && state.nodes.length ? 'dot-up' : 'dot-down'}"></span>
+        <span>Servers</span>
+        <strong>${online}/${state.nodes.length}</strong>
+        <span style="font-size:0.74rem;">(${kh} Kharej &bull; ${ir} Iran)</span>
+      </div>
+      <div class="strip-div"></div>
+      <div class="strip-item">
+        <span>Paired Tunnels</span>
+        <strong style="color:var(--accent);">${state.tunnels.length}</strong>
+      </div>
+      <div class="strip-div"></div>
+      <div class="strip-item">
+        <span>Interfaces</span>
+        <strong style="color:${liveUp === liveAll && liveAll > 0 ? 'var(--green)' : 'var(--text)'};">${liveUp}/${liveAll} up</strong>
+      </div>
+    </div>
+    <div class="strip-group">
+      <div class="strip-item mono" style="font-size:0.78rem;">
+        <span>Total</span>
+        <strong style="font-size:0.8rem;">↓ ${totalRx.toFixed(1)} &nbsp; ↑ ${totalTx.toFixed(1)} Mbps</strong>
+      </div>
+      <div class="strip-div"></div>
+      <span class="pill ${state.tg_error ? 'pill-offline' : (state.tg_configured ? 'pill-online' : 'pill-proto')}" style="cursor:pointer;" onclick="switchTab('settings')" title="${esc(state.tg_error || 'Telegram Sync')}">
+        TG: ${state.tg_error ? 'Error' : (state.tg_configured ? 'Active' : 'Setup')}
+      </span>
+    </div>
+  `;
+
+  renderAttention();
+}
+
+function renderAttention() {
+  const bar = document.getElementById('attentionBar');
+  if (!bar) return;
+  const issues = [];
+  for (const n of state.nodes) {
+    const m = n.metrics || {};
+    if (n.status !== 'online') {
+      issues.push({ crit: true, label: `${n.name}: Offline`, nodeId: n.id });
+      continue;
+    }
+    const cpu = parsePct(m.cpu), ram = parsePct(m.ram_pct), disk = parsePct(m.disk_pct);
+    if (cpu >= 85) issues.push({ crit: false, label: `${n.name}: CPU ${Math.round(cpu)}%`, nodeId: n.id });
+    if (ram >= 85) issues.push({ crit: false, label: `${n.name}: RAM ${Math.round(ram)}%`, nodeId: n.id });
+    if (disk >= 85) issues.push({ crit: false, label: `${n.name}: Disk ${Math.round(disk)}%`, nodeId: n.id });
+    const downT = (n.tunnels || []).filter(t => t.state !== 'Connected');
+    if (downT.length) {
+      issues.push({ crit: true, label: `${n.name}: ${downT.length} tunnel${downT.length > 1 ? 's' : ''} down`, nodeId: n.id });
+    }
+  }
+  bar.classList.toggle('hidden', issues.length === 0);
+  if (!issues.length) { bar.innerHTML = ''; return; }
+  bar.innerHTML = `
+    <span class="att-label">&#9888; Needs attention (${issues.length})</span>
+    ${issues.slice(0, 8).map(it => `
+      <button type="button" class="att-chip ${it.crit ? 'crit' : ''}" onclick="openDrawer('${it.nodeId}')">
+        <span class="dot ${it.crit ? 'dot-down' : ''}" style="${it.crit ? '' : 'background:var(--amber);'}"></span>
+        ${esc(it.label)}
+      </button>
+    `).join('')}
+  `;
+}
+
+function renderServers() {
+  const el = document.getElementById('serversGrid');
+  const q = (document.getElementById('serverSearch')?.value || '').trim().toLowerCase();
+  const filtered = state.nodes.filter(n => {
+    if (roleFilter !== 'all' && n.role !== roleFilter) return false;
+    if (q && !(n.name || '').toLowerCase().includes(q) && !(n.public_ip || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    const ma = a.metrics || {}, mb = b.metrics || {};
+    let cmp = 0;
+    if (serverSort.key === 'name') cmp = (a.name || '').localeCompare(b.name || '');
+    else if (serverSort.key === 'status') cmp = (a.status === 'online' ? 1 : 0) - (b.status === 'online' ? 1 : 0);
+    else if (serverSort.key === 'cpu') cmp = parsePct(ma.cpu) - parsePct(mb.cpu);
+    else if (serverSort.key === 'bw') cmp = ((parseFloat(ma.rx_mbps)||0)+(parseFloat(ma.tx_mbps)||0)) - ((parseFloat(mb.rx_mbps)||0)+(parseFloat(mb.tx_mbps)||0));
+    else if (serverSort.key === 'tunnels') cmp = (a.tunnels || []).length - (b.tunnels || []).length;
+    return cmp * serverSort.dir;
+  });
+
+  if (!filtered.length) {
+    el.className = '';
+    el.innerHTML = `<div class="empty">${state.nodes.length ? 'No servers match your filter.' : 'No servers connected yet. Click <b>Add Server</b> in the sidebar to connect via script or SSH.'}</div>`;
+    return;
+  }
+
+  if (serverView === 'list') {
+    el.className = 'table-card';
+    el.innerHTML = `
+      <div style="overflow-x:auto;">
+        <table class="srv-table">
+          <thead>
+            <tr>
+              <th class="sortable ${serverSort.key==='name'?'sorted':''}" onclick="toggleServerSort('name')">Server ${sortArrow(serverSort,'name')}</th>
+              <th class="sortable ${serverSort.key==='status'?'sorted':''}" onclick="toggleServerSort('status')">Status ${sortArrow(serverSort,'status')}</th>
+              <th class="sortable ${serverSort.key==='cpu'?'sorted':''}" onclick="toggleServerSort('cpu')">CPU / RAM / Disk ${sortArrow(serverSort,'cpu')}</th>
+              <th class="sortable ${serverSort.key==='bw'?'sorted':''}" onclick="toggleServerSort('bw')">Throughput ${sortArrow(serverSort,'bw')}</th>
+              <th class="sortable ${serverSort.key==='tunnels'?'sorted':''}" onclick="toggleServerSort('tunnels')">Tunnels ${sortArrow(serverSort,'tunnels')}</th>
+              <th style="text-align:right;">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered.map(n => {
+              const m = n.metrics || {};
+              const on = n.status === 'online';
+              const tunnels = n.tunnels || [];
+              const tUp = tunnels.filter(t => t.state === 'Connected').length;
+              const cpuP = parsePct(m.cpu), ramP = parsePct(m.ram_pct), diskP = parsePct(m.disk_pct);
+              return `
+                <tr class="click-row" onclick="openDrawer('${n.id}')">
+                  <td>
+                    <div class="card-title-row">
+                      <span class="dot ${on ? 'dot-up' : 'dot-down'}"></span>
+                      <strong>${esc(n.name)}</strong>
+                      <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+                    </div>
+                    <div class="ip-copy mono" onclick="event.stopPropagation(); copyText('${esc(n.public_ip || '')}','IP copied')" title="Click to copy IP">
+                      ${esc(n.public_ip || 'No IP')} &bull; ${esc(m.uptime || '-')}
+                    </div>
+                  </td>
+                  <td><span class="pill ${on ? 'pill-online' : 'pill-offline'}">${on ? 'Online' : 'Offline'}</span></td>
+                  <td>
+                    <div class="mini-bar-wrap">
+                      <div class="mini-metric"><span>${esc(m.cpu || '-')}</span><div class="bar-track"><div class="bar-fill ${barClass(cpuP)}" style="width:${cpuP}%"></div></div></div>
+                      <div class="mini-metric"><span>${esc(m.ram_pct || '-')}</span><div class="bar-track"><div class="bar-fill ${barClass(ramP)}" style="width:${ramP}%"></div></div></div>
+                      <div class="mini-metric"><span>${esc(m.disk_pct || '-')}</span><div class="bar-track"><div class="bar-fill ${barClass(diskP)}" style="width:${diskP}%"></div></div></div>
+                    </div>
+                  </td>
+                  <td class="mono" style="font-size:0.78rem; color:var(--text-soft); white-space:nowrap;">
+                    ↓ ${esc(m.rx_mbps || '0.00')} &nbsp; ↑ ${esc(m.tx_mbps || '0.00')} Mbps
+                  </td>
+                  <td>
+                    <button class="srv-tunnel-btn ${tunnels.length ? '' : 'empty-t'}" onclick="event.stopPropagation(); openDrawer('${n.id}')">
+                      ${tunnels.length ? `<span class="dot ${tUp === tunnels.length ? 'dot-up' : 'dot-down'}"></span>${tUp}/${tunnels.length} active` : 'None'}
+                    </button>
+                  </td>
+                  <td style="text-align:right;" onclick="event.stopPropagation()">
+                    <button class="btn btn-primary btn-xs" onclick="openDrawer('${n.id}')">Manage</button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    return;
+  }
+
+  el.className = 'srv-grid';
+  el.innerHTML = filtered.map(n => {
+    const m = n.metrics || {};
+    const on = n.status === 'online';
+    const cpuP = parsePct(m.cpu);
+    const ramP = parsePct(m.ram_pct);
+    const diskP = parsePct(m.disk_pct);
+    const tunnels = n.tunnels || [];
+    const tUp = tunnels.filter(t => t.state === 'Connected').length;
+    const tLabel = tunnels.length
+      ? `<span class="dot ${tUp === tunnels.length ? 'dot-up' : 'dot-down'}"></span>${tUp}/${tunnels.length} tunnel${tunnels.length > 1 ? 's' : ''}`
+      : 'No tunnels';
+
+    return `
+      <div class="srv-card" style="cursor:pointer;" onclick="openDrawer('${n.id}')">
+        <div class="card-head">
+          <div style="min-width:0;">
+            <div class="card-title-row">
+              <span class="dot ${on ? 'dot-up' : 'dot-down'}"></span>
+              <span class="card-title">${esc(n.name)}</span>
+              <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+            </div>
+            <div class="ip-copy mono" onclick="event.stopPropagation(); copyText('${esc(n.public_ip || '')}','IP copied')" title="Click to copy IP">
+              ${esc(n.public_ip || 'No IP')} &bull; Up ${esc(m.uptime || '-')}
+            </div>
+          </div>
+          <span class="pill ${on ? 'pill-online' : 'pill-offline'}">${on ? 'Online' : 'Offline'}</span>
+        </div>
+
+        <div class="res-grid">
+          <div class="res-item">
+            <div class="res-head"><span class="res-k">CPU</span><span class="res-v">${esc(m.cpu || '-')}</span></div>
+            <div class="bar-track"><div class="bar-fill ${barClass(cpuP)}" style="width:${cpuP}%"></div></div>
+          </div>
+          <div class="res-item">
+            <div class="res-head"><span class="res-k">RAM</span><span class="res-v">${esc(m.ram_pct || '-')}</span></div>
+            <div class="bar-track"><div class="bar-fill ${barClass(ramP)}" style="width:${ramP}%"></div></div>
+          </div>
+          <div class="res-item">
+            <div class="res-head"><span class="res-k">Disk</span><span class="res-v">${esc(m.disk_pct || '-')}</span></div>
+            <div class="bar-track"><div class="bar-fill ${barClass(diskP)}" style="width:${diskP}%"></div></div>
+          </div>
+        </div>
+
+        <div class="srv-bw-row">
+          <span>Throughput</span>
+          <div class="bw-vals mono">
+            <span>↓ ${esc(m.rx_mbps || '0.00')} Mbps</span>
+            <span>↑ ${esc(m.tx_mbps || '0.00')} Mbps</span>
+          </div>
+        </div>
+
+        <div class="card-foot" onclick="event.stopPropagation()">
+          <button class="srv-tunnel-btn ${tunnels.length ? '' : 'empty-t'}" onclick="openDrawer('${n.id}')" title="View and control tunnels on this server">
+            ${tLabel}
+          </button>
+          <button class="btn btn-primary btn-sm" onclick="openDrawer('${n.id}')">Manage</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+/* Server Control Slide-Over Drawer */
+function openDrawer(nodeId) {
+  activeDrawerNodeId = nodeId;
+  renderDrawerContent(nodeId);
+  document.getElementById('serverDrawer').classList.remove('hidden');
+}
+
+function closeDrawer() {
+  activeDrawerNodeId = null;
+  document.getElementById('serverDrawer').classList.add('hidden');
+}
+
+function renderDrawerContent(nodeId) {
+  const n = state.nodes.find(x => x.id === nodeId);
+  if (!n) { closeDrawer(); return; }
+  const on = n.status === 'online';
+  const dis = on ? '' : 'disabled';
+
+  document.getElementById('drawerName').textContent = n.name;
+  const rEl = document.getElementById('drawerRole');
+  rEl.textContent = n.role === 'iran' ? 'Iran' : 'Kharej';
+  rEl.className = `pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}`;
+
+  const sEl = document.getElementById('drawerStatus');
+  sEl.textContent = on ? 'Online' : 'Offline';
+  sEl.className = `pill ${on ? 'pill-online' : 'pill-offline'}`;
+
+  document.getElementById('drawerSub').textContent = `${n.public_ip || 'No IP'} • ${n.hostname || ''}`;
+
+  const tile = (act, title, desc) => `
+    <button class="action-tile" ${dis} onclick="nodeAct('${n.id}','${act}','${esc(title)} — ${esc(n.name)}')">
+      <strong>${title}</strong>
+      <span>${desc}</span>
+    </button>
+  `;
+
+  const srvTunnels = n.tunnels || [];
+  const tunnelsBlock = srvTunnels.length ? `
+    <div>
+      <div class="action-group-title">Server Tunnels (${srvTunnels.length})</div>
+      <div class="mini-tunnels">
+        ${srvTunnels.map(t => {
+          const up = t.state === 'Connected';
+          const numVal = String(t.num);
+          const lbl = t.name ? esc(t.name) : esc(t.dev || ('#' + numVal));
+          return `
+            <div class="mini-t-row">
+              <div class="mini-t-info">
+                <div class="mini-t-top">
+                  <span class="dot ${up ? 'dot-up' : 'dot-down'}"></span>
+                  <span>${lbl}</span>
+                  <span class="pill pill-proto">${esc(t.mode || 'GRE')}</span>
+                </div>
+                <div class="mini-t-sub mono">${esc(t.local_in || '-')} &harr; ${esc(t.peer_in || '-')} &bull; ${esc(t.remote || '-')}</div>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-xs" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${lbl}')">Ping</button>
+                <button class="btn btn-xs" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${lbl}')">Restart</button>
+                <button class="btn btn-xs" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','${up ? 'down' : 'start'}','${up ? 'Stop' : 'Start'} ${lbl}')">${up ? 'Stop' : 'Start'}</button>
+                <button class="btn btn-xs" ${dis} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  document.getElementById('drawerBody').innerHTML = `
+    ${tunnelsBlock}
+    <div>
+      <div class="action-group-title">Diagnostics &amp; Health</div>
+      <div class="action-grid">
+        ${tile('doctor', 'Run Doctor', 'Full kernel & tunnel check')}
+        ${tile('automtu', 'Auto-MTU', 'Probe & apply optimal MTU')}
+        ${tile('fixip', 'Fix IP Change', 'Update stale local IPs')}
+        ${tile('dns_test', 'DNS Speed Test', 'Benchmark DNS resolvers')}
+        ${tile('telegram_report', 'Telegram Checkup', 'Send checkup report now')}
+        ${tile('setup_monitoring', 'Setup Monitoring', 'Watchdog & 6h checkup')}
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Network &amp; Performance</div>
+      <div class="action-grid">
+        ${tile('optimize', 'Optimize Server', 'Full 7-step tuning')}
+        ${tile('bbr', 'Enable BBR', 'TCP BBR + fq qdisc')}
+        ${tile('forwarding', 'IP Forwarding', 'Check IPv4/IPv6 forward')}
+        ${tile('socket_buffers', 'Socket Buffers', '256 MiB TCP & NIC tune')}
+        ${tile('tcp_cleanup', 'TCP Cleanup', 'Fast socket & conntrack')}
+        ${tile('file_limit', 'File Limits', 'Set ulimit to 1,048,576')}
+        ${tile('ipv6_on', 'Enable IPv6', 'Turn IPv6 on')}
+        ${tile('ipv6_off', 'Disable IPv6', 'Turn IPv6 off')}
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">System &amp; Maintenance</div>
+      <div class="action-grid">
+        ${tile('osupdate', 'OS Update', 'APT upgrade & cleanup')}
+        ${tile('cleandisk', 'Clean Disk', 'Vacuum logs & APT cache')}
+        ${tile('swap_auto', 'Auto Swap', 'Create 1–2 GB swapfile')}
+        ${tile('swap_remove', 'Remove Swap', 'Delete managed swapfile')}
+        ${tile('update_script', 'Update Script', 'Pull latest gre-tunnel.sh')}
+        ${tile('update_agent', 'Update Agent', 'Pull latest gre-agent.py')}
+        ${tile('auto_update_on', 'Auto-Update ON', 'Daily script update timer')}
+        ${tile('auto_update_off', 'Auto-Update OFF', 'Disable daily timer')}
+        ${tile('shortcut_install', 'Install "gre" CLI', 'Add global shortcut')}
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Server Identity</div>
+      <div class="btn-row">
+        <button class="btn btn-sm" onclick="renameNodePrompt('${n.id}','${esc(n.name)}')">Rename Server</button>
+        <button class="btn btn-sm" onclick="toggleNodeRole('${n.id}')">Switch Role &rarr; ${n.role === 'iran' ? 'Kharej' : 'Iran'}</button>
+      </div>
+    </div>
+
+    <div class="danger-zone">
+      <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
+      <div class="btn-row">
+        <button class="btn btn-danger btn-sm" ${dis} onclick="if(confirm('Safe reboot ${esc(n.name)}?')) nodeAct('${n.id}','reboot','Reboot — ${esc(n.name)}')">Safe Reboot</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteNode('${n.id}','${esc(n.name)}')">Remove from Panel</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderTunnels() {
+  const el = document.getElementById('tunnelsGrid');
+  const q = (document.getElementById('tunnelSearch')?.value || '').trim().toLowerCase();
+
+  const matchTunnel = (t) => {
+    if (!q) return true;
+    const hay = `${t.peer_number} ${t.name || ''} ${t.protocol || ''} ${t.kharej_name || ''} ${t.iran_name || ''} ${t.kharej_ip || ''} ${t.iran_ip || ''} ${t.inner_a || ''} ${t.inner_b || ''}`.toLowerCase();
+    return hay.includes(q);
+  };
+
+  const filteredPaired = (state.tunnels || []).filter(matchTunnel);
+
+  filteredPaired.sort((a, b) => {
+    let cmp = 0;
+    if (tunnelSort.key === 'peer_number') cmp = (a.peer_number - b.peer_number) || (a.name || '').localeCompare(b.name || '');
+    else if (tunnelSort.key === 'protocol') cmp = (a.protocol || '').localeCompare(b.protocol || '');
+    else if (tunnelSort.key === 'route') cmp = (a.kharej_name || '').localeCompare(b.kharej_name || '');
+    else if (tunnelSort.key === 'traffic') cmp = getPairedTraffic(a).totalMbps - getPairedTraffic(b).totalMbps;
+    return cmp * tunnelSort.dir;
+  });
+
+  if (!filteredPaired.length) {
+    el.className = '';
+    el.innerHTML = `<div class="empty">${state.tunnels.length ? 'No paired tunnels match your search.' : 'No paired tunnels yet. Click <b>+ New Tunnel</b> to deploy one across both servers.'}</div>`;
+  } else if (tunnelView === 'list') {
+    el.className = 'table-card';
+    el.innerHTML = `
+      <div style="overflow-x:auto;">
+        <table class="srv-table">
+          <thead>
+            <tr>
+              <th class="sortable ${tunnelSort.key==='peer_number'?'sorted':''}" onclick="toggleTunnelSort('peer_number')">Tunnel ${sortArrow(tunnelSort,'peer_number')}</th>
+              <th class="sortable ${tunnelSort.key==='protocol'?'sorted':''}" onclick="toggleTunnelSort('protocol')">Protocol ${sortArrow(tunnelSort,'protocol')}</th>
+              <th class="sortable ${tunnelSort.key==='route'?'sorted':''}" onclick="toggleTunnelSort('route')">Kharej &rarr; Iran ${sortArrow(tunnelSort,'route')}</th>
+              <th class="sortable ${tunnelSort.key==='traffic'?'sorted':''}" onclick="toggleTunnelSort('traffic')">Traffic ${sortArrow(tunnelSort,'traffic')}</th>
+              <th style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredPaired.map(t => {
+              const tr = getPairedTraffic(t);
+              const tTitle = t.name ? `#${t.peer_number} ${esc(t.name)}` : `#${t.peer_number} ${esc(t.kharej_name || '?')} - ${esc(t.iran_name || '?')}`;
+              return `
+              <tr class="click-row" onclick="openPairedTunnelDrawer(${t.id})">
+                <td>
+                  <strong>${tTitle}</strong>
+                  <div style="font-size:0.74rem; color:var(--muted);">${esc(t.profile)}</div>
+                </td>
+                <td><span class="pill pill-proto">${esc(t.protocol.toUpperCase())}${t.ipsec_psk ? '+IPSEC' : ''}</span></td>
+                <td>
+                  <div style="font-size:0.84rem; font-weight:500;">${esc(t.kharej_name || '?')} &harr; ${esc(t.iran_name || '?')}</div>
+                  <div class="mono" style="font-size:0.74rem; color:var(--muted);">${esc(t.kharej_ip)} &harr; ${esc(t.iran_ip)}</div>
+                </td>
+                <td class="mono" style="font-size:0.77rem; white-space:nowrap;">
+                  ${tr.hasStats ? `
+                    <div style="color:var(--text-soft);">↓ ${tr.rxMbps.toFixed(2)} &nbsp; ↑ ${tr.txMbps.toFixed(2)} Mbps</div>
+                    <div style="color:var(--muted); font-size:0.72rem; margin-top:2px;">Total ${formatBytes(tr.totalBytes)}</div>
+                  ` : `<span style="color:var(--muted);">-</span>`}
+                </td>
+                <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
+                  <button class="btn btn-xs" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
+                  <button class="btn btn-xs" onclick="openPortsModal(${t.id},'iran')">Ports</button>
+                  <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
+                </td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else {
+    el.className = 'srv-grid';
+    el.innerHTML = filteredPaired.map(t => {
+      const tr = getPairedTraffic(t);
+      const tTitle = t.name ? `#${t.peer_number} ${esc(t.name)}` : `#${t.peer_number}`;
+      return `
+      <div class="srv-card" style="cursor:pointer;" onclick="openPairedTunnelDrawer(${t.id})">
+        <div class="card-head">
+          <div style="min-width:0;">
+            <div class="card-title-row">
+              <span class="card-title">${tTitle}</span>
+              <span class="pill pill-proto">${esc(t.protocol.toUpperCase())}${t.ipsec_psk ? '+IPSEC' : ''}</span>
+              <span class="pill pill-neutral">${esc(t.profile)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="route-box">
+          <div class="endpoint">
+            <span class="ep-role">Kharej</span>
+            <span class="ep-name">${esc(t.kharej_name || '?')}</span>
+            <span class="ep-ip mono">${esc(t.kharej_ip)}</span>
+            <span class="ep-inner mono">${esc(t.inner_a)}</span>
+          </div>
+          <div class="route-mid">
+            <div class="route-line"></div>
+            <span>${esc(t.protocol.toUpperCase())}</span>
+          </div>
+          <div class="endpoint right">
+            <span class="ep-role">Iran</span>
+            <span class="ep-name">${esc(t.iran_name || '?')}</span>
+            <span class="ep-ip mono">${esc(t.iran_ip)}</span>
+            <span class="ep-inner mono">${esc(t.inner_b)}</span>
+          </div>
+        </div>
+
+        ${tr.hasStats ? `
+          <div class="srv-bw-row">
+            <span>Interface Traffic (${formatBytes(tr.totalBytes)})</span>
+            <div class="bw-vals mono"><span>↓ ${tr.rxMbps.toFixed(2)}</span><span>↑ ${tr.txMbps.toFixed(2)} Mbps</span></div>
+          </div>
+        ` : ''}
+
+        <div class="card-foot" onclick="event.stopPropagation()">
+          <div class="btn-row">
+            <button class="btn btn-sm" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
+            <button class="btn btn-sm" onclick="openPortsModal(${t.id},'iran')">Ports</button>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  /* Standalone / Unpaired Tunnels */
+  const detEl = document.getElementById('detectedTunnelsGrid');
+  const pairedKeys = new Set();
+  for (const pt of state.tunnels) {
+    pairedKeys.add(`${pt.kharej_node_id}:${pt.kharej_peer_number || pt.peer_number}`);
+    pairedKeys.add(`${pt.iran_node_id}:${pt.iran_peer_number || pt.peer_number}`);
+  }
+  const detItems = [];
+  for (const n of state.nodes) {
+    for (const t of (n.tunnels || [])) {
+      if (pairedKeys.has(`${n.id}:${t.num}`)) continue;
+      if (q) {
+        const hay = `${t.num} ${t.name || ''} ${t.dev || ''} ${t.mode || ''} ${n.name || ''} ${n.public_ip || ''} ${t.remote || ''} ${t.local_in || ''} ${t.peer_in || ''}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      detItems.push({ node: n, t });
+    }
+  }
+  document.getElementById('detectedCount').textContent = detItems.length;
+  document.getElementById('detectedSection').classList.toggle('hidden', detItems.length === 0);
+
+  if (tunnelView === 'list') {
+    detEl.className = 'table-card';
+    detEl.innerHTML = `
+      <div style="overflow-x:auto;">
+        <table class="srv-table">
+          <thead>
+            <tr>
+              <th>Interface</th>
+              <th>Server</th>
+              <th>Status</th>
+              <th>Traffic</th>
+              <th style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${detItems.map(({ node: n, t }) => {
+              const up = !!(n.status === 'online' && t.state === 'Connected');
+              const on = n.status === 'online';
+              const numVal = String(t.num);
+              const label = t.name ? `${esc(t.name)} (${esc(t.dev)})` : esc(t.dev || ('#' + numVal));
+              const hasStats = ('rx_bytes' in t) || ('rx_mbps' in t);
+              const totB = Number(t.rx_bytes || 0) + Number(t.tx_bytes || 0);
+              return `
+                <tr class="click-row" onclick="${on ? `openNodeTunnelDrawer('${n.id}','${esc(numVal)}')` : ''}">
+                  <td>
+                    <strong>${label}</strong>
+                    <span class="pill pill-proto" style="margin-left:6px;">${esc(t.mode || 'GRE')}</span>
+                  </td>
+                  <td>
+                    ${esc(n.name)}
+                    <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}" style="margin-left:4px;">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+                  </td>
+                  <td><span class="pill ${up ? 'pill-online' : 'pill-offline'}">${up ? 'Connected' : 'Disconnected'}</span></td>
+                  <td class="mono" style="font-size:0.77rem; white-space:nowrap;">
+                    ${hasStats ? `↓ ${esc(t.rx_mbps || '0.00')} ↑ ${esc(t.tx_mbps || '0.00')} Mbps <span style="color:var(--muted);">(${formatBytes(totB)})</span>` : '<span style="color:var(--muted);">-</span>'}
+                  </td>
+                  <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
+                    <button class="btn btn-xs" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
+                    <button class="btn btn-xs" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
+                    <button class="btn btn-primary btn-xs" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    return;
+  }
+
+  detEl.className = 'srv-grid';
+  detEl.innerHTML = detItems.map(({ node: n, t }) => {
+    const up = t.state === 'Connected';
+    const on = n.status === 'online';
+    const numVal = String(t.num);
+    const label = t.name ? `${esc(t.name)} (${esc(t.dev)})` : esc(t.dev || ('#' + numVal));
+    return `
+      <div class="srv-card" style="cursor:pointer;" onclick="${on ? `openNodeTunnelDrawer('${n.id}','${esc(numVal)}')` : ''}">
+        <div class="card-head">
+          <div>
+            <div class="card-title-row">
+              <span class="dot ${up ? 'dot-up' : 'dot-down'}"></span>
+              <span class="card-title">${label}</span>
+              <span class="pill pill-proto">${esc(t.mode || 'GRE')}</span>
+            </div>
+            <div style="font-size:0.78rem; color:var(--muted); margin-top:4px;">
+              On <b>${esc(n.name)}</b> <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+            </div>
+          </div>
+          <span class="pill ${up ? 'pill-online' : 'pill-offline'}">${up ? 'Connected' : 'Down'}</span>
+        </div>
+
+        <div class="route-box">
+          <div class="endpoint">
+            <span class="ep-role">Local</span>
+            <span class="ep-ip mono">${esc(n.public_ip || '-')}</span>
+            <span class="ep-inner mono">${esc(t.local_in || '-')}</span>
+          </div>
+          <div class="route-mid"><div class="route-line"></div></div>
+          <div class="endpoint right">
+            <span class="ep-role">Remote</span>
+            <span class="ep-ip mono">${esc(t.remote || '-')}</span>
+            <span class="ep-inner mono">${esc(t.peer_in || '-')}</span>
+          </div>
+        </div>
+
+        <div class="card-foot" onclick="event.stopPropagation()">
+          <div class="btn-row">
+            <button class="btn btn-sm" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
+            <button class="btn btn-sm" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
+          </div>
+          <button class="btn btn-primary btn-sm" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+/* Tunnel Slide-Over Manage Drawer */
+function openPairedTunnelDrawer(tid) {
+  activeTunnelDrawer = { type: 'paired', id: tid };
+  renderTunnelDrawer();
+  document.getElementById('tunnelDrawer').classList.remove('hidden');
+}
+
+function openNodeTunnelDrawer(nodeId, num) {
+  activeTunnelDrawer = { type: 'node', nodeId, num: String(num) };
+  renderTunnelDrawer();
+  document.getElementById('tunnelDrawer').classList.remove('hidden');
+}
+
+function closeTunnelDrawer() {
+  activeTunnelDrawer = null;
+  document.getElementById('tunnelDrawer').classList.add('hidden');
+}
+
+function renderTunnelDrawer() {
+  if (!activeTunnelDrawer) return;
+  const protoOpts = (cur) => state.protocols.map(p => `<option value="${p}" ${p === cur ? 'selected' : ''}>${p.toUpperCase()}</option>`).join('');
+
+  if (activeTunnelDrawer.type === 'paired') {
+    const t = state.tunnels.find(x => x.id === activeTunnelDrawer.id);
+    if (!t) { closeTunnelDrawer(); return; }
+    const tr = getPairedTraffic(t);
+    document.getElementById('tDrawerTitle').textContent = t.name ? `#${t.peer_number} ${t.name}` : `Tunnel #${t.peer_number}`;
+    document.getElementById('tDrawerProto').textContent = `${t.protocol.toUpperCase()}${t.ipsec_psk ? '+IPSEC' : ''}`;
+    document.getElementById('tDrawerProto').className = 'pill pill-proto';
+    document.getElementById('tDrawerProfile').textContent = t.profile || 'normal';
+    document.getElementById('tDrawerSub').textContent = `${t.kharej_name || '?'} (${t.inner_a}) ↔ ${t.iran_name || '?'} (${t.inner_b})${tr.hasStats ? ` • Total ${formatBytes(tr.totalBytes)}` : ''}`;
+
+    document.getElementById('tDrawerBody').innerHTML = `
+      <div>
+        <div class="action-group-title">Tunnel Control (Both Ends)</div>
+        <div class="action-grid">
+          <button class="action-tile" onclick="tunnelAct(${t.id},'start','Start Both #${t.peer_number}')"><strong>Start Both</strong><span>Bring both ends up</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'restart','Restart Both #${t.peer_number}')"><strong>Restart Both</strong><span>Reload systemd service</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'down','Stop Both #${t.peer_number}')"><strong>Stop Both</strong><span>Bring interfaces down</span></button>
+          <button class="action-tile" onclick="openPortsModal(${t.id},'iran')"><strong>Port Forwarding</strong><span>Manage Iran &amp; Kharej rules</span></button>
+        </div>
+      </div>
+
+      <div>
+        <div class="action-group-title">Identity &amp; Protocol</div>
+        <div class="btn-row" style="margin-bottom:10px;">
+          <button class="btn btn-sm" onclick="renameTunnelPrompt(${t.id}, '${esc(t.name || '')}')">Rename Tunnel</button>
+        </div>
+        <div class="switch-row">
+          <select id="sw-${t.id}">${protoOpts(t.protocol)}</select>
+          <button class="btn btn-primary btn-sm" onclick="switchTunnelMode(${t.id})">Switch Both</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="action-group-title">Diagnostics &amp; Speed</div>
+        <div class="action-grid">
+          <button class="action-tile" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')"><strong>Ping Test</strong><span>Verify inner IPv4 reachability</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'speedtest','Speed Test #${t.peer_number}')"><strong>Speed Test</strong><span>Bidirectional iperf3</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'jitter','Jitter Test #${t.peer_number}')"><strong>Jitter &amp; Loss</strong><span>25-packet burst test</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'mtu','MTU Test #${t.peer_number}')"><strong>MTU Probe</strong><span>Verify max packet size</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'bandwidth','Bandwidth #${t.peer_number}')"><strong>Live Bandwidth</strong><span>3-second RX/TX sample</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'logs','Tunnel Logs #${t.peer_number}')"><strong>Service Logs</strong><span>Recent systemd output</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'upgrade','Reapply Both #${t.peer_number}')"><strong>Reapply / Upgrade</strong><span>Rebuild saved unit</span></button>
+        </div>
+      </div>
+
+      <div class="danger-zone">
+        <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
+        <button class="btn btn-danger btn-sm" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">Delete Tunnel on Both Servers</button>
+      </div>
+    `;
+    return;
+  }
+
+  /* Standalone node tunnel drawer */
+  const n = state.nodes.find(x => x.id === activeTunnelDrawer.nodeId);
+  const t = n ? (n.tunnels || []).find(x => String(x.num) === activeTunnelDrawer.num) : null;
+  if (!n || !t) { closeTunnelDrawer(); return; }
+  const up = t.state === 'Connected';
+  const numVal = String(t.num);
+  const label = t.name ? `${t.name} (${t.dev})` : (t.dev || ('#' + numVal));
+  const modeKeyMap = { 'GRE':'gre','GRETAP':'gretap','GRE-TAP':'gretap','XGRE':'xgre','IPIP':'ipip','SIT':'sit','ISATAP':'isatap','ERSPAN':'erspan','VXLAN':'vxlan','GENEVE':'geneve','FOU-GRE':'fou-gre','GUE-IPIP':'gue-ipip','L2TP':'l2tp' };
+  const curMode = modeKeyMap[t.mode] || 'gre';
+  const swId = `nsw-drawer-${n.id}-${numVal}`;
+
+  document.getElementById('tDrawerTitle').textContent = label;
+  document.getElementById('tDrawerProto').textContent = t.mode || 'GRE';
+  document.getElementById('tDrawerProto').className = 'pill pill-proto';
+  document.getElementById('tDrawerProfile').textContent = up ? 'Connected' : 'Down';
+  document.getElementById('tDrawerSub').textContent = `On ${n.name} • ${t.local_in || '-'} ↔ ${t.peer_in || '-'} (${t.remote || '-'})`;
+
+  document.getElementById('tDrawerBody').innerHTML = `
+    <div>
+      <div class="action-group-title">Tunnel Control (${esc(n.name)})</div>
+      <div class="action-grid">
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','${up ? 'down' : 'start'}','${up ? 'Stop' : 'Start'} ${esc(label)}')"><strong>${up ? 'Stop Tunnel' : 'Start Tunnel'}</strong><span>${up ? 'Bring interface down' : 'Bring interface up'}</span></button>
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${esc(label)}')"><strong>Restart</strong><span>Reload tunnel service</span></button>
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${esc(label)}')"><strong>Ping Test</strong><span>Check peer reachability</span></button>
+        <button class="action-tile" onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')"><strong>Port Forwarding</strong><span>Manage nftables rules</span></button>
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Switch Protocol</div>
+      <div class="switch-row">
+        <select id="${swId}">${protoOpts(curMode)}</select>
+        <button class="btn btn-primary btn-sm" onclick="switchNodeTunnelMode('${n.id}','${esc(numVal)}','${swId}','${esc(label)}')">Switch Mode</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Diagnostics</div>
+      <div class="action-grid">
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','jitter','Jitter ${esc(label)}')"><strong>Jitter &amp; Loss</strong><span>25-packet burst test</span></button>
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','mtu','MTU Test ${esc(label)}')"><strong>MTU Probe</strong><span>Check max packet size</span></button>
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','bandwidth','Bandwidth ${esc(label)}')"><strong>Live Bandwidth</strong><span>3-second RX/TX sample</span></button>
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','logs','Logs ${esc(label)}')"><strong>Service Logs</strong><span>Recent systemd output</span></button>
+      </div>
+    </div>
+
+    <div class="danger-zone">
+      <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
+      <button class="btn btn-danger btn-sm" onclick="closeTunnelDrawer(); deleteNodeTunnel('${n.id}','${esc(n.name)}','${esc(numVal)}','${esc(label)}')">Delete Tunnel from ${esc(n.name)}</button>
+    </div>
+  `;
+}
+
+function renderLogs() {
+  const rows = state.logs || [];
+  const tbody = document.getElementById('logsBody');
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:28px;">No activity recorded yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map(l => `
+    <tr>
+      <td class="mono" style="color:var(--muted);white-space:nowrap;">${new Date(l.ts * 1000).toLocaleTimeString()}</td>
+      <td><span class="pill ${l.source === 'telegram' ? 'pill-kharej' : (l.source === 'agent' ? 'pill-neutral' : 'pill-iran')}">${esc(l.source)}</span></td>
+      <td class="mono">${esc(l.action)}</td>
+      <td style="color:var(--text-soft);">${esc(l.detail)}</td>
+      <td><span class="pill ${l.ok ? 'pill-online' : 'pill-offline'}">${l.ok ? 'OK' : 'Failed'}</span></td>
+    </tr>
+  `).join('');
+}
+
+/* Actions */
+async function nodeAct(id, action, title) {
+  showOutput(title, 'Running on server...');
+  try {
+    const res = await api(`/api/nodes/${id}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    refreshAll();
+  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+}
+
+async function renameNodePrompt(id, cur) {
+  const n = prompt('New server name:', cur);
+  if (!n || n.trim() === cur) return;
+  try {
+    await api(`/api/nodes/${id}/rename`, { method: 'POST', body: JSON.stringify({ name: n.trim() }) });
+    toast('Server renamed');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function toggleNodeRole(id) {
+  try {
+    const res = await api(`/api/nodes/${id}/toggle-role`, { method: 'POST' });
+    toast(res.message || 'Role updated');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function deleteNode(id, name) {
+  if (!confirm(`Remove '${name}' from the panel? (Tunnels on the server stay untouched)`)) return;
+  await api(`/api/nodes/${id}`, { method: 'DELETE' });
+  closeDrawer();
+  toast('Server removed');
+  refreshAll();
+}
+
+const QUIET_TUNNEL_ACTIONS = new Set(['start', 'down', 'restart']);
+
+async function tunnelAct(tid, action, title) {
+  const quiet = QUIET_TUNNEL_ACTIONS.has(action);
+  if (quiet) toast(`${title}...`);
+  else showOutput(title, 'Running on servers...');
+  try {
+    const res = await api(`/api/tunnels/${tid}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    if (quiet) {
+      if (res.ok) toast(`${title}: Done`);
+      else showOutput(`${title} — Failed`, res.output || 'Failed.');
+    } else {
+      document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    }
+    refreshAll();
+  } catch (e) {
+    if (quiet) showOutput(`${title} — Error`, e.message);
+    else document.getElementById('outputBody').textContent = e.message;
+  }
+}
+
+async function renameTunnelPrompt(tid, cur) {
+  const n = prompt('New tunnel name:', cur || '');
+  if (!n || n.trim() === cur) return;
+  try {
+    await api(`/api/tunnels/${tid}/rename`, { method: 'POST', body: JSON.stringify({ name: n.trim() }) });
+    toast('Tunnel renamed');
+    await refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function syncAllTunnelNames() {
+  try {
+    const res = await api('/api/tunnels/sync-names', { method: 'POST' });
+    toast(`Synced ${res.updated ?? 0} tunnel name(s)`);
+    await refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function switchTunnelMode(tid) {
+  const mode = document.getElementById(`sw-${tid}`).value;
+  if (!confirm(`Switch BOTH Kharej and Iran ends to ${mode.toUpperCase()}?`)) return;
+  showOutput(`Switch Mode → ${mode.toUpperCase()}`, 'Updating both servers...');
+  try {
+    const res = await api(`/api/tunnels/${tid}/switch-mode`, { method: 'POST', body: JSON.stringify({ mode }) });
+    document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    refreshAll();
+  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+}
+
+async function deleteTunnel(tid, pn) {
+  if (!confirm(`Delete paired tunnel #${pn} from BOTH Kharej and Iran?`)) return;
+  showOutput(`Delete Tunnel #${pn}`, 'Removing from both servers...');
+  try {
+    const res = await api(`/api/tunnels/${tid}`, { method: 'DELETE' });
+    document.getElementById('outputBody').textContent = res.output || 'Deleted.';
+    refreshAll();
+  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+}
+
+async function nodeTunnelAct(nid, peerNumber, action, title) {
+  const quiet = QUIET_TUNNEL_ACTIONS.has(action);
+  if (quiet) toast(`${title}...`);
+  else showOutput(title, 'Running on server...');
+  try {
+    const res = await api(`/api/nodes/${nid}/tunnels/action`, {
+      method: 'POST',
+      body: JSON.stringify({ peer_number: String(peerNumber), action }),
+    });
+    if (quiet) {
+      if (res.ok) toast(`${title}: Done`);
+      else showOutput(`${title} — Failed`, res.output || 'Failed.');
+    } else {
+      document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    }
+    await refreshAll();
+  } catch (e) {
+    if (quiet) showOutput(`${title} — Error`, e.message);
+    else document.getElementById('outputBody').textContent = e.message;
+  }
+}
+
+async function switchNodeTunnelMode(nid, peerNumber, selId, label) {
+  const mode = document.getElementById(selId).value;
+  showOutput(`Switch ${label} → ${mode.toUpperCase()}`, 'Switching protocol on server...');
+  try {
+    const res = await api(`/api/nodes/${nid}/tunnels/switch-mode`, {
+      method: 'POST',
+      body: JSON.stringify({ peer_number: String(peerNumber), mode }),
+    });
+    document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    await refreshAll();
+  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+}
+
+async function deleteNodeTunnel(nid, nodeName, peerNumber, label) {
+  if (!confirm(`Delete tunnel ${label} from ${nodeName}?`)) return;
+  await nodeTunnelAct(nid, peerNumber, 'delete', `Delete ${label} on ${nodeName}`);
+}
+
+/* Add Server Modal */
+function openAddServerModal() {
+  switchAddTab('auto');
+  updateAutoCmd();
+  document.getElementById('addServerModal').classList.remove('hidden');
+}
+
+function switchAddTab(t) {
+  document.getElementById('addTab-auto').classList.toggle('hidden', t !== 'auto');
+  document.getElementById('addTab-ssh').classList.toggle('hidden', t !== 'ssh');
+  document.getElementById('addTabAutoBtn').classList.toggle('active', t === 'auto');
+  document.getElementById('addTabSshBtn').classList.toggle('active', t === 'ssh');
+}
+
+function updateAutoCmd() {
+  const baseUrl = state.panel_url || window.location.origin;
+  const role = document.getElementById('autoRole').value;
+  const name = document.getElementById('autoName').value.trim();
+  const nameArg = name ? ` --name "${name.replace(/"/g, '')}"` : '';
+  document.getElementById('autoCmdBox').textContent =
+    `curl -fsSL ${baseUrl}/dl/install-node.sh | sudo bash -s -- --panel ${baseUrl} --token ${state.join_token} --role ${role}${nameArg}`;
+}
+
+let sshAuthMode = 'key';
+function setSshAuthMode(mode) {
+  sshAuthMode = mode;
+  document.getElementById('sshAuthKeyWrap').classList.toggle('hidden', mode !== 'key');
+  document.getElementById('sshAuthPassWrap').classList.toggle('hidden', mode !== 'pass');
+  document.getElementById('sshAuthKeyBtn').classList.toggle('active', mode === 'key');
+  document.getElementById('sshAuthPassBtn').classList.toggle('active', mode === 'pass');
+}
+function loadSshKeyFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    document.getElementById('sshKey').value = String(reader.result || '').trim();
+    toast(`Loaded ${file.name}`);
+  };
+  reader.readAsText(file);
+  input.value = '';
+}
+
+document.getElementById('sshAddForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('sshSubmitBtn');
+  btn.disabled = true; btn.textContent = 'Connecting & Installing...';
+  try {
+    const useKey = sshAuthMode === 'key';
+    const res = await api('/api/nodes/ssh-add', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('sshName').value.trim(),
+        role: document.getElementById('sshRole').value,
+        host: document.getElementById('sshHost').value.trim(),
+        port: parseInt(document.getElementById('sshPort').value || '22', 10),
+        username: document.getElementById('sshUser').value.trim() || 'root',
+        password: useKey ? null : (document.getElementById('sshPass').value || null),
+        private_key: useKey ? (document.getElementById('sshKey').value || null) : null,
+        key_passphrase: useKey ? (document.getElementById('sshKeyPass').value || null) : null,
+      }),
+    });
+    closeModal('addServerModal');
+    showOutput(res.ok ? 'Server Added via SSH' : 'SSH Bootstrap Failed', res.output);
+    document.getElementById('sshPass').value = '';
+    document.getElementById('sshKey').value = '';
+    document.getElementById('sshKeyPass').value = '';
+    refreshAll();
+  } catch (err) {
+    showOutput('SSH Error', err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Connect & Install Agent';
+  }
+});
+
+/* Create Tunnel Modal */
+function toggleProtoFields() {
+  const p = document.getElementById('ctProto').value;
+  const needsUdp = ['vxlan', 'geneve', 'fou-gre', 'gue-ipip', 'l2tp'].includes(p);
+  const needsVni = ['vxlan', 'geneve'].includes(p);
+  document.getElementById('ctUdpRow').classList.toggle('hidden', !needsUdp);
+  document.getElementById('ctVniWrap').classList.toggle('hidden', !needsVni);
+}
+
+function openCreateTunnelModal() {
+  const kh = state.nodes.filter(n => n.role === 'kharej');
+  const ir = state.nodes.filter(n => n.role === 'iran');
+  document.getElementById('ctKharej').innerHTML = kh.length
+    ? kh.map(n => `<option value="${n.id}">${esc(n.name)} (${esc(n.public_ip)}) ${n.status === 'online' ? '●' : '(offline)'}</option>`).join('')
+    : '<option value="">No Kharej server connected</option>';
+  document.getElementById('ctIran').innerHTML = ir.length
+    ? ir.map(n => `<option value="${n.id}">${esc(n.name)} (${esc(n.public_ip)}) ${n.status === 'online' ? '●' : '(offline)'}</option>`).join('')
+    : '<option value="">No Iran server connected</option>';
+  document.getElementById('ctProto').innerHTML = state.protocols.map(p => `<option value="${p}">${p.toUpperCase()}</option>`).join('');
+  document.getElementById('ctUdpPort').value = '';
+  document.getElementById('ctVni').value = '';
+  toggleProtoFields();
+  document.getElementById('createTunnelModal').classList.remove('hidden');
+}
+
+document.getElementById('createTunnelForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('ctSubmitBtn');
+  btn.disabled = true; btn.textContent = 'Deploying on Both Servers...';
+  try {
+    const res = await api('/api/tunnels/create', {
+      method: 'POST',
+      body: JSON.stringify({
+        kharej_node_id: document.getElementById('ctKharej').value,
+        iran_node_id: document.getElementById('ctIran').value,
+        protocol: document.getElementById('ctProto').value,
+        profile: document.getElementById('ctProfile').value,
+        name: document.getElementById('ctName').value.trim(),
+        udp_port: document.getElementById('ctUdpPort').value.trim(),
+        vni: document.getElementById('ctVni').value.trim(),
+        enable_ipsec: document.getElementById('ctIpsec').checked,
+      }),
+    });
+    closeModal('createTunnelModal');
+    showOutput(res.ok ? 'Paired Tunnel Deployed' : 'Deployment Failed', res.output);
+    refreshAll();
+  } catch (err) {
+    showOutput('Error', err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Deploy on Both Servers';
+  }
+});
+
+/* Ports Modal */
+let _pfTid = null, _pfSide = 'iran', _pfNode = null;
+
+async function openNodePortsModal(nid, nodeName, nodeIp, peerNumber) {
+  _pfTid = null;
+  _pfNode = { id: nid, name: nodeName, ip: nodeIp, peer_number: String(peerNumber) };
+  document.getElementById('pfSideWrap').classList.add('hidden');
+  document.getElementById('portsModal').classList.remove('hidden');
+  await loadPortsModal();
+}
+
+async function openPortsModal(tid, side) {
+  _pfNode = null;
+  _pfTid = tid;
+  _pfSide = side || 'iran';
+  document.getElementById('pfSideWrap').classList.remove('hidden');
+  document.getElementById('portsModal').classList.remove('hidden');
+  await loadPortsModal();
+}
+
+function switchPortsSide(side) {
+  _pfSide = side;
+  loadPortsModal();
+}
+
+async function loadPortsModal() {
+  let nid, sname, pn;
+  if (_pfNode) {
+    nid = _pfNode.id; sname = _pfNode.name; pn = _pfNode.peer_number;
+  } else {
+    const t = state.tunnels.find(x => x.id === _pfTid);
+    if (!t) return;
+    document.getElementById('pfTabIran').classList.toggle('active', _pfSide === 'iran');
+    document.getElementById('pfTabKharej').classList.toggle('active', _pfSide === 'kharej');
+    nid = _pfSide === 'iran' ? t.iran_node_id : t.kharej_node_id;
+    sname = _pfSide === 'iran' ? t.iran_name : t.kharej_name;
+    pn = _pfSide === 'iran' ? (t.iran_peer_number || t.peer_number) : (t.kharej_peer_number || t.peer_number);
+  }
+  document.getElementById('portsTitle').textContent = `Port Forwarding — #${pn} (${sname})`;
+  document.getElementById('portsBody').textContent = 'Loading...';
+  document.getElementById('portsTableWrap').innerHTML = '<div style="padding:12px; color:var(--muted); font-size:0.8rem;">Loading rules...</div>';
+  try {
+    const res = await api(`/api/nodes/${nid}/ports/${pn}`);
+    lastPortsRawText = res.output || '';
+    document.getElementById('portsBody').textContent = lastPortsRawText || 'No port forwarding rules.';
+    renderPortsTable(lastPortsRawText);
+  } catch (e) {
+    lastPortsRawText = e.message;
+    document.getElementById('portsBody').textContent = e.message;
+    document.getElementById('portsTableWrap').innerHTML = `<div style="padding:12px; color:var(--red); font-size:0.8rem;">${esc(e.message)}</div>`;
+  }
+}
+
+function togglePortsRaw() {
+  portsRawMode = !portsRawMode;
+  document.getElementById('portsBody').classList.toggle('hidden', !portsRawMode);
+  document.getElementById('portsTableWrap').classList.toggle('hidden', portsRawMode);
+  document.getElementById('pfRawToggleBtn').textContent = portsRawMode ? 'Table view' : 'Raw output';
+}
+
+function applyPortPreset(ports, proto) {
+  document.getElementById('pfPorts').value = ports;
+  document.getElementById('pfProto').value = proto || 'both';
+  document.getElementById('pfPeerPort').value = '';
+}
+
+function parsePortRules(raw) {
+  const rules = [];
+  const seen = new Set();
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    const l = line.trim();
+    if (!l || l.startsWith('#') || /no port|none|empty/i.test(l)) continue;
+    let m = l.match(/\b(tcp|udp|both)\b[^\d]*(\d{1,5}(?:-\d{1,5})?(?:,\s*\d{1,5})*)\s*(?:->|dnat\s+to|to)\s*([^\s,;]+)/i);
+    if (!m) {
+      const m2 = l.match(/\b(tcp|udp)\b.*?\bdport\s+\{?\s*([\d,\s-]+?)\s*\}?\s+dnat\s+to\s+([^\s;]+)/i);
+      if (m2) m = m2;
+    }
+    if (m) {
+      const proto = m[1].toLowerCase();
+      const ports = m[2].replace(/\s+/g, '');
+      const target = m[3];
+      const key = `${proto}|${ports}|${target}`;
+      if (!seen.has(key)) { seen.add(key); rules.push({ proto, ports, target }); }
+    }
+  }
+  return rules;
+}
+
+function renderPortsTable(raw) {
+  const wrap = document.getElementById('portsTableWrap');
+  const rules = parsePortRules(raw);
+  if (!rules.length) {
+    const emptyMsg = !raw || /no port|none|0 rules/i.test(raw)
+      ? 'No active port forwarding rules.'
+      : 'Could not parse structured rows — click <b>Raw output</b> above to view.';
+    wrap.innerHTML = `<div style="padding:12px; color:var(--muted); font-size:0.8rem;">${emptyMsg}</div>`;
+    return;
+  }
+  wrap.innerHTML = `
+    <table>
+      <thead><tr><th>Proto</th><th>Port(s)</th><th>Target</th><th style="text-align:right;"></th></tr></thead>
+      <tbody>
+        ${rules.map(r => `
+          <tr>
+            <td><span class="pill pill-proto">${esc(r.proto.toUpperCase())}</span></td>
+            <td class="mono">${esc(r.ports)}</td>
+            <td class="mono" style="color:var(--accent);">${esc(r.target)}</td>
+            <td style="text-align:right;">
+              <button type="button" class="btn btn-danger btn-xs" onclick="removeParsedPortRule('${esc(r.proto)}','${esc(r.ports)}')">Remove</button>
+            </td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+async function removeParsedPortRule(proto, ports) {
+  document.getElementById('pfProto').value = proto === 'tcp' || proto === 'udp' ? proto : 'both';
+  document.getElementById('pfPorts').value = ports;
+  document.getElementById('pfPeerPort').value = '';
+  await submitPortRule('remove');
+}
+
+async function submitPortRule(op) {
+  const ports = document.getElementById('pfPorts').value.trim();
+  const peerPort = document.getElementById('pfPeerPort').value.trim();
+  if (!ports) { toast('Enter port(s)'); return; }
+  let nid, listen_ip, pn;
+  if (_pfNode) {
+    nid = _pfNode.id; listen_ip = _pfNode.ip; pn = _pfNode.peer_number;
+  } else {
+    const t = state.tunnels.find(x => x.id === _pfTid);
+    if (!t) return;
+    nid = _pfSide === 'iran' ? t.iran_node_id : t.kharej_node_id;
+    listen_ip = _pfSide === 'iran' ? t.iran_ip : t.kharej_ip;
+    pn = String(_pfSide === 'iran' ? (t.iran_peer_number || t.peer_number) : (t.kharej_peer_number || t.peer_number));
+  }
+  try {
+    const res = await api(`/api/nodes/${nid}/ports/${op}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        peer_number: String(pn),
+        proto: document.getElementById('pfProto').value,
+        listen_ip,
+        ports,
+        peer_port: op === 'add' ? peerPort : '',
+      }),
+    });
+    toast(res.ok ? 'Port rule updated' : (res.output || 'Failed'));
+    await loadPortsModal();
+  } catch (e) { toast(e.message); }
+}
+
+/* Settings */
+function toggleTokenMask() {
+  const inp = document.getElementById('setTgToken');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    document.getElementById('setPanelUrl').value = s.panel_url || window.location.origin;
+    document.getElementById('setTgToken').value = s.tg_bot_token || '';
+    document.getElementById('setTgChat').value = s.tg_chat_id || '';
+    document.getElementById('setTgAlerts').checked = !!s.tg_alerts;
+    document.getElementById('setNewPass').value = '';
+    document.getElementById('settingsJoinToken').textContent = s.join_token || '';
+    const errBox = document.getElementById('tgErrorBox');
+    if (state.tg_error) {
+      errBox.textContent = `Telegram API Error: ${state.tg_error}`;
+      errBox.classList.remove('hidden');
+    } else {
+      errBox.classList.add('hidden');
+    }
+  } catch {}
+}
+
+document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        panel_url: document.getElementById('setPanelUrl').value.trim(),
+        tg_bot_token: document.getElementById('setTgToken').value.trim(),
+        tg_chat_id: document.getElementById('setTgChat').value.trim(),
+        tg_alerts: document.getElementById('setTgAlerts').checked,
+        new_password: document.getElementById('setNewPass').value || null,
+      }),
+    });
+    toast('Settings saved');
+    refreshAll();
+  } catch (err) { toast(err.message); }
+});
+
+async function regenJoinToken() {
+  if (!confirm('Regenerate join token? Existing connected servers stay online; only new auto-connect commands will use the new token.')) return;
+  const res = await api('/api/settings', { method: 'POST', body: JSON.stringify({ regenerate_join_token: true }) });
+  state.join_token = res.join_token;
+  document.getElementById('settingsJoinToken').textContent = res.join_token;
+  toast('New join token generated');
+}
+
+/* Update Server Scripts Modal */
+let scriptUpdateSource = 'panel';
+function setScriptSource(src) {
+  scriptUpdateSource = src === 'github' ? 'github' : 'panel';
+  document.querySelectorAll('#suSourceSwitch .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.src === scriptUpdateSource);
+  });
+  const btn = document.getElementById('suPushBtn');
+  if (btn) btn.textContent = scriptUpdateSource === 'github' ? 'Update from GitHub on Selected' : 'Push from Panel to Selected';
+}
+function pushSelectedScript() {
+  if (scriptUpdateSource === 'github') {
+    pushScriptToSelected('update_script_github', 'Update gre-tunnel.sh from GitHub');
+  } else {
+    pushScriptToSelected('update_script', 'Push gre-tunnel.sh from Panel');
+  }
+}
+
+async function openScriptUpdateModal() {
+  showScriptPickView();
+  document.getElementById('scriptUpdateModal').classList.remove('hidden');
+  renderScriptTargetList();
+  await loadPanelScriptMeta();
+}
+
+function showScriptPickView() {
+  document.getElementById('suPickView').classList.remove('hidden');
+  document.getElementById('suRunView').classList.add('hidden');
+}
+
+async function loadPanelScriptMeta() {
+  const el = document.getElementById('panelScriptMeta');
+  el.textContent = 'Checking panel script...';
+  try {
+    const info = await api('/api/script/info');
+    const s = info.gre_tunnel || {};
+    if (s.exists) {
+      const dt = s.mtime ? new Date(s.mtime * 1000).toLocaleString() : '-';
+      el.textContent = `${formatBytes(s.size)} • sha:${s.sha256} • updated ${dt}`;
+    } else {
+      el.textContent = 'Not found on panel server — upload gre-tunnel.sh first.';
+    }
+  } catch (e) {
+    el.textContent = e.message;
+  }
+}
+
+function renderScriptTargetList() {
+  const wrap = document.getElementById('suServerList');
+  const onlineNodes = (state.nodes || []).filter(n => n.status === 'online');
+  const allCb = document.getElementById('suSelectAll');
+  if (allCb) allCb.checked = true;
+  if (!onlineNodes.length) {
+    wrap.innerHTML = '<div style="padding:10px; color:var(--muted); font-size:0.8rem;">No online servers connected.</div>';
+    return;
+  }
+  wrap.innerHTML = onlineNodes.map(n => `
+    <label class="srv-pick-item">
+      <span style="display:flex; align-items:center; gap:6px;">
+        <input type="checkbox" class="su-node-cb" value="${n.id}" checked>
+        <strong>${esc(n.name)}</strong>
+        <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+      </span>
+      <span class="mono" style="font-size:0.74rem; color:var(--muted);">${esc(n.public_ip || '')}</span>
+    </label>
+  `).join('');
+}
+
+function toggleAllScriptTargets(checked) {
+  document.querySelectorAll('.su-node-cb').forEach(cb => { cb.checked = checked; });
+}
+
+async function uploadPanelScript(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  const btn = document.getElementById('uploadScriptBtn');
+  btn.disabled = true;
+  btn.textContent = 'Validating & Uploading...';
+  try {
+    const content = await file.text();
+    const res = await api('/api/script/upload', { method: 'POST', body: JSON.stringify({ content }) });
+    toast(`Uploaded ${file.name} (${formatBytes(res.gre_tunnel?.size || 0)})`);
+    await loadPanelScriptMeta();
+  } catch (e) {
+    showOutput('Script Upload Failed', e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Upload New .sh';
+  }
+}
+
+async function pushScriptToSelected(action, title) {
+  const selectedIds = Array.from(document.querySelectorAll('.su-node-cb:checked')).map(cb => cb.value);
+  if (!selectedIds.length) { toast('Select at least one online server'); return; }
+  const nodeMap = Object.fromEntries((state.nodes || []).map(n => [n.id, n]));
+  const items = selectedIds.map(id => ({ id, name: (nodeMap[id] || {}).name || id, status: 'wait', msg: 'Queued' }));
+
+  document.getElementById('suPickView').classList.add('hidden');
+  document.getElementById('suRunView').classList.remove('hidden');
+  const backBtn = document.getElementById('suBackBtn');
+  const doneBtn = document.getElementById('suDoneBtn');
+  backBtn.disabled = true;
+  doneBtn.disabled = true;
+
+  const renderRun = () => {
+    const okC = items.filter(x => x.status === 'ok').length;
+    const errC = items.filter(x => x.status === 'err').length;
+    document.getElementById('suProgressMeta').textContent = `${title}: ${okC + errC}/${items.length} (${okC} OK, ${errC} failed)`;
+    document.getElementById('suRunList').innerHTML = items.map(x => `
+      <div class="bulk-row">
+        <div class="bulk-left">
+          <span class="chk-ico ${x.status}">${x.status === 'ok' ? '✓' : (x.status === 'err' ? '!' : '')}</span>
+          <strong style="white-space:nowrap;">${esc(x.name)}</strong>
+        </div>
+        <span class="mono" style="font-size:0.74rem; color:${x.status==='err'?'var(--red)':'var(--muted)'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:280px;" title="${esc(x.msg)}">${esc(x.msg)}</span>
+      </div>
+    `).join('');
+  };
+  renderRun();
+
+  let idx = 0;
+  const worker = async () => {
+    while (idx < items.length) {
+      const cur = items[idx++];
+      cur.status = 'spin'; cur.msg = 'Updating...';
+      renderRun();
+      try {
+        const res = await api(`/api/nodes/${cur.id}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+        cur.status = res.ok ? 'ok' : 'err';
+        cur.msg = (res.output || (res.ok ? 'Updated' : 'Failed')).split('\n')[0].slice(0, 90);
+      } catch (e) {
+        cur.status = 'err';
+        cur.msg = e.message;
+      }
+      renderRun();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  backBtn.disabled = false;
+  doneBtn.disabled = false;
+  refreshAll();
+}
+
+/* Bulk Operations */
+function openBulkModal() {
+  document.getElementById('bulkTitle').textContent = 'Bulk Operations';
+  document.getElementById('bulkPickView').classList.remove('hidden');
+  document.getElementById('bulkRunView').classList.add('hidden');
+  document.getElementById('bulkModal').classList.remove('hidden');
+}
+
+async function runBulkAction(action, title) {
+  const onlineNodes = (state.nodes || []).filter(n => n.status === 'online');
+  if (!onlineNodes.length) { toast('No online servers to run on'); return; }
+  document.getElementById('bulkTitle').textContent = title;
+  document.getElementById('bulkPickView').classList.add('hidden');
+  document.getElementById('bulkRunView').classList.remove('hidden');
+  const doneBtn = document.getElementById('bulkDoneBtn');
+  doneBtn.disabled = true;
+
+  const items = onlineNodes.map(n => ({ id: n.id, name: n.name, status: 'wait', msg: 'Queued' }));
+  const renderBulk = () => {
+    const okC = items.filter(x => x.status === 'ok').length;
+    const errC = items.filter(x => x.status === 'err').length;
+    document.getElementById('bulkProgressMeta').textContent = `Completed ${okC + errC} of ${items.length} (${okC} OK, ${errC} failed)`;
+    document.getElementById('bulkList').innerHTML = items.map(x => `
+      <div class="bulk-row">
+        <div class="bulk-left">
+          <span class="chk-ico ${x.status}">${x.status === 'ok' ? '✓' : (x.status === 'err' ? '!' : '')}</span>
+          <strong style="white-space:nowrap;">${esc(x.name)}</strong>
+        </div>
+        <span class="mono" style="font-size:0.74rem; color:${x.status==='err'?'var(--red)':'var(--muted)'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;" title="${esc(x.msg)}">${esc(x.msg)}</span>
+      </div>
+    `).join('');
+  };
+  renderBulk();
+
+  let idx = 0;
+  const worker = async () => {
+    while (idx < items.length) {
+      const cur = items[idx++];
+      cur.status = 'spin'; cur.msg = 'Running...';
+      renderBulk();
+      try {
+        const res = await api(`/api/nodes/${cur.id}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+        cur.status = res.ok ? 'ok' : 'err';
+        cur.msg = res.ok ? 'Done' : (res.output || 'Failed').split('\n')[0].slice(0, 80);
+      } catch (e) {
+        cur.status = 'err';
+        cur.msg = e.message;
+      }
+      renderBulk();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  doneBtn.disabled = false;
+  refreshAll();
+}
+
+/* Command Palette (Ctrl+K) */
+function openCmdPalette() {
+  document.getElementById('cmdInput').value = '';
+  document.getElementById('cmdModal').classList.remove('hidden');
+  renderCmdPalette();
+  setTimeout(() => document.getElementById('cmdInput').focus(), 20);
+}
+
+function renderCmdPalette() {
+  const q = (document.getElementById('cmdInput').value || '').trim().toLowerCase();
+  const items = [
+    { label: '+ Add Server', tag: 'Action', fn: () => { closeModal('cmdModal'); openAddServerModal(); } },
+    { label: '+ New Paired Tunnel', tag: 'Action', fn: () => { closeModal('cmdModal'); openCreateTunnelModal(); } },
+    { label: 'Update Server Scripts (Upload & Push gre-tunnel.sh)', tag: 'Script', fn: () => { closeModal('cmdModal'); openScriptUpdateModal(); } },
+    { label: 'Bulk Actions (Update / Doctor / Optimize All)', tag: 'Bulk', fn: () => { closeModal('cmdModal'); openBulkModal(); } },
+    { label: 'Sync All Tunnel Names', tag: 'Action', fn: () => { closeModal('cmdModal'); syncAllTunnelNames(); } },
+    { label: 'Download panel.db Backup', tag: 'Backup', fn: () => { closeModal('cmdModal'); window.location.href = '/api/backup/db'; } },
+    { label: 'Go to Servers', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('servers'); } },
+    { label: 'Go to Tunnels', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('tunnels'); } },
+    { label: 'Go to Activity', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('logs'); } },
+    { label: 'Go to Settings', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('settings'); } },
+    ...(state.nodes || []).map(n => ({ label: `Server: ${n.name} (${n.public_ip || ''})`, tag: n.role, fn: () => { closeModal('cmdModal'); openDrawer(n.id); } })),
+    ...(state.tunnels || []).map(t => ({ label: `Tunnel #${t.peer_number}: ${t.name || (t.kharej_name + ' - ' + t.iran_name)}`, tag: t.protocol.toUpperCase(), fn: () => { closeModal('cmdModal'); openPairedTunnelDrawer(t.id); } })),
+  ].filter(x => !q || x.label.toLowerCase().includes(q) || x.tag.toLowerCase().includes(q));
+
+  const list = document.getElementById('cmdList');
+  list.innerHTML = '';
+  items.slice(0, 14).forEach(it => {
+    const b = document.createElement('button');
+    b.className = 'cmd-item';
+    b.innerHTML = `<span>${esc(it.label)}</span><span class="pill pill-neutral">${esc(it.tag)}</span>`;
+    b.onclick = it.fn;
+    list.appendChild(b);
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openCmdPalette();
+  } else if (e.key === 'Escape') {
+    closeDrawer();
+    closeTunnelDrawer();
+    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal'].forEach(closeModal);
+  }
+});
+
+init();
+</script>
+</body>
+</html>
