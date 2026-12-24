@@ -1205,6 +1205,441 @@
   .kpi-tg-badge.err { background: rgba(244, 63, 94, 0.14); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.3); }
   .kpi-tg-badge.setup { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.28); }
 
+  /* Animated Visual Result Modal */
+  @keyframes resFadeUp {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes sonarWave {
+    0% { transform: scale(0.45); opacity: 0.85; }
+    100% { transform: scale(1.65); opacity: 0; }
+  }
+  @keyframes sweepBar {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(260%); }
+  }
+  @keyframes checkPop {
+    0% { transform: scale(0.5); opacity: 0; }
+    65% { transform: scale(1.12); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  @keyframes barGrow {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+  .res-stage { animation: resFadeUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .res-loader {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 34px 18px 28px; gap: 16px; text-align: center;
+  }
+  .res-radar {
+    position: relative; width: 68px; height: 68px; display: grid; place-items: center;
+  }
+  .res-radar-ring {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 2px solid rgba(56, 189, 248, 0.45);
+    animation: sonarWave 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .res-radar-ring.r2 { animation-delay: 0.55s; border-color: rgba(167, 139, 250, 0.45); }
+  .res-radar-core {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, #38bdf8, #6366f1);
+    display: grid; place-items: center; color: #fff;
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.45);
+    z-index: 2;
+  }
+  .res-radar-core svg { width: 17px; height: 17px; }
+  .res-loader-title { font-size: 0.94rem; font-weight: 600; color: var(--text); }
+  .res-loader-sub { font-size: 0.78rem; color: var(--muted); }
+  .res-sweep-track {
+    width: 220px; height: 4px; border-radius: 99px; overflow: hidden;
+    background: rgba(148, 163, 184, 0.14);
+  }
+  .res-sweep-bar {
+    width: 42%; height: 100%; border-radius: 99px;
+    background: linear-gradient(90deg, transparent, var(--accent), var(--purple), transparent);
+    animation: sweepBar 1.35s ease-in-out infinite;
+  }
+  .res-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 12px 14px; border-radius: 12px;
+    background: rgba(9, 13, 22, 0.62); border: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+  .res-banner-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .res-badge-ico {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+    animation: checkPop 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .res-badge-ico.ok { background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.38); }
+  .res-badge-ico.err { background: rgba(244, 63, 94, 0.15); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.38); }
+  .res-badge-ico.warn { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.38); }
+  .res-badge-ico svg { width: 18px; height: 18px; }
+  .res-headline { font-size: 0.92rem; font-weight: 600; color: var(--text); }
+  .res-meta { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
+
+  /* Speed Test Gauges */
+  .speed-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;
+  }
+  .speed-card {
+    background: linear-gradient(180deg, rgba(20, 30, 50, 0.92), rgba(11, 17, 30, 0.96));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 14px; padding: 16px 14px 14px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    position: relative; overflow: hidden;
+  }
+  .speed-card.dl { border-top: 2px solid rgba(56, 189, 248, 0.55); }
+  .speed-card.ul { border-top: 2px solid rgba(167, 139, 250, 0.55); }
+  .speed-tag {
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .speed-card.dl .speed-tag { color: #7dd3fc; }
+  .speed-card.ul .speed-tag { color: #c4b5fd; }
+  .speed-gauge { position: relative; width: 148px; height: 108px; display: grid; place-items: center; }
+  .speed-gauge svg { width: 148px; height: 108px; overflow: visible; }
+  .speed-arc-bg { fill: none; stroke: rgba(148, 163, 184, 0.14); stroke-width: 10; stroke-linecap: round; }
+  .speed-arc-fg {
+    fill: none; stroke-width: 10; stroke-linecap: round;
+    transition: stroke-dashoffset 1.05s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .speed-readout {
+    position: absolute; bottom: 8px; left: 0; right: 0;
+    display: flex; flex-direction: column; align-items: center; line-height: 1.1;
+  }
+  .speed-num { font-size: 1.75rem; font-weight: 800; letter-spacing: -0.03em; color: var(--text); }
+  .speed-unit { font-size: 0.72rem; font-weight: 600; color: var(--muted); margin-top: 3px; }
+  .speed-bar-wrap { width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: rgba(9, 13, 22, 0.52); border: 1px solid var(--border); }
+  .speed-bar-row { display: grid; grid-template-columns: 74px 1fr 84px; align-items: center; gap: 10px; font-size: 0.76rem; }
+  .speed-bar-track { height: 7px; border-radius: 99px; background: rgba(148, 163, 184, 0.12); overflow: hidden; }
+  .speed-bar-fill {
+    height: 100%; border-radius: 99px; transform-origin: left center;
+    animation: barGrow 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .speed-bar-fill.dl { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+  .speed-bar-fill.ul { background: linear-gradient(90deg, #6366f1, #a78bfa); }
+
+  /* Metric Tiles Grid (Ping / Jitter / MTU) */
+  .res-metrics {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px;
+  }
+  .res-metrics.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .res-metrics.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .res-tile {
+    background: rgba(9, 13, 22, 0.58); border: 1px solid var(--border);
+    border-radius: 11px; padding: 11px 12px; display: flex; flex-direction: column; gap: 4px;
+    animation: resFadeUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .res-tile-k { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+  .res-tile-v { font-size: 1.05rem; font-weight: 700; color: var(--text); }
+  .res-tile-s { font-size: 0.71rem; color: var(--muted); }
+
+  /* Structured KV / Step / Dual Cards */
+  .res-list { display: flex; flex-direction: column; gap: 7px; max-height: 310px; overflow-y: auto; }
+  .res-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 12px; border-radius: 10px;
+    background: rgba(9, 13, 22, 0.52); border: 1px solid var(--border);
+    font-size: 0.81rem; animation: resFadeUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .res-row-k { color: var(--muted); font-weight: 500; flex-shrink: 0; }
+  .res-row-v { color: var(--text); font-weight: 600; text-align: right; word-break: break-word; }
+  .res-dual { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .res-side-card {
+    background: rgba(9, 13, 22, 0.56); border: 1px solid var(--border);
+    border-radius: 12px; padding: 13px; display: flex; flex-direction: column; gap: 8px;
+    animation: resFadeUp 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .res-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .res-side-body { font-size: 0.79rem; color: var(--text-soft); white-space: pre-wrap; word-break: break-word; line-height: 1.48; }
+
+  /* Styled Log Viewer */
+  .res-log-box {
+    background: #060a13; border: 1px solid var(--border); border-radius: 11px;
+    padding: 10px 12px; max-height: 350px; overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.76rem; line-height: 1.55;
+  }
+  .res-log-line { display: flex; gap: 10px; padding: 2px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.05); }
+  .res-log-line:last-child { border-bottom: none; }
+  .res-log-ln { color: rgba(148, 163, 184, 0.35); user-select: none; min-width: 24px; text-align: right; flex-shrink: 0; }
+  .res-log-txt { color: var(--text-soft); word-break: break-word; }
+  .res-log-txt.err { color: #fda4af; }
+  .res-log-txt.ok { color: #86efac; }
+  .res-log-txt.warn { color: #fcd34d; }
+
+  .speed-sub-row {
+    display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap;
+    margin-top: 2px;
+  }
+  .speed-chip {
+    font-size: 0.69rem; padding: 2px 7px; border-radius: 99px;
+    background: rgba(148, 163, 184, 0.1); border: 1px solid rgba(148, 163, 184, 0.16);
+    color: var(--text-soft); white-space: nowrap;
+  }
+  .speed-chip.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.3); color: #fcd34d; }
+  .spark-wrap {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px;
+  }
+  .spark-card {
+    background: rgba(9, 13, 22, 0.52); border: 1px solid var(--border);
+    border-radius: 11px; padding: 10px 12px;
+  }
+  .spark-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.7rem; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600;
+  }
+  .spark-bars {
+    display: flex; align-items: flex-end; gap: 6px; height: 42px;
+  }
+  .spark-col {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end;
+  }
+  .spark-bar {
+    width: 100%; border-radius: 4px 4px 2px 2px; min-height: 4px;
+    transform-origin: bottom center; animation: barRise 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .spark-bar.dl { background: linear-gradient(180deg, #38bdf8, #0284c7); }
+  .spark-bar.ul { background: linear-gradient(180deg, #a78bfa, #6366f1); }
+  .spark-lbl { font-size: 0.65rem; color: var(--muted); }
+  @keyframes barRise {
+    from { transform: scaleY(0); opacity: 0.3; }
+    to { transform: scaleY(1); opacity: 1; }
+  }
+
+  /* Visual Latency Range Bar (Min - Avg - Max) */
+  .lat-range-box {
+    background: rgba(9, 13, 22, 0.54); border: 1px solid var(--border);
+    border-radius: 11px; padding: 11px 14px; margin-top: 2px;
+  }
+  .lat-range-head {
+    display: flex; justify-content: space-between; font-size: 0.71rem; color: var(--muted); margin-bottom: 8px;
+  }
+  .lat-range-track {
+    position: relative; height: 8px; border-radius: 99px;
+    background: linear-gradient(90deg, rgba(34,197,94,0.35), rgba(56,189,248,0.45), rgba(245,158,11,0.45));
+  }
+  .lat-range-pin {
+    position: absolute; top: 50%; transform: translate(-50%, -50%);
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--accent);
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
+    transition: left 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .lat-range-foot {
+    display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--text-soft); margin-top: 7px;
+  }
+
+  @media (max-width: 600px) {
+    .speed-grid, .res-dual { grid-template-columns: 1fr; }
+    .res-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  /* ================================================================
+     GLOBAL POLISHED ANIMATIONS & MICRO-INTERACTIONS
+     ================================================================ */
+  @keyframes auroraFloat {
+    0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.75; }
+    50% { transform: translate3d(-2.5%, 2%, 0) scale(1.06); opacity: 1; }
+  }
+  @keyframes modalPop {
+    from { opacity: 0; transform: translateY(14px) scale(0.965); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes backdropFade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes drawerSlide {
+    from { transform: translateX(48px); opacity: 0.5; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  @keyframes tabSlideIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes staggerIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.99); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes toastPop {
+    0% { opacity: 0; transform: translateY(16px) scale(0.94); }
+    70% { opacity: 1; transform: translateY(-2px) scale(1.01); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes routeFlow {
+    0% { background-position: 0% 50%; }
+    100% { background-position: 200% 50%; }
+  }
+  @keyframes dotBreathe {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); }
+    50% { box-shadow: 0 0 0 4px rgba(34, 197, 94, 0); }
+  }
+  @keyframes badgeGlow {
+    0%, 100% { box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35); }
+    50% { box-shadow: 0 4px 22px rgba(99, 102, 241, 0.55); }
+  }
+  @keyframes spin360 {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  @keyframes barSheen {
+    0% { transform: translateX(-120%); }
+    100% { transform: translateX(260%); }
+  }
+
+  /* Subtle ambient aurora glow behind the app */
+  body { position: relative; overflow-x: hidden; }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -15% -10% auto -10%;
+    height: 62vh;
+    background:
+      radial-gradient(circle at 18% 22%, rgba(56, 189, 248, 0.085), transparent 46%),
+      radial-gradient(circle at 82% 18%, rgba(139, 92, 246, 0.08), transparent 44%);
+    pointer-events: none;
+    z-index: 0;
+    animation: auroraFloat 14s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+  .app-shell, .login-wrap { position: relative; z-index: 1; }
+
+  /* Login & Brand polish */
+  .login-box { animation: modalPop 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .brand-badge {
+    animation: badgeGlow 4.5s ease-in-out infinite;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .brand:hover .brand-badge { transform: scale(1.07) rotate(-3deg); }
+
+  /* Sidebar navigation micro-interactions */
+  .nav-item { position: relative; overflow: hidden; }
+  .nav-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 22%;
+    bottom: 22%;
+    width: 3px;
+    border-radius: 0 4px 4px 0;
+    background: var(--accent);
+    transform: scaleY(0);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .nav-item.active::before { transform: scaleY(1); }
+  .nav-item svg { transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s; }
+  .nav-item:hover svg { transform: translateX(2px); }
+  .nav-item:active { transform: scale(0.985); }
+
+  /* Tactile buttons & primary sheen */
+  .btn { transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, box-shadow 0.18s ease, filter 0.16s ease; }
+  .btn:hover:not(:disabled) { transform: translateY(-1px); }
+  .btn:active:not(:disabled) { transform: translateY(0) scale(0.97); }
+  .btn-primary:hover:not(:disabled) { box-shadow: 0 6px 18px rgba(14, 165, 233, 0.32); }
+  .btn-success:hover:not(:disabled) { box-shadow: 0 6px 18px rgba(34, 197, 94, 0.28); }
+  .btn-danger:hover:not(:disabled) { box-shadow: 0 5px 14px rgba(244, 63, 94, 0.22); }
+  .btn.spinning svg { animation: spin360 0.65s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+
+  /* KPI Strip & Cards */
+  .kpi-cell { transition: background 0.18s ease, transform 0.18s ease; }
+  .kpi-cell::after {
+    content: "";
+    position: absolute;
+    left: 14%;
+    right: 14%;
+    top: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+  .kpi-cell.kpi-click:hover::after { opacity: 0.85; }
+  .kpi-cell.kpi-click:active { transform: scale(0.985); }
+
+  .srv-card, .card {
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.22s ease, background 0.2s ease;
+  }
+  .srv-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(56, 189, 248, 0.18);
+  }
+  .srv-card:active { transform: translateY(-1px) scale(0.994); }
+
+  /* Animated Route Line (Kharej <-> Iran) */
+  .route-line {
+    background: linear-gradient(90deg, #0ea5e9, #a78bfa, #38bdf8, #0ea5e9);
+    background-size: 200% 100%;
+    animation: routeFlow 2.6s linear infinite;
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+  }
+
+  /* Live Status Dots & Resource Bars */
+  .dot-up { animation: dotBreathe 2.6s ease-in-out infinite; }
+  .bar-fill { position: relative; overflow: hidden; transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
+  .bar-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+    animation: barSheen 2.8s ease-in-out infinite;
+  }
+
+  /* Drawer & Action Tiles */
+  .drawer-backdrop { animation: backdropFade 0.2s ease both; }
+  .drawer { animation: drawerSlide 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .drawer-body.drawer-enter > * { animation: staggerIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .drawer-body.drawer-enter > *:nth-child(2) { animation-delay: 0.04s; }
+  .drawer-body.drawer-enter > *:nth-child(3) { animation-delay: 0.08s; }
+  .drawer-body.drawer-enter > *:nth-child(4) { animation-delay: 0.12s; }
+  .drawer-body.drawer-enter > *:nth-child(5) { animation-delay: 0.16s; }
+  .drawer-body.drawer-enter > *:nth-child(6) { animation-delay: 0.2s; }
+
+  .action-tile, .ctrl-btn {
+    transition: transform 0.17s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, box-shadow 0.18s ease, color 0.15s ease;
+  }
+  .action-tile:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(56, 189, 248, 0.16);
+  }
+  .action-tile:active:not(:disabled), .ctrl-btn:active:not(:disabled) { transform: scale(0.97); }
+  .ctrl-btn:hover:not(:disabled) { transform: translateY(-1px); }
+
+  /* Modals, Command Palette, Presets & Toast */
+  .modal-backdrop { animation: backdropFade 0.18s ease both; }
+  .modal { animation: modalPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .cmd-item { transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease, color 0.14s ease; }
+  .cmd-item:hover { transform: translateX(3px); }
+  .preset-chip { transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease, color 0.14s ease; }
+  .preset-chip:hover { transform: translateY(-1px); }
+  .preset-chip:active { transform: scale(0.96); }
+  .att-chip { transition: transform 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+  .att-chip:hover { transform: translateY(-1px); }
+  .toast.toast-show { animation: toastPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+  /* Tab & Staggered Grid/Table Entrance (only on tab/view change & initial load, never on 5s poll) */
+  .tab-enter { animation: tabSlideIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .stagger-enter .srv-card,
+  .stagger-enter tbody tr,
+  .stagger-enter .kpi-cell {
+    animation: staggerIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .stagger-enter .srv-card:nth-child(2), .stagger-enter tbody tr:nth-child(2), .stagger-enter .kpi-cell:nth-child(2) { animation-delay: 0.035s; }
+  .stagger-enter .srv-card:nth-child(3), .stagger-enter tbody tr:nth-child(3), .stagger-enter .kpi-cell:nth-child(3) { animation-delay: 0.07s; }
+  .stagger-enter .srv-card:nth-child(4), .stagger-enter tbody tr:nth-child(4), .stagger-enter .kpi-cell:nth-child(4) { animation-delay: 0.105s; }
+  .stagger-enter .srv-card:nth-child(5), .stagger-enter tbody tr:nth-child(5), .stagger-enter .kpi-cell:nth-child(5) { animation-delay: 0.14s; }
+  .stagger-enter .srv-card:nth-child(6), .stagger-enter tbody tr:nth-child(6), .stagger-enter .kpi-cell:nth-child(6) { animation-delay: 0.175s; }
+  .stagger-enter .srv-card:nth-child(n+7), .stagger-enter tbody tr:nth-child(n+7) { animation-delay: 0.2s; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
   @media (max-width: 1180px) {
     .stats-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .kpi-cell:nth-child(4)::before { display: none; }
@@ -1345,7 +1780,7 @@
           Quick jump
           <span class="kbd">Ctrl K</span>
         </button>
-        <button class="btn btn-sm" onclick="refreshAll(true)">
+        <button class="btn btn-sm" id="refreshBtn" onclick="refreshAll(true)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           Refresh
         </button>
@@ -1744,15 +2179,17 @@
 
 <!-- OUTPUT MODAL -->
 <div id="outputModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('outputModal')">
-  <div class="modal" style="max-width: 680px;">
+  <div class="modal" style="max-width: 660px;">
     <div class="modal-head">
-      <div class="modal-title" id="outputTitle">Command Output</div>
+      <div class="modal-title" id="outputTitle">Result</div>
       <div class="btn-row">
-        <button class="btn btn-ghost btn-sm" onclick="copyText(document.getElementById('outputBody').textContent, 'Output copied')">Copy</button>
+        <button class="btn btn-ghost btn-sm hidden" id="outputRawToggle" onclick="toggleOutputRaw()">Raw</button>
+        <button class="btn btn-ghost btn-sm" id="outputCopyBtn" onclick="copyText(document.getElementById('outputBody').textContent, 'Output copied')">Copy</button>
         <button class="btn btn-ghost btn-sm" onclick="closeModal('outputModal')">Close</button>
       </div>
     </div>
-    <pre class="terminal" id="outputBody"></pre>
+    <div id="outputVisual"></div>
+    <pre class="terminal hidden" id="outputBody"></pre>
   </div>
 </div>
 
@@ -1982,22 +2419,783 @@ function renderPingCompact(up, pingMs, lossPct, probes) {
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
-  el.classList.remove('hidden');
+  el.classList.remove('hidden', 'toast-show');
+  void el.offsetWidth;
+  el.classList.add('toast-show');
   clearTimeout(window._t);
-  window._t = setTimeout(() => el.classList.add('hidden'), 3200);
+  window._t = setTimeout(() => {
+    el.classList.add('hidden');
+    el.classList.remove('toast-show');
+  }, 3200);
+}
+
+function _triggerAnim(el, cls, ms = 420) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+  clearTimeout(el._animT);
+  el._animT = setTimeout(() => el.classList.remove(cls), ms);
 }
 
 function copyText(text, label = 'Copied') {
   navigator.clipboard.writeText(text || '').then(() => toast(label)).catch(() => toast('Copy failed'));
 }
 
-function showOutput(title, body) {
+let _outputTimer = null;
+let _outputRawVisible = false;
+
+function _stopOutputTimer() {
+  if (_outputTimer) { clearInterval(_outputTimer); _outputTimer = null; }
+}
+
+function _stripAnsi(s) {
+  return String(s ?? '').replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+}
+
+function _svgIcon(name) {
+  if (name === 'ok') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+  if (name === 'err') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  if (name === 'warn') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+  if (name === 'speed') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>';
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
+}
+
+function _animateCount(el, target, decimals = 0, duration = 850) {
+  if (!el || isNaN(target)) return;
+  const start = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - p, 3);
+    const val = target * eased;
+    el.textContent = decimals > 0 ? val.toFixed(decimals) : Math.round(val).toString();
+    if (p < 1) requestAnimationFrame(step);
+    else el.textContent = decimals > 0 ? target.toFixed(decimals) : Math.round(target).toString();
+  };
+  requestAnimationFrame(step);
+}
+
+function toggleOutputRaw() {
+  _outputRawVisible = !_outputRawVisible;
+  document.getElementById('outputVisual').classList.toggle('hidden', _outputRawVisible);
+  document.getElementById('outputBody').classList.toggle('hidden', !_outputRawVisible);
+  const btn = document.getElementById('outputRawToggle');
+  if (btn) btn.textContent = _outputRawVisible ? 'Visual' : 'Raw';
+}
+
+function showOutputLoading(title, subtitle = 'Executing on server...', kind = 'generic') {
+  _stopOutputTimer();
+  _outputRawVisible = false;
   document.getElementById('outputTitle').textContent = title;
-  document.getElementById('outputBody').textContent = body || 'Done.';
+  document.getElementById('outputBody').textContent = subtitle;
+  document.getElementById('outputBody').classList.add('hidden');
+  document.getElementById('outputRawToggle').classList.add('hidden');
+  document.getElementById('outputCopyBtn').classList.add('hidden');
+
+  const vis = document.getElementById('outputVisual');
+  vis.classList.remove('hidden');
+  const ico = kind === 'speedtest' ? _svgIcon('speed') : _svgIcon('clock');
+  const hintMap = {
+    speedtest: 'Measuring ping, jitter & max-speed 24-stream throughput (~12s)...',
+    test: 'Sending ICMP echo probes through tunnel...',
+    jitter: 'Running fast 15-packet jitter & latency burst (~2s)...',
+    mtu: 'Probing path MTU along the tunnel...',
+    doctor: 'Checking kernel modules, forwarding, and tunnel health...',
+    dns_test: 'Benchmarking DNS resolvers...',
+    optimize: 'Applying 7-step server & TCP optimization...',
+    osupdate: 'Updating system packages via APT...',
+  };
+  const sub = subtitle && subtitle !== 'Running on server...' && subtitle !== 'Running on servers...' ? subtitle : (hintMap[kind] || subtitle);
+  vis.innerHTML = `
+    <div class="res-stage res-loader">
+      <div class="res-radar">
+        <div class="res-radar-ring"></div>
+        <div class="res-radar-ring r2"></div>
+        <div class="res-radar-core">${ico}</div>
+      </div>
+      <div>
+        <div class="res-loader-title">${esc(sub)}</div>
+        <div class="res-loader-sub mono" style="margin-top:4px;">Elapsed: <span id="resElapsed">0.0s</span></div>
+      </div>
+      <div class="res-sweep-track"><div class="res-sweep-bar"></div></div>
+    </div>
+  `;
   document.getElementById('outputModal').classList.remove('hidden');
+  const t0 = performance.now();
+  _outputTimer = setInterval(() => {
+    const el = document.getElementById('resElapsed');
+    if (el) el.textContent = `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+  }, 100);
+}
+
+function _renderSpeedTestVisual(raw, ok) {
+  const hdrM = raw.match(/Speed\s*Test\s*\|\s*([^\n(]+?)(?:\s*\(([^)]+)\))?(?:\n|$)/i);
+  const dlLineM = raw.match(/Download\s*:\s*([^\n]+)/i);
+  const ulLineM = raw.match(/Upload\s*:\s*([^\n]+)/i);
+  if (!dlLineM && !ulLineM) return null;
+
+  const parseDir = (line) => {
+    if (!line) return null;
+    const m = line.match(/([0-9]+(?:\.[0-9]+)?)\s*(Mbits\/sec|Mbps|Gbits\/sec|Gbps|Kbits\/sec|Kbps)?/i);
+    if (!m) return null;
+    let mbps = parseFloat(m[1] || '0') || 0;
+    const u = (m[2] || 'Mbps').toLowerCase();
+    if (u.startsWith('g')) mbps *= 1000;
+    else if (u.startsWith('k')) mbps /= 1000;
+    const peakM = line.match(/Peak\s+([0-9]+(?:\.[0-9]+)?)/i);
+    const mbM = line.match(/([0-9]+(?:\.[0-9]+)?)\s*MB\b/i);
+    const retrM = line.match(/Retr\s+(\d+)/i);
+    return {
+      mbps,
+      peak: peakM ? parseFloat(peakM[1]) : null,
+      mb: mbM ? parseFloat(mbM[1]) : null,
+      retr: retrM ? parseInt(retrM[1], 10) : null,
+    };
+  };
+
+  const dlObj = parseDir(dlLineM ? dlLineM[1] : '');
+  const ulObj = parseDir(ulLineM ? ulLineM[1] : '');
+  if (!dlObj && !ulObj) return null;
+
+  const dl = dlObj ? dlObj.mbps : null;
+  const ul = ulObj ? ulObj.mbps : null;
+  const routeTxt = hdrM ? hdrM[1].trim() : 'Tunnel Throughput';
+  const metaTxt = hdrM && hdrM[2] ? hdrM[2].trim() : 'Bidirectional iperf3';
+
+  // Parse integrated Ping / Jitter / Loss / MTU / Stability / Samples
+  const pingM = raw.match(/Ping\s*:\s*min\s+([0-9.]+)\s*ms\s*\/\s*avg\s+([0-9.]+)\s*ms\s*\/\s*max\s+([0-9.]+)\s*ms/i);
+  const jitM = raw.match(/Jitter\s*:\s*([0-9.]+)\s*ms/i);
+  const lossM = raw.match(/Packet\s+loss\s*:\s*([0-9.]+)%/i);
+  const stabM = raw.match(/Stability\s*:\s*([A-Za-z]+)/i);
+  const mtuM = raw.match(/MTU\s*:\s*(\d+)\s*bytes/i);
+  const dlSampM = raw.match(/DL\s+Samples\s*:\s*([0-9.,\s]+)/i);
+  const ulSampM = raw.match(/UL\s+Samples\s*:\s*([0-9.,\s]+)/i);
+
+  const pingAvg = pingM ? parseFloat(pingM[2]) : null;
+  const pingMin = pingM ? parseFloat(pingM[1]) : null;
+  const pingMax = pingM ? parseFloat(pingM[3]) : null;
+  const jitVal = jitM ? parseFloat(jitM[1]) : null;
+  const lossVal = lossM ? parseFloat(lossM[1]) : null;
+  const stabVal = stabM ? stabM[1] : '';
+  const mtuVal = mtuM ? mtuM[1] : '';
+  const dlSamples = dlSampM ? dlSampM[1].split(',').map(x => parseFloat(x.trim())).filter(x => !isNaN(x)) : [];
+  const ulSamples = ulSampM ? ulSampM[1].split(',').map(x => parseFloat(x.trim())).filter(x => !isNaN(x)) : [];
+
+  const maxVal = Math.max(dl || 0, ul || 0, dlObj?.peak || 0, ulObj?.peak || 0, 100);
+  const scaleCap = maxVal <= 100 ? 100 : (maxVal <= 250 ? 250 : (maxVal <= 500 ? 500 : (maxVal <= 1000 ? 1000 : Math.ceil(maxVal / 500) * 500)));
+  const arcLen = 198;
+  const dlPct = dl !== null ? Math.min(1, dl / scaleCap) : 0;
+  const ulPct = ul !== null ? Math.min(1, ul / scaleCap) : 0;
+
+  const chipsHtml = (obj) => {
+    if (!obj) return '';
+    const chips = [];
+    if (obj.peak !== null) chips.push(`<span class="speed-chip">Peak ${obj.peak.toFixed(0)}</span>`);
+    if (obj.mb !== null && obj.mb > 0) chips.push(`<span class="speed-chip">${obj.mb.toFixed(0)} MB</span>`);
+    if (obj.retr !== null) chips.push(`<span class="speed-chip ${obj.retr > 10 ? 'warn' : ''}">Retr ${obj.retr}</span>`);
+    return chips.length ? `<div class="speed-sub-row mono">${chips.join('')}</div>` : '';
+  };
+
+  const hasNetMeta = pingAvg !== null || jitVal !== null || lossVal !== null || mtuVal;
+  const stabLow = stabVal.toLowerCase();
+  const stabPillCls = (stabLow === 'excellent' || stabLow === 'good') ? 'pill-online' : (stabLow === 'fair' ? 'pill-proto' : 'pill-offline');
+
+  const sparkHtml = (dlSamples.length || ulSamples.length) ? (() => {
+    const smax = Math.max(...dlSamples, ...ulSamples, 1);
+    const mkBars = (arr, cls) => arr.map((v, i) => {
+      const h = Math.max(12, Math.round((v / smax) * 100));
+      return `<div class="spark-col" title="Sec ${i+1}: ${v} Mbps"><div class="spark-bar ${cls}" style="height:${h}%; animation-delay:${i*0.09}s"></div><span class="spark-lbl mono">s${i+1}</span></div>`;
+    }).join('');
+    return `
+      <div class="spark-wrap">
+        ${dlSamples.length ? `<div class="spark-card"><div class="spark-head"><span class="bw-rx">DL Per-Second</span><span class="mono">${Math.max(...dlSamples).toFixed(0)} max</span></div><div class="spark-bars">${mkBars(dlSamples, 'dl')}</div></div>` : ''}
+        ${ulSamples.length ? `<div class="spark-card"><div class="spark-head"><span class="bw-tx">UL Per-Second</span><span class="mono">${Math.max(...ulSamples).toFixed(0)} max</span></div><div class="spark-bars">${mkBars(ulSamples, 'ul')}</div></div>` : ''}
+      </div>`;
+  })() : '';
+
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${ok ? 'ok' : 'warn'}">${_svgIcon(ok ? 'ok' : 'warn')}</div>
+          <div>
+            <div class="res-headline mono">${esc(routeTxt)}</div>
+            <div class="res-meta">${esc(metaTxt)} &bull; Scale 0–${scaleCap} Mbps</div>
+          </div>
+        </div>
+        <span class="pill ${stabVal ? stabPillCls : (ok ? 'pill-online' : 'pill-proto')}">${esc(stabVal || (ok ? 'Completed' : 'Partial'))}</span>
+      </div>
+
+      <div class="speed-grid">
+        <div class="speed-card dl">
+          <div class="speed-tag">&darr; Download</div>
+          <div class="speed-gauge">
+            <svg viewBox="0 0 148 102">
+              <defs><linearGradient id="dlGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs>
+              <path class="speed-arc-bg" d="M 11 86 A 63 63 0 0 1 137 86" />
+              <path class="speed-arc-fg" id="resDlArc" stroke="url(#dlGrad)" d="M 11 86 A 63 63 0 0 1 137 86" stroke-dasharray="${arcLen}" stroke-dashoffset="${arcLen}" />
+            </svg>
+            <div class="speed-readout">
+              <span class="speed-num mono" id="resDlNum">${dl !== null ? '0' : '—'}</span>
+              <span class="speed-unit">Mbps</span>
+            </div>
+          </div>
+          ${chipsHtml(dlObj)}
+        </div>
+
+        <div class="speed-card ul">
+          <div class="speed-tag">&uarr; Upload</div>
+          <div class="speed-gauge">
+            <svg viewBox="0 0 148 102">
+              <defs><linearGradient id="ulGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6366f1"/><stop offset="100%" stop-color="#a78bfa"/></linearGradient></defs>
+              <path class="speed-arc-bg" d="M 11 86 A 63 63 0 0 1 137 86" />
+              <path class="speed-arc-fg" id="resUlArc" stroke="url(#ulGrad)" d="M 11 86 A 63 63 0 0 1 137 86" stroke-dasharray="${arcLen}" stroke-dashoffset="${arcLen}" />
+            </svg>
+            <div class="speed-readout">
+              <span class="speed-num mono" id="resUlNum">${ul !== null ? '0' : '—'}</span>
+              <span class="speed-unit">Mbps</span>
+            </div>
+          </div>
+          ${chipsHtml(ulObj)}
+        </div>
+      </div>
+
+      ${hasNetMeta ? `
+        <div class="res-metrics mono" style="margin-bottom:0;">
+          <div class="res-tile" style="animation-delay:0.04s">
+            <span class="res-tile-k">Ping Avg</span>
+            <span class="res-tile-v ${pingAvg !== null ? (pingAvg < 80 ? 'lat-good' : (pingAvg < 160 ? 'lat-warn' : 'lat-bad')) : 'lat-muted'}"><span id="resSpPing">${pingAvg !== null ? '0.0' : '—'}</span>${pingAvg !== null ? ' ms' : ''}</span>
+            <span class="res-tile-s">${pingMin !== null ? `${pingMin}–${pingMax} ms` : 'Unloaded'}</span>
+          </div>
+          <div class="res-tile" style="animation-delay:0.09s">
+            <span class="res-tile-k">Jitter</span>
+            <span class="res-tile-v ${jitVal !== null ? (jitVal < 15 ? 'lat-good' : (jitVal < 40 ? 'lat-warn' : 'lat-bad')) : 'lat-muted'}"><span id="resSpJit">${jitVal !== null ? '0.0' : '—'}</span>${jitVal !== null ? ' ms' : ''}</span>
+            <span class="res-tile-s">mdev</span>
+          </div>
+          <div class="res-tile" style="animation-delay:0.14s">
+            <span class="res-tile-k">Loss</span>
+            <span class="res-tile-v ${lossVal === 0 ? 'lat-good' : (lossVal !== null && lossVal < 5 ? 'lat-warn' : 'lat-bad')}">${lossVal !== null ? lossVal + '%' : '—'}</span>
+            <span class="res-tile-s">8 probes</span>
+          </div>
+          <div class="res-tile" style="animation-delay:0.19s">
+            <span class="res-tile-k">MTU</span>
+            <span class="res-tile-v">${mtuVal ? mtuVal + ' B' : '—'}</span>
+            <span class="res-tile-s">Interface</span>
+          </div>
+        </div>` : ''}
+      ${sparkHtml}
+    </div>
+  `;
+
+  return {
+    html,
+    afterMount: () => {
+      requestAnimationFrame(() => {
+        const dlArc = document.getElementById('resDlArc');
+        const ulArc = document.getElementById('resUlArc');
+        if (dlArc) dlArc.style.strokeDashoffset = String(arcLen * (1 - dlPct));
+        if (ulArc) ulArc.style.strokeDashoffset = String(arcLen * (1 - ulPct));
+        if (dl !== null) _animateCount(document.getElementById('resDlNum'), dl, dl < 10 ? 1 : 0, 850);
+        if (ul !== null) _animateCount(document.getElementById('resUlNum'), ul, ul < 10 ? 1 : 0, 850);
+        if (pingAvg !== null) _animateCount(document.getElementById('resSpPing'), pingAvg, 1, 700);
+        if (jitVal !== null) _animateCount(document.getElementById('resSpJit'), jitVal, 1, 700);
+      });
+    },
+  };
+}
+
+function _renderLatencyRangeBar(minMs, avgMs, maxMs) {
+  if (minMs === null || avgMs === null || maxMs === null) return '';
+  const span = Math.max(maxMs - minMs, 0.1);
+  const pct = maxMs <= minMs ? 50 : Math.min(96, Math.max(4, Math.round(((avgMs - minMs) / span) * 100)));
+  return `
+    <div class="lat-range-box mono">
+      <div class="lat-range-head">
+        <span>Latency Spread</span>
+        <span>Avg @ ${avgMs.toFixed(1)} ms</span>
+      </div>
+      <div class="lat-range-track">
+        <div class="lat-range-pin" style="left:${pct}%" title="Avg ${avgMs.toFixed(1)} ms"></div>
+      </div>
+      <div class="lat-range-foot">
+        <span class="lat-good">Min ${minMs.toFixed(1)} ms</span>
+        <span style="color:var(--muted);">Spread ${(maxMs - minMs).toFixed(1)} ms</span>
+        <span class="lat-warn">Max ${maxMs.toFixed(1)} ms</span>
+      </div>
+    </div>`;
+}
+
+function _renderPingVisual(raw, ok) {
+  const hdrM = raw.match(/Ping\s*\|\s*([^\n]+)/i);
+  const lossM = raw.match(/([0-9]+(?:\.[0-9]+)?)%\s*packet\s*loss/i);
+  const rttM = raw.match(/=\s*([0-9.]+)\/([0-9.]+)\/([0-9.]+)\/([0-9.]+)\s*ms/i);
+  const replied = /Peer replied/i.test(raw) || (ok && !!rttM);
+  if (!hdrM && !rttM && !lossM) return null;
+
+  const loss = lossM ? parseFloat(lossM[1]) : (replied ? 0 : 100);
+  const minMs = rttM ? parseFloat(rttM[1]) : null;
+  const avgMs = rttM ? parseFloat(rttM[2]) : null;
+  const maxMs = rttM ? parseFloat(rttM[3]) : null;
+  const mdevMs = rttM ? parseFloat(rttM[4]) : null;
+  const cls = !replied ? 'err' : (loss > 0 ? 'warn' : 'ok');
+  const lossCls = loss === 0 ? 'lat-good' : (loss < 20 ? 'lat-warn' : 'lat-bad');
+
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${cls}">${_svgIcon(cls)}</div>
+          <div>
+            <div class="res-headline">${replied ? 'Peer Replied' : 'No Reply from Peer'}</div>
+            <div class="res-meta mono">${esc(hdrM ? hdrM[1].trim() : 'Tunnel ICMP Probe')}</div>
+          </div>
+        </div>
+        <span class="pill ${replied ? 'pill-online' : 'pill-offline'}">${replied ? 'Reachable' : 'Unreachable'}</span>
+      </div>
+
+      <div class="res-metrics mono">
+        <div class="res-tile" style="animation-delay:0.03s">
+          <span class="res-tile-k">Avg Ping</span>
+          <span class="res-tile-v ${avgMs !== null ? (avgMs < 80 ? 'lat-good' : (avgMs < 160 ? 'lat-warn' : 'lat-bad')) : 'lat-bad'}"><span id="resPingAvg">${avgMs !== null ? '0.0' : '—'}</span>${avgMs !== null ? ' ms' : ''}</span>
+          <span class="res-tile-s">Average RTT</span>
+        </div>
+        <div class="res-tile" style="animation-delay:0.08s">
+          <span class="res-tile-k">Packet Loss</span>
+          <span class="res-tile-v ${lossCls}">${loss}%</span>
+          <span class="res-tile-s">ICMP probes</span>
+        </div>
+        <div class="res-tile" style="animation-delay:0.13s">
+          <span class="res-tile-k">Min / Max</span>
+          <span class="res-tile-v" style="font-size:0.9rem;">${minMs !== null ? `${minMs.toFixed(1)} / ${maxMs.toFixed(1)}` : '—'}</span>
+          <span class="res-tile-s">ms range</span>
+        </div>
+        <div class="res-tile" style="animation-delay:0.18s">
+          <span class="res-tile-k">Jitter</span>
+          <span class="res-tile-v">${mdevMs !== null ? `${mdevMs.toFixed(1)} ms` : '—'}</span>
+          <span class="res-tile-s">mdev</span>
+        </div>
+      </div>
+      ${_renderLatencyRangeBar(minMs, avgMs, maxMs)}
+    </div>
+  `;
+  return {
+    html,
+    afterMount: () => {
+      if (avgMs !== null) _animateCount(document.getElementById('resPingAvg'), avgMs, 1, 700);
+    },
+  };
+}
+
+function _renderJitterVisual(raw, ok) {
+  const lossM = raw.match(/Packet\s+loss\s*:\s*([0-9.]+)%/i);
+  const latM = raw.match(/min\s+([0-9.]+)\s*ms\s*\/\s*avg\s+([0-9.]+)\s*ms\s*\/\s*max\s+([0-9.]+)\s*ms/i);
+  const jitM = raw.match(/Jitter\s*:\s*([0-9.]+)\s*ms/i);
+  const stabM = raw.match(/Stability\s*:\s*([A-Za-z]+)/i);
+  const mtuM = raw.match(/MTU\s*:\s*(\d+)\s*bytes/i);
+  const hdrM = raw.match(/Jitter.*?\|\s*([^\n]+)/i);
+  if (!jitM && !stabM) return null;
+
+  const loss = lossM ? parseFloat(lossM[1]) : 0;
+  const minMs = latM ? parseFloat(latM[1]) : null;
+  const avgMs = latM ? parseFloat(latM[2]) : null;
+  const maxMs = latM ? parseFloat(latM[3]) : null;
+  const jit = jitM ? parseFloat(jitM[1]) : 0;
+  const stab = stabM ? stabM[1] : (ok ? 'Good' : 'Unstable');
+  const mtuVal = mtuM ? mtuM[1] : '';
+  const stabLow = stab.toLowerCase();
+  const cls = (stabLow === 'excellent' || stabLow === 'good') ? 'ok' : (stabLow === 'fair' ? 'warn' : 'err');
+  const pillCls = (stabLow === 'excellent' || stabLow === 'good') ? 'pill-online' : (stabLow === 'fair' ? 'pill-proto' : 'pill-offline');
+
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${cls}">${_svgIcon(cls)}</div>
+          <div>
+            <div class="res-headline">Link Stability: ${esc(stab)}${mtuVal ? ` &bull; MTU ${mtuVal} B` : ''}</div>
+            <div class="res-meta mono">${esc(hdrM ? hdrM[1].trim() : 'Burst jitter probe')}</div>
+          </div>
+        </div>
+        <span class="pill ${pillCls}">${esc(stab)}</span>
+      </div>
+
+      <div class="res-metrics mono">
+        <div class="res-tile" style="animation-delay:0.03s">
+          <span class="res-tile-k">Jitter</span>
+          <span class="res-tile-v ${jit < 15 ? 'lat-good' : (jit < 40 ? 'lat-warn' : 'lat-bad')}"><span id="resJitVal">0.0</span> ms</span>
+          <span class="res-tile-s">mdev</span>
+        </div>
+        <div class="res-tile" style="animation-delay:0.08s">
+          <span class="res-tile-k">Packet Loss</span>
+          <span class="res-tile-v ${loss === 0 ? 'lat-good' : (loss < 5 ? 'lat-warn' : 'lat-bad')}">${loss}%</span>
+          <span class="res-tile-s">Burst loss</span>
+        </div>
+        <div class="res-tile" style="animation-delay:0.13s">
+          <span class="res-tile-k">Avg Ping</span>
+          <span class="res-tile-v">${avgMs !== null ? '<span id="resJitAvg">0.0</span> ms' : '—'}</span>
+          <span class="res-tile-s">Mean RTT</span>
+        </div>
+        <div class="res-tile" style="animation-delay:0.18s">
+          <span class="res-tile-k">Min / Max</span>
+          <span class="res-tile-v" style="font-size:0.88rem;">${minMs !== null ? `${minMs.toFixed(1)} / ${maxMs.toFixed(1)}` : '—'}</span>
+          <span class="res-tile-s">ms spread</span>
+        </div>
+      </div>
+      ${_renderLatencyRangeBar(minMs, avgMs, maxMs)}
+    </div>
+  `;
+  return {
+    html,
+    afterMount: () => {
+      _animateCount(document.getElementById('resJitVal'), jit, 1, 750);
+      if (avgMs !== null) _animateCount(document.getElementById('resJitAvg'), avgMs, 1, 750);
+    },
+  };
+}
+
+function _renderMtuVisual(raw, ok) {
+  const curM = raw.match(/current\s+(\d+)\s*bytes/i);
+  const confM = raw.match(/Largest confirmed IPv4 packet:\s*(\d+)\s*bytes/i);
+  if (!confM && !curM) return null;
+
+  const configured = curM ? parseInt(curM[1], 10) : (confM ? parseInt(confM[1], 10) : 1420);
+  const confirmed = confM ? parseInt(confM[1], 10) : configured;
+  const pct = Math.min(100, Math.max(8, Math.round((confirmed / Math.max(configured, 1)) * 100)));
+  const optimal = ok && confirmed >= configured;
+
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${optimal ? 'ok' : 'warn'}">${_svgIcon(optimal ? 'ok' : 'warn')}</div>
+          <div>
+            <div class="res-headline">${optimal ? 'MTU Optimal — No Fragmentation' : 'Path MTU Lower Than Configured'}</div>
+            <div class="res-meta mono">Confirmed ${confirmed} B / Configured ${configured} B</div>
+          </div>
+        </div>
+        <span class="pill ${optimal ? 'pill-online' : 'pill-proto'}">${pct}%</span>
+      </div>
+      <div class="res-metrics c2 mono">
+        <div class="res-tile"><span class="res-tile-k">Confirmed MTU</span><span class="res-tile-v lat-good"><span id="resMtuConf">0</span> B</span><span class="res-tile-s">Largest unfragmented packet</span></div>
+        <div class="res-tile"><span class="res-tile-k">Interface MTU</span><span class="res-tile-v">${configured} B</span><span class="res-tile-s">Configured limit</span></div>
+      </div>
+      <div class="speed-bar-wrap mono">
+        <div class="speed-bar-row">
+          <span style="color:var(--muted);">MTU Fit</span>
+          <div class="speed-bar-track"><div class="speed-bar-fill dl" style="width:${pct}%"></div></div>
+          <span style="text-align:right; color:var(--text);">${confirmed} B</span>
+        </div>
+      </div>
+    </div>
+  `;
+  return {
+    html,
+    afterMount: () => _animateCount(document.getElementById('resMtuConf'), confirmed, 0, 750),
+  };
+}
+
+function _renderDnsVisual(raw, ok) {
+  const rows = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const m = line.match(/^\s*(Quad9|Cloudflare|Google)\s+([0-9.]+)\s+([0-9.]+)\s*ms/i);
+    if (m) rows.push({ name: m[1], ip: m[2], ms: parseFloat(m[3]) });
+    else {
+      const m2 = line.match(/^\s*(Quad9|Cloudflare|Google)\s+([0-9.]+)\s+(Unreachable|timeout)/i);
+      if (m2) rows.push({ name: m2[1], ip: m2[2], ms: null });
+    }
+  }
+  if (!rows.length) return null;
+  const valid = rows.filter(r => r.ms !== null).sort((a, b) => a.ms - b.ms);
+  const best = valid[0] ? valid[0].name : '';
+  const maxMs = Math.max(...valid.map(r => r.ms), 20);
+
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${valid.length ? 'ok' : 'warn'}">${_svgIcon(valid.length ? 'ok' : 'warn')}</div>
+          <div>
+            <div class="res-headline">${best ? `Fastest Resolver: ${esc(best)}` : 'DNS Speed Test Complete'}</div>
+            <div class="res-meta">${valid.length ? `Lowest latency ${valid[0].ms.toFixed(1)} ms (${valid[0].ip})` : 'ICMP probes timed out'}</div>
+          </div>
+        </div>
+        <span class="pill ${valid.length ? 'pill-online' : 'pill-proto'}">${valid.length}/${rows.length} OK</span>
+      </div>
+      <div class="speed-bar-wrap mono">
+        ${rows.map((r, idx) => {
+          const w = r.ms !== null ? Math.max(8, Math.round((r.ms / maxMs) * 100)) : 0;
+          const isBest = r.name === best;
+          return `
+            <div class="speed-bar-row" style="grid-template-columns: 110px 1fr 90px;">
+              <span style="color:${isBest ? '#4ade80' : 'var(--text-soft)'}; font-weight:${isBest ? 700 : 500};">${esc(r.name)}</span>
+              <div class="speed-bar-track"><div class="speed-bar-fill ${isBest ? 'dl' : 'ul'}" style="width:${w}%; animation-delay:${idx*0.08}s"></div></div>
+              <span style="text-align:right; color:${r.ms !== null ? (isBest ? '#4ade80' : 'var(--text)') : 'var(--red)'};">${r.ms !== null ? r.ms.toFixed(1)+' ms' : 'Timeout'}</span>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+  return { html };
+}
+
+function _renderDoctorVisual(raw, ok) {
+  if (!/GRE Tunnel Doctor/i.test(raw) && !/Forwarding\s+IPv4=/i.test(raw)) return null;
+  const infoRows = [];
+  const tunRows = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const clean = line.replace(/^\s*\|\s*/, '').trim();
+    if (!clean || clean.startsWith('+--') || clean.startsWith('+---')) continue;
+    if (clean.startsWith('#')) {
+      const m = clean.match(/^#(\S+)\s+(\S+)\s+(\S+)\s+Profile=(\S+)\s+MTU=(\S+)\s+qdisc=(\S+)\s+Underlay=(\S+)\s+Tunnel=(\S+)(.*)$/);
+      if (m) tunRows.push({ num: m[1], mode: m[2], state: m[3], profile: m[4], mtu: m[5], ul: m[7], tun: m[8] });
+      continue;
+    }
+    const kv = clean.match(/^(Kernel|Forwarding|TCP \/ NAT|Modules|Firewall\/IPsec|Services)\s+(.+)$/);
+    if (kv) infoRows.push({ k: kv[1], v: kv[2].trim() });
+  }
+  if (!infoRows.length && !tunRows.length) return null;
+
+  const badgeVal = (txt) => esc(txt)
+    .replace(/\b(OK|Active|On|Connected|ESTABLISHED)\b/g, '<span style="color:#4ade80;font-weight:700;">$1</span>')
+    .replace(/\b(FAIL|DOWN)\b/g, '<span style="color:#fb7185;font-weight:700;">$1</span>')
+    .replace(/\b(Inactive|Off|inactive)\b/g, '<span style="color:#fbbf24;">$1</span>');
+
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${ok ? 'ok' : 'warn'}">${_svgIcon(ok ? 'ok' : 'warn')}</div>
+          <div>
+            <div class="res-headline">System &amp; Tunnel Health Check</div>
+            <div class="res-meta">${infoRows.length} checks &bull; ${tunRows.length} tunnel${tunRows.length === 1 ? '' : 's'} inspected</div>
+          </div>
+        </div>
+        <span class="pill ${ok ? 'pill-online' : 'pill-proto'}">${ok ? 'Healthy' : 'Check Details'}</span>
+      </div>
+      <div class="res-list" style="margin-bottom:${tunRows.length ? '12px' : '0'};">
+        ${infoRows.map((r, i) => `
+          <div class="res-row" style="animation-delay:${i * 0.04}s">
+            <span class="res-row-k">${esc(r.k)}</span>
+            <span class="res-row-v mono" style="font-size:0.76rem;">${badgeVal(r.v)}</span>
+          </div>`).join('')}
+      </div>
+      ${tunRows.length ? `
+        <div class="port-table-wrap" style="margin-bottom:0;">
+          <table>
+            <thead><tr><th>Tunnel</th><th>Mode</th><th>MTU</th><th>Underlay</th><th>Inner</th></tr></thead>
+            <tbody>
+              ${tunRows.map(t => `
+                <tr>
+                  <td class="mono"><strong>#${esc(t.num)}</strong></td>
+                  <td><span class="pill pill-proto">${esc(t.mode)}</span></td>
+                  <td class="mono">${esc(t.mtu)}</td>
+                  <td><span class="pill ${t.ul === 'OK' ? 'pill-online' : 'pill-offline'}">${esc(t.ul)}</span></td>
+                  <td><span class="pill ${t.tun === 'OK' ? 'pill-online' : 'pill-offline'}">${esc(t.tun)}</span></td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : ''}
+    </div>
+  `;
+  return { html };
+}
+
+function _renderOptimizeVisual(raw, ok) {
+  if (!/Optimization summary/i.test(raw)) return null;
+  const idx = raw.search(/Optimization summary/i);
+  const tail = raw.slice(idx).split(/\r?\n/).slice(1);
+  const steps = [];
+  for (const line of tail) {
+    const m = line.match(/^\s*(Server update|TCP BBR|IP forwarding|Open files limit|TCP cleanup|Socket buffers|Auto MTU)\s+(OK|Failed)\s*$/i);
+    if (m) steps.push({ name: m[1], ok: m[2].toLowerCase() === 'ok' });
+  }
+  if (!steps.length) return null;
+  const okCount = steps.filter(s => s.ok).length;
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${okCount === steps.length ? 'ok' : 'warn'}">${_svgIcon(okCount === steps.length ? 'ok' : 'warn')}</div>
+          <div>
+            <div class="res-headline">Server Optimization Complete</div>
+            <div class="res-meta">${okCount} of ${steps.length} tuning steps succeeded</div>
+          </div>
+        </div>
+        <span class="pill ${okCount === steps.length ? 'pill-online' : 'pill-proto'}">${okCount}/${steps.length} OK</span>
+      </div>
+      <div class="res-list">
+        ${steps.map((s, i) => `
+          <div class="res-row" style="animation-delay:${i * 0.05}s">
+            <span class="res-row-k" style="color:var(--text);">${esc(s.name)}</span>
+            <span class="pill ${s.ok ? 'pill-online' : 'pill-offline'}">${s.ok ? 'OK' : 'Failed'}</span>
+          </div>`).join('')}
+      </div>
+    </div>
+  `;
+  return { html };
+}
+
+function _renderLogsVisual(raw) {
+  const lines = raw.split(/\r?\n/).filter(Boolean);
+  if (!lines.length) return null;
+  const html = `
+    <div class="res-stage">
+      <div class="res-log-box">
+        ${lines.map((l, idx) => {
+          const low = l.toLowerCase();
+          const cls = /(error|failed|fatal|denied|crit)/.test(low) ? 'err' : (/(warn|timeout)/.test(low) ? 'warn' : (/(ready|started|connected|active|ok)/.test(low) ? 'ok' : ''));
+          return `<div class="res-log-line"><span class="res-log-ln">${idx + 1}</span><span class="res-log-txt ${cls}">${esc(l)}</span></div>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+  return { html };
+}
+
+function _renderDualSideVisual(raw, ok) {
+  const khM = raw.match(/\[Kharej\]\s*([\s\S]*?)(?=\n\[Iran\]|$)/);
+  const irM = raw.match(/\[Iran\]\s*([\s\S]*?)$/);
+  if (!khM || !irM) return null;
+  const khTxt = khM[1].trim() || 'OK';
+  const irTxt = irM[1].trim() || 'OK';
+  const khFail = /failed|error|offline|timed out/i.test(khTxt);
+  const irFail = /failed|error|offline|timed out/i.test(irTxt);
+
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${ok ? 'ok' : 'err'}">${_svgIcon(ok ? 'ok' : 'err')}</div>
+          <div>
+            <div class="res-headline">${ok ? 'Synced Across Both Servers' : 'Completed with Warnings'}</div>
+            <div class="res-meta">Kharej &amp; Iran execution summary</div>
+          </div>
+        </div>
+        <span class="pill ${ok ? 'pill-online' : 'pill-offline'}">${ok ? 'Success' : 'Check Output'}</span>
+      </div>
+      <div class="res-dual">
+        <div class="res-side-card" style="animation-delay:0.04s">
+          <div class="res-side-head">
+            <span class="pill pill-kharej">Kharej</span>
+            <span class="pill ${khFail ? 'pill-offline' : 'pill-online'}">${khFail ? 'Error' : 'OK'}</span>
+          </div>
+          <div class="res-side-body mono">${esc(khTxt)}</div>
+        </div>
+        <div class="res-side-card" style="animation-delay:0.1s">
+          <div class="res-side-head">
+            <span class="pill pill-iran">Iran</span>
+            <span class="pill ${irFail ? 'pill-offline' : 'pill-online'}">${irFail ? 'Error' : 'OK'}</span>
+          </div>
+          <div class="res-side-body mono">${esc(irTxt)}</div>
+        </div>
+      </div>
+    </div>
+  `;
+  return { html };
+}
+
+function _renderGenericVisual(raw, ok) {
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const headline = lines.length ? lines[lines.length - 1] : (ok ? 'Operation completed successfully.' : 'Operation failed.');
+  const extraLines = lines.length > 1 ? lines.slice(0, -1) : [];
+  const kvRows = [];
+  const textRows = [];
+  for (const l of extraLines) {
+    const kv = l.match(/^([A-Za-z0-9 _/()#-]{2,28})\s*:\s*(.+)$/);
+    if (kv) kvRows.push({ k: kv[1].trim(), v: kv[2].trim() });
+    else textRows.push(l);
+  }
+  const cls = ok ? 'ok' : 'err';
+  const html = `
+    <div class="res-stage">
+      <div class="res-banner" style="margin-bottom:${(kvRows.length || textRows.length) ? '12px' : '0'};">
+        <div class="res-banner-left">
+          <div class="res-badge-ico ${cls}">${_svgIcon(cls)}</div>
+          <div style="min-width:0;">
+            <div class="res-headline" style="word-break:break-word;">${esc(headline)}</div>
+            <div class="res-meta">${ok ? 'Action completed cleanly' : 'Action reported an error — click Raw for full details'}</div>
+          </div>
+        </div>
+        <span class="pill ${ok ? 'pill-online' : 'pill-offline'}">${ok ? 'Success' : 'Failed'}</span>
+      </div>
+      ${kvRows.length ? `
+        <div class="res-list" style="margin-bottom:${textRows.length ? '10px' : '0'};">
+          ${kvRows.map((r, i) => `
+            <div class="res-row" style="animation-delay:${Math.min(i * 0.04, 0.35)}s">
+              <span class="res-row-k">${esc(r.k)}</span>
+              <span class="res-row-v mono" style="font-size:0.78rem;">${esc(r.v)}</span>
+            </div>`).join('')}
+        </div>` : ''}
+      ${textRows.length ? `
+        <div class="res-list">
+          ${textRows.slice(-8).map((t, i) => `
+            <div class="res-row" style="animation-delay:${Math.min(i * 0.04, 0.35)}s">
+              <span class="mono" style="font-size:0.77rem; color:var(--text-soft); word-break:break-word;">${esc(t)}</span>
+            </div>`).join('')}
+        </div>` : ''}
+    </div>
+  `;
+  return { html };
+}
+
+function showOutputResult(title, rawBody, ok = true, kind = 'auto') {
+  _stopOutputTimer();
+  _outputRawVisible = false;
+  const clean = _stripAnsi(rawBody || (ok ? 'Done.' : 'Failed.')).trim();
+  document.getElementById('outputTitle').textContent = title;
+  document.getElementById('outputBody').textContent = clean;
+  document.getElementById('outputBody').classList.add('hidden');
+
+  const rawBtn = document.getElementById('outputRawToggle');
+  rawBtn.textContent = 'Raw';
+  rawBtn.classList.remove('hidden');
+  document.getElementById('outputCopyBtn').classList.remove('hidden');
+
+  let rendered = null;
+  if (kind === 'speedtest' || (/Download\s*:/i.test(clean) && /Upload\s*:/i.test(clean))) {
+    rendered = _renderSpeedTestVisual(clean, ok);
+  }
+  if (!rendered && (kind === 'jitter' || /Jitter\s*:\s*[0-9.]+\s*ms/i.test(clean))) {
+    rendered = _renderJitterVisual(clean, ok);
+  }
+  if (!rendered && (kind === 'test' || /Ping\s*\|/i.test(clean))) {
+    rendered = _renderPingVisual(clean, ok);
+  }
+  if (!rendered && (kind === 'mtu' || /Largest confirmed IPv4 packet/i.test(clean))) {
+    rendered = _renderMtuVisual(clean, ok);
+  }
+  if (!rendered && (kind === 'dns_test' || /DNS speed test/i.test(clean))) {
+    rendered = _renderDnsVisual(clean, ok);
+  }
+  if (!rendered && (kind === 'doctor' || /GRE Tunnel Doctor/i.test(clean))) {
+    rendered = _renderDoctorVisual(clean, ok);
+  }
+  if (!rendered && (kind === 'optimize' || /Optimization summary/i.test(clean))) {
+    rendered = _renderOptimizeVisual(clean, ok);
+  }
+  if (!rendered && kind === 'logs') {
+    rendered = _renderLogsVisual(clean);
+  }
+  if (!rendered && /\[Kharej\]/.test(clean) && /\[Iran\]/.test(clean)) {
+    rendered = _renderDualSideVisual(clean, ok);
+  }
+  if (!rendered) {
+    rendered = _renderGenericVisual(clean, ok);
+  }
+
+  const vis = document.getElementById('outputVisual');
+  vis.classList.remove('hidden');
+  vis.innerHTML = rendered.html;
+  document.getElementById('outputModal').classList.remove('hidden');
+  if (rendered.afterMount) rendered.afterMount();
+}
+
+function showOutput(title, body, ok = true, kind = 'auto') {
+  showOutputResult(title, body, ok, kind);
 }
 
 function closeModal(id) {
+  if (id === 'outputModal') _stopOutputTimer();
   document.getElementById(id).classList.add('hidden');
 }
 
@@ -2022,13 +3220,18 @@ const TAB_TITLES = { servers: 'Servers', tunnels: 'Tunnels', logs: 'Activity', s
 function switchTab(name) {
   currentTab = name;
   ['servers', 'tunnels', 'logs', 'settings'].forEach(t => {
-    document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+    const sec = document.getElementById('tab-' + t);
+    const active = t === name;
+    sec.classList.toggle('hidden', !active);
+    if (active) _triggerAnim(sec, 'tab-enter', 320);
   });
   document.querySelectorAll('.sidebar .nav-item').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === name);
   });
   document.getElementById('pageTitle').textContent = TAB_TITLES[name] || 'Dashboard';
   toggleSidebar(false);
+  if (name === 'servers') _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 460);
+  if (name === 'tunnels') _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 460);
   if (name === 'settings') loadSettings();
 }
 
@@ -2038,6 +3241,7 @@ function setRoleFilter(role) {
     b.classList.toggle('active', b.dataset.role === role);
   });
   renderServers();
+  _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 420);
 }
 
 function setServerView(view) {
@@ -2047,6 +3251,7 @@ function setServerView(view) {
     b.classList.toggle('active', b.dataset.view === view);
   });
   renderServers();
+  _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 420);
 }
 
 function setTunnelView(view) {
@@ -2056,6 +3261,7 @@ function setTunnelView(view) {
     b.classList.toggle('active', b.dataset.view === view);
   });
   renderTunnels();
+  _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 420);
 }
 
 async function init() {
@@ -2104,17 +3310,29 @@ async function logout() {
   showLogin();
 }
 
+let _didInitialAnim = false;
+
 async function refreshAll(manual = false) {
+  const rBtn = manual ? document.getElementById('refreshBtn') : null;
+  if (rBtn) rBtn.classList.add('spinning');
   try {
     state = await api('/api/overview');
     renderStats();
     renderServers();
     renderTunnels();
     renderLogs();
+    if (!_didInitialAnim) {
+      _didInitialAnim = true;
+      _triggerAnim(document.getElementById('statsRow'), 'stagger-enter', 520);
+      _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 520);
+      _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 520);
+    }
     if (activeDrawerNodeId) renderDrawerContent(activeDrawerNodeId);
     if (activeTunnelDrawer) renderTunnelDrawer();
     if (manual) toast('Synced');
-  } catch {}
+  } catch {} finally {
+    if (rBtn) setTimeout(() => rBtn.classList.remove('spinning'), 380);
+  }
 }
 
 function renderStats() {
@@ -2401,6 +3619,7 @@ function openDrawer(nodeId) {
   activeDrawerNodeId = nodeId;
   renderDrawerContent(nodeId);
   document.getElementById('serverDrawer').classList.remove('hidden');
+  _triggerAnim(document.getElementById('drawerBody'), 'drawer-enter', 460);
 }
 
 function closeDrawer() {
@@ -2790,12 +4009,14 @@ function openPairedTunnelDrawer(tid) {
   activeTunnelDrawer = { type: 'paired', id: tid };
   renderTunnelDrawer();
   document.getElementById('tunnelDrawer').classList.remove('hidden');
+  _triggerAnim(document.getElementById('tDrawerBody'), 'drawer-enter', 460);
 }
 
 function openNodeTunnelDrawer(nodeId, num) {
   activeTunnelDrawer = { type: 'node', nodeId, num: String(num) };
   renderTunnelDrawer();
   document.getElementById('tunnelDrawer').classList.remove('hidden');
+  _triggerAnim(document.getElementById('tDrawerBody'), 'drawer-enter', 460);
 }
 
 function closeTunnelDrawer() {
@@ -3023,12 +4244,12 @@ function renderLogs() {
 
 /* Actions */
 async function nodeAct(id, action, title) {
-  showOutput(title, 'Running on server...');
+  showOutputLoading(title, 'Running on server...', action);
   try {
     const res = await api(`/api/nodes/${id}/action`, { method: 'POST', body: JSON.stringify({ action }) });
-    document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    showOutputResult(title, res.output || (res.ok ? 'Done.' : 'Failed.'), !!res.ok, action);
     refreshAll();
-  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+  } catch (e) { showOutputResult(title, e.message, false, action); }
 }
 
 async function renameNodePrompt(id, cur) {
@@ -3062,19 +4283,19 @@ const QUIET_TUNNEL_ACTIONS = new Set(['start', 'down', 'restart']);
 async function tunnelAct(tid, action, title) {
   const quiet = QUIET_TUNNEL_ACTIONS.has(action);
   if (quiet) toast(`${title}...`);
-  else showOutput(title, 'Running on servers...');
+  else showOutputLoading(title, 'Running on servers...', action);
   try {
     const res = await api(`/api/tunnels/${tid}/action`, { method: 'POST', body: JSON.stringify({ action }) });
     if (quiet) {
       if (res.ok) toast(`${title}: Done`);
-      else showOutput(`${title} — Failed`, res.output || 'Failed.');
+      else showOutputResult(`${title} — Failed`, res.output || 'Failed.', false, action);
     } else {
-      document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+      showOutputResult(title, res.output || (res.ok ? 'Done.' : 'Failed.'), !!res.ok, action);
     }
     refreshAll();
   } catch (e) {
-    if (quiet) showOutput(`${title} — Error`, e.message);
-    else document.getElementById('outputBody').textContent = e.message;
+    if (quiet) showOutputResult(`${title} — Error`, e.message, false, action);
+    else showOutputResult(title, e.message, false, action);
   }
 }
 
@@ -3099,28 +4320,28 @@ async function syncAllTunnelNames() {
 async function switchTunnelMode(tid) {
   const mode = document.getElementById(`sw-${tid}`).value;
   if (!confirm(`Switch BOTH Kharej and Iran ends to ${mode.toUpperCase()}?`)) return;
-  showOutput(`Switch Mode → ${mode.toUpperCase()}`, 'Updating both servers...');
+  showOutputLoading(`Switch Mode → ${mode.toUpperCase()}`, 'Updating both servers...', 'switch_mode');
   try {
     const res = await api(`/api/tunnels/${tid}/switch-mode`, { method: 'POST', body: JSON.stringify({ mode }) });
-    document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    showOutputResult(`Switch Mode → ${mode.toUpperCase()}`, res.output || (res.ok ? 'Done.' : 'Failed.'), !!res.ok, 'switch_mode');
     refreshAll();
-  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+  } catch (e) { showOutputResult(`Switch Mode → ${mode.toUpperCase()}`, e.message, false, 'switch_mode'); }
 }
 
 async function deleteTunnel(tid, pn) {
   if (!confirm(`Delete paired tunnel #${pn} from BOTH Kharej and Iran?`)) return;
-  showOutput(`Delete Tunnel #${pn}`, 'Removing from both servers...');
+  showOutputLoading(`Delete Tunnel #${pn}`, 'Removing from both servers...', 'delete');
   try {
     const res = await api(`/api/tunnels/${tid}`, { method: 'DELETE' });
-    document.getElementById('outputBody').textContent = res.output || 'Deleted.';
+    showOutputResult(`Delete Tunnel #${pn}`, res.output || 'Deleted.', !!res.ok, 'delete');
     refreshAll();
-  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+  } catch (e) { showOutputResult(`Delete Tunnel #${pn}`, e.message, false, 'delete'); }
 }
 
 async function nodeTunnelAct(nid, peerNumber, action, title) {
   const quiet = QUIET_TUNNEL_ACTIONS.has(action);
   if (quiet) toast(`${title}...`);
-  else showOutput(title, 'Running on server...');
+  else showOutputLoading(title, 'Running on server...', action);
   try {
     const res = await api(`/api/nodes/${nid}/tunnels/action`, {
       method: 'POST',
@@ -3128,28 +4349,28 @@ async function nodeTunnelAct(nid, peerNumber, action, title) {
     });
     if (quiet) {
       if (res.ok) toast(`${title}: Done`);
-      else showOutput(`${title} — Failed`, res.output || 'Failed.');
+      else showOutputResult(`${title} — Failed`, res.output || 'Failed.', false, action);
     } else {
-      document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+      showOutputResult(title, res.output || (res.ok ? 'Done.' : 'Failed.'), !!res.ok, action);
     }
     await refreshAll();
   } catch (e) {
-    if (quiet) showOutput(`${title} — Error`, e.message);
-    else document.getElementById('outputBody').textContent = e.message;
+    if (quiet) showOutputResult(`${title} — Error`, e.message, false, action);
+    else showOutputResult(title, e.message, false, action);
   }
 }
 
 async function switchNodeTunnelMode(nid, peerNumber, selId, label) {
   const mode = document.getElementById(selId).value;
-  showOutput(`Switch ${label} → ${mode.toUpperCase()}`, 'Switching protocol on server...');
+  showOutputLoading(`Switch ${label} → ${mode.toUpperCase()}`, 'Switching protocol on server...', 'switch_mode');
   try {
     const res = await api(`/api/nodes/${nid}/tunnels/switch-mode`, {
       method: 'POST',
       body: JSON.stringify({ peer_number: String(peerNumber), mode }),
     });
-    document.getElementById('outputBody').textContent = res.output || (res.ok ? 'Done.' : 'Failed.');
+    showOutputResult(`Switch ${label} → ${mode.toUpperCase()}`, res.output || (res.ok ? 'Done.' : 'Failed.'), !!res.ok, 'switch_mode');
     await refreshAll();
-  } catch (e) { document.getElementById('outputBody').textContent = e.message; }
+  } catch (e) { showOutputResult(`Switch ${label} → ${mode.toUpperCase()}`, e.message, false, 'switch_mode'); }
 }
 
 async function deleteNodeTunnel(nid, nodeName, peerNumber, label) {
@@ -3220,13 +4441,13 @@ document.getElementById('sshAddForm').addEventListener('submit', async (e) => {
       }),
     });
     closeModal('addServerModal');
-    showOutput(res.ok ? 'Server Added via SSH' : 'SSH Bootstrap Failed', res.output);
+    showOutputResult(res.ok ? 'Server Added via SSH' : 'SSH Bootstrap Failed', res.output, !!res.ok, 'ssh');
     document.getElementById('sshPass').value = '';
     document.getElementById('sshKey').value = '';
     document.getElementById('sshKeyPass').value = '';
     refreshAll();
   } catch (err) {
-    showOutput('SSH Error', err.message);
+    showOutputResult('SSH Error', err.message, false, 'ssh');
   } finally {
     btn.disabled = false; btn.textContent = 'Connect & Install Agent';
   }
@@ -3276,10 +4497,10 @@ document.getElementById('createTunnelForm').addEventListener('submit', async (e)
       }),
     });
     closeModal('createTunnelModal');
-    showOutput(res.ok ? 'Paired Tunnel Deployed' : 'Deployment Failed', res.output);
+    showOutputResult(res.ok ? 'Paired Tunnel Deployed' : 'Deployment Failed', res.output, !!res.ok, 'create');
     refreshAll();
   } catch (err) {
-    showOutput('Error', err.message);
+    showOutputResult('Error', err.message, false, 'create');
   } finally {
     btn.disabled = false; btn.textContent = 'Deploy on Both Servers';
   }
@@ -3597,7 +4818,7 @@ async function uploadPanelScript(input) {
     toast(`Uploaded ${file.name} (${formatBytes(res.gre_tunnel?.size || 0)})`);
     await loadPanelScriptMeta();
   } catch (e) {
-    showOutput('Script Upload Failed', e.message);
+    showOutputResult('Script Upload Failed', e.message, false, 'upload');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Upload New .sh';
