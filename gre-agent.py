@@ -524,6 +524,112 @@ def update_agent_from_panel() -> Tuple[bool, str]:
         return False, f"Agent update failed: {e}"
 
 
+_iperf_caps: Optional[Dict[str, bool]] = None
+
+
+def _get_iperf_caps() -> Dict[str, bool]:
+    global _iperf_caps
+    if _iperf_caps is not None:
+        return _iperf_caps
+    caps = {"bind_dev": False, "json": False, "omit": False, "zerocopy": False}
+    try:
+        hp = subprocess.run(["iperf3", "--help"], capture_output=True, text=True, timeout=4)
+        htxt = (hp.stdout or "") + (hp.stderr or "")
+        caps["bind_dev"] = "--bind-dev" in htxt
+        caps["json"] = "--json" in htxt or "-J," in htxt
+        caps["omit"] = "--omit" in htxt or "-O," in htxt
+        caps["zerocopy"] = "--zerocopy" in htxt or "-Z," in htxt
+    except Exception:
+        pass
+    _iperf_caps = caps
+    return caps
+
+
+def _read_dev_mtu(dev: str) -> str:
+    try:
+        return Path(f"/sys/class/net/{dev}/mtu").read_text(encoding="utf-8").strip()
+    except Exception:
+        return "-"
+
+
+def _quick_ping_jitter(dev: str, peer_ip: str, count: int = 8, interval: str = "0.1") -> Dict[str, Any]:
+    """Fast ICMP burst probe returning min/avg/max RTT, jitter (mdev), loss%, and stability."""
+    out = ""
+    rc = 1
+    try:
+        res = subprocess.run(
+            ["ping", "-4", "-n", "-q", "-I", dev, "-i", interval, "-c", str(count), "-W", "1", peer_ip],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=max(4, int(count * float(interval) + 3)),
+        )
+        rc = res.returncode
+        out = (res.stdout or "") + "\n" + (res.stderr or "")
+    except Exception:
+        pass
+
+    loss = 100.0
+    m_loss = re.search(r"([0-9]+(?:\.[0-9]+)?)%\s+packet\s+loss", out)
+    if m_loss:
+        loss = float(m_loss.group(1))
+
+    min_ms = avg_ms = max_ms = mdev_ms = None
+    m_rtt = re.search(r"=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)/([0-9.]+)\s*ms", out)
+    if m_rtt:
+        min_ms = round(float(m_rtt.group(1)), 1)
+        avg_ms = round(float(m_rtt.group(2)), 1)
+        max_ms = round(float(m_rtt.group(3)), 1)
+        mdev_ms = round(float(m_rtt.group(4)), 1)
+
+    if avg_ms is None:
+        stability = "Unreachable"
+    elif loss == 0 and (mdev_ms or 0) < 5:
+        stability = "Excellent"
+    elif loss == 0 and (mdev_ms or 0) < 15:
+        stability = "Good"
+    elif loss < 5 and (mdev_ms or 0) < 40:
+        stability = "Fair"
+    else:
+        stability = "Unstable"
+
+    return {
+        "ok": rc == 0 and avg_ms is not None,
+        "loss": loss,
+        "min_ms": min_ms,
+        "avg_ms": avg_ms,
+        "max_ms": max_ms,
+        "mdev_ms": mdev_ms,
+        "stability": stability,
+        "count": count,
+        "raw": out.strip(),
+    }
+
+
+def run_jitter_test(pn: str) -> Tuple[bool, str]:
+    """Fast 15-packet burst jitter & latency probe (~2 seconds)."""
+    tunnels = list_tunnels()
+    t = next((x for x in tunnels if str(x.get("num")) == str(pn)), None)
+    if not t:
+        return False, f"Tunnel #{pn} not found on this server."
+    if t.get("state") != "Connected" or not t.get("local_in") or not t.get("peer_in"):
+        return False, f"Tunnel #{pn} is not connected."
+    dev, local_ip, peer_ip = t["dev"], t["local_in"], t["peer_in"]
+    mtu = _read_dev_mtu(dev)
+    pj = _quick_ping_jitter(dev, peer_ip, count=15, interval="0.12")
+    if not pj["ok"]:
+        return False, f"Jitter & burst test | {local_ip} -> {peer_ip}\nNo replies from {peer_ip} ({pj['loss']:.0f}% loss)."
+    loss_str = f"{int(pj['loss'])}" if pj["loss"] == int(pj["loss"]) else f"{pj['loss']:.1f}"
+    return True, (
+        f"Jitter & burst test | {local_ip} -> {peer_ip} (15 packets, 0.12s interval)\n"
+        f"  Packet loss : {loss_str}%\n"
+        f"  Latency     : min {pj['min_ms']} ms / avg {pj['avg_ms']} ms / max {pj['max_ms']} ms\n"
+        f"  Jitter      : {pj['mdev_ms']} ms (mdev)\n"
+        f"  Stability   : {pj['stability']}\n"
+        f"  MTU         : {mtu} bytes"
+    )
+
+
 def start_speed_listener(pn: str) -> Tuple[bool, str]:
     """Ensure iperf3 is installed and a non-blocking speed listener is running on port 5202."""
     tunnels = list_tunnels()
@@ -537,7 +643,14 @@ def start_speed_listener(pn: str) -> Tuple[bool, str]:
     local_ip = t["local_in"]
     svc = "gre-speed-tunnel.service" if pn == "legacy" else f"gre-speed-iran{pn}.service"
 
-    # Ensure iperf3 is available
+    # Fast-path: check if already listening before doing anything else
+    try:
+        ss_out = subprocess.check_output(["ss", "-H", "-lnt", "sport = :5202"], text=True, timeout=2)
+        if local_ip in ss_out or "0.0.0.0:5202" in ss_out or "*:5202" in ss_out:
+            return True, f"Speed listener already running on {local_ip}:5202."
+    except Exception:
+        pass
+
     if not shutil.which("iperf3"):
         if not shutil.which("apt-get"):
             return False, "iperf3 is not installed and apt-get is unavailable."
@@ -552,7 +665,6 @@ def start_speed_listener(pn: str) -> Tuple[bool, str]:
             err = (res.stderr or res.stdout or "apt-get install iperf3 failed").strip()
             return False, f"Could not install iperf3: {err[:200]}"
 
-    # If the managed systemd speed listener service is already active, we are ready
     chk = subprocess.run(
         ["systemctl", "is-active", "--quiet", svc],
         stdin=subprocess.DEVNULL,
@@ -562,22 +674,10 @@ def start_speed_listener(pn: str) -> Tuple[bool, str]:
     if chk.returncode == 0:
         return True, f"Automatic speed listener is active on {local_ip}:5202."
 
-    # Check if iperf3 is already listening on local_ip:5202
-    try:
-        ss_out = subprocess.check_output(["ss", "-H", "-lnt", "sport = :5202"], text=True, timeout=3)
-        if local_ip in ss_out or "0.0.0.0:5202" in ss_out or "*:5202" in ss_out:
-            return True, f"Speed listener already running on {local_ip}:5202."
-    except Exception:
-        pass
-
-    # Launch detached iperf3 server for 90s (handles both DL and UL runs without blocking RPC)
-    cmd = ["timeout", "-k", "2", "90", "iperf3", "-s", "-B", local_ip, "-p", "5202"]
-    try:
-        help_out = subprocess.run(["iperf3", "--help"], capture_output=True, text=True, timeout=5)
-        if "--bind-dev" in (help_out.stdout or "") + (help_out.stderr or ""):
-            cmd += ["--bind-dev", dev]
-    except Exception:
-        pass
+    caps = _get_iperf_caps()
+    cmd = ["timeout", "-k", "2", "60", "iperf3", "-s", "-B", local_ip, "-p", "5202"]
+    if caps["bind_dev"]:
+        cmd += ["--bind-dev", dev]
 
     try:
         proc = subprocess.Popen(
@@ -587,12 +687,46 @@ def start_speed_listener(pn: str) -> Tuple[bool, str]:
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        time.sleep(0.4)
+        time.sleep(0.15)
         if proc.poll() is not None:
             return False, f"iperf3 listener exited immediately (code {proc.returncode})."
-        return True, f"Speed listener started on {local_ip}:5202 (90s window)."
+        return True, f"Speed listener started on {local_ip}:5202 (60s window)."
     except Exception as e:
         return False, f"Failed to start iperf3 listener: {e}"
+
+
+def _parse_iperf_json(raw: str, is_reverse: bool) -> Optional[Dict[str, Any]]:
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if data.get("error"):
+        return {"error": str(data["error"])}
+    end = data.get("end") or {}
+    rec = end.get("sum_received") or {}
+    snd = end.get("sum_sent") or {}
+    summary = rec if (rec.get("bits_per_second") is not None) else snd
+    avg_mbps = round(float(summary.get("bits_per_second", 0.0)) / 1e6, 1)
+    transferred_mb = round(float(summary.get("bytes", 0.0)) / (1024 * 1024), 1)
+    retrans = snd.get("retransmits")
+    if retrans is None:
+        retrans = rec.get("retransmits")
+    samples: List[float] = []
+    for iv in data.get("intervals") or []:
+        s = iv.get("sum") or {}
+        if s.get("omitted"):
+            continue
+        bps = s.get("bits_per_second")
+        if bps is not None:
+            samples.append(round(float(bps) / 1e6, 1))
+    peak_mbps = round(max(samples), 1) if samples else avg_mbps
+    return {
+        "avg_mbps": avg_mbps,
+        "peak_mbps": peak_mbps,
+        "transferred_mb": transferred_mb,
+        "retransmits": int(retrans) if retrans is not None else None,
+        "samples": samples,
+    }
 
 
 def _parse_iperf_mbps(out: str) -> str:
@@ -609,8 +743,32 @@ def _parse_iperf_mbps(out: str) -> str:
     return sum_val or last_val or "?"
 
 
+def _run_one_iperf(base_cmd: List[str], extra: List[str], use_json: bool, timeout_s: int = 12) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    cmd = base_cmd + (["-J"] if use_json else ["-f", "m"]) + extra
+    try:
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return False, None, "iperf3 timed out."
+    if use_json:
+        parsed = _parse_iperf_json(res.stdout or "", "-R" in extra)
+        if parsed and "error" in parsed:
+            return False, None, parsed["error"]
+        if res.returncode == 0 and parsed:
+            return True, parsed, ""
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "iperf3 failed").strip()
+        return False, None, err[:400]
+    val = _parse_iperf_mbps(res.stdout or "")
+    try:
+        num = round(float(val), 1)
+    except Exception:
+        num = 0.0
+    return True, {"avg_mbps": num, "peak_mbps": num, "transferred_mb": 0.0, "retransmits": None, "samples": []}, ""
+
+
 def run_speed_test(pn: str) -> Tuple[bool, str]:
-    """Run a fast, bounded bidirectional iperf3 test over the tunnel (no hanging)."""
+    """Run a fast (~7s) detailed bidirectional iperf3 + ping/jitter test over the tunnel."""
+    t0 = time.monotonic()
     tunnels = list_tunnels()
     t = next((x for x in tunnels if str(x.get("num")) == str(pn)), None)
     if not t:
@@ -621,6 +779,7 @@ def run_speed_test(pn: str) -> Tuple[bool, str]:
     dev = t["dev"]
     local_ip = t["local_in"]
     peer_ip = t["peer_in"]
+    mtu = _read_dev_mtu(dev)
 
     if not shutil.which("iperf3"):
         if not shutil.which("apt-get"):
@@ -638,45 +797,63 @@ def run_speed_test(pn: str) -> Tuple[bool, str]:
         except subprocess.TimeoutExpired:
             return False, "Timed out installing iperf3 on this server."
 
-    bind_args: List[str] = []
-    omit_args: List[str] = []
-    try:
-        hp = subprocess.run(["iperf3", "--help"], capture_output=True, text=True, timeout=5)
-        htxt = (hp.stdout or "") + (hp.stderr or "")
-        if "--bind-dev" in htxt:
-            bind_args = ["--bind-dev", dev]
-        if "--omit" in htxt or "-O," in htxt:
-            omit_args = ["-O", "1"]
-    except Exception:
-        pass
+    # 1. Fast unloaded Ping & Jitter burst (~0.8s)
+    pj = _quick_ping_jitter(dev, peer_ip, count=8, interval="0.1")
 
-    base_cmd = ["iperf3", "-c", peer_ip, "-B", local_ip] + bind_args + [
-        "-p", "5202", "--connect-timeout", "3000", "-P", "8",
-    ] + omit_args + ["-t", "5", "-f", "m"]
+    # 2. Max-throughput Download + Upload: 24 parallel streams, 1s slow-start omit, 4s measure (~11-12s total)
+    caps = _get_iperf_caps()
+    bind_args = ["--bind-dev", dev] if caps["bind_dev"] else []
+    omit_args = ["-O", "1"] if caps["omit"] else []
+    zc_args = ["-Z"] if caps["zerocopy"] else []
+    base_cmd = [
+        "iperf3", "-c", peer_ip, "-B", local_ip,
+    ] + bind_args + [
+        "-p", "5202", "--connect-timeout", "2500", "-P", "24",
+    ] + omit_args + ["-t", "4"]
 
-    try:
-        dl = subprocess.run(base_cmd + ["-R"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
-    except subprocess.TimeoutExpired:
-        return False, f"Download test timed out connecting to {peer_ip}:5202."
-    if dl.returncode != 0:
-        err = (dl.stderr or dl.stdout or "iperf3 failed").strip()
-        return False, f"Download test failed ({peer_ip}:5202):\n{err[:500]}"
-    dl_mbps = _parse_iperf_mbps(dl.stdout)
+    dl_ok, dl, dl_err = _run_one_iperf(base_cmd, ["-R"], caps["json"], timeout_s=18)
+    if not dl_ok or not dl:
+        return False, f"Download test failed ({peer_ip}:5202):\n{dl_err}"
 
-    try:
-        ul = subprocess.run(base_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
-    except subprocess.TimeoutExpired:
-        return False, f"Download: {dl_mbps} Mbits/sec\nUpload test timed out."
-    if ul.returncode != 0:
-        err = (ul.stderr or ul.stdout or "iperf3 failed").strip()
-        return False, f"Download: {dl_mbps} Mbits/sec\nUpload test failed:\n{err[:500]}"
-    ul_mbps = _parse_iperf_mbps(ul.stdout)
+    ul_ok, ul, ul_err = _run_one_iperf(base_cmd + zc_args, [], caps["json"], timeout_s=18)
+    elapsed = round(time.monotonic() - t0, 1)
 
-    return True, (
-        f"Speed Test | {local_ip} <-> {peer_ip} (8 streams, 5s each)\n"
-        f"  Download : {dl_mbps} Mbits/sec\n"
-        f"  Upload   : {ul_mbps} Mbits/sec"
-    )
+    def _fmt_dir(d: Dict[str, Any]) -> str:
+        extras = []
+        if d.get("peak_mbps"):
+            extras.append(f"Peak {d['peak_mbps']} Mbps")
+        if d.get("transferred_mb"):
+            extras.append(f"{d['transferred_mb']} MB")
+        if d.get("retransmits") is not None:
+            extras.append(f"Retr {d['retransmits']}")
+        tail = f" ({' | '.join(extras)})" if extras else ""
+        return f"{d['avg_mbps']} Mbits/sec{tail}"
+
+    lines = [
+        f"Speed Test | {local_ip} <-> {peer_ip} (24 streams, 4s + 1s warmup, {elapsed}s total)",
+        f"  Download    : {_fmt_dir(dl)}",
+    ]
+    if ul_ok and ul:
+        lines.append(f"  Upload      : {_fmt_dir(ul)}")
+    else:
+        lines.append(f"  Upload      : Failed ({ul_err[:120]})")
+
+    loss_str = f"{int(pj['loss'])}" if pj["loss"] == int(pj["loss"]) else f"{pj['loss']:.1f}"
+    if pj["ok"]:
+        lines.append(f"  Ping        : min {pj['min_ms']} ms / avg {pj['avg_ms']} ms / max {pj['max_ms']} ms")
+        lines.append(f"  Jitter      : {pj['mdev_ms']} ms (mdev)")
+    else:
+        lines.append("  Ping        : No reply")
+        lines.append("  Jitter      : -")
+    lines.append(f"  Packet loss : {loss_str}%")
+    lines.append(f"  Stability   : {pj['stability']}")
+    lines.append(f"  MTU         : {mtu} bytes")
+    if dl.get("samples"):
+        lines.append(f"  DL Samples  : {', '.join(str(x) for x in dl['samples'])}")
+    if ul_ok and ul and ul.get("samples"):
+        lines.append(f"  UL Samples  : {', '.join(str(x) for x in ul['samples'])}")
+
+    return (ul_ok), "\n".join(lines)
 
 
 def run_gre_cmd(args: List[str], timeout: int = 60) -> Tuple[bool, str]:
@@ -759,6 +936,8 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
             ok, out = await asyncio.get_running_loop().run_in_executor(None, start_speed_listener, pn)
         elif act == "speed-test":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, run_speed_test, pn)
+        elif act == "jitter-test":
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_jitter_test, pn)
         else:
             prefix = [] if pn == "legacy" else ["--peer", pn]
             args = prefix + ([act, "bidir"] if act == "speed-test" else [act])
