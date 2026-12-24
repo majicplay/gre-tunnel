@@ -1632,6 +1632,176 @@
   .stagger-enter .srv-card:nth-child(6), .stagger-enter tbody tr:nth-child(6), .stagger-enter .kpi-cell:nth-child(6) { animation-delay: 0.175s; }
   .stagger-enter .srv-card:nth-child(n+7), .stagger-enter tbody tr:nth-child(n+7) { animation-delay: 0.2s; }
 
+  /* ================================================================
+     ANIMATED DL/UP TRAFFIC WIDGET & ICONIC TUNNEL MANAGEMENT DRAWER
+     ================================================================ */
+  @keyframes dlArrowBob {
+    0%, 100% { transform: translateY(-1px); opacity: 0.78; }
+    50% { transform: translateY(2px); opacity: 1; }
+  }
+  @keyframes ulArrowBob {
+    0%, 100% { transform: translateY(1px); opacity: 0.78; }
+    50% { transform: translateY(-2px); opacity: 1; }
+  }
+  @keyframes trafficGlide {
+    0% { transform: translateX(-120%); }
+    100% { transform: translateX(280%); }
+  }
+
+  .tf-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 176px;
+  }
+  .tf-rates {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .tf-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 7px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    border: 1px solid transparent;
+    transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  }
+  .tf-pill.dl {
+    background: rgba(56, 189, 248, 0.08);
+    border-color: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+  }
+  .tf-pill.ul {
+    background: rgba(167, 139, 250, 0.09);
+    border-color: rgba(167, 139, 250, 0.18);
+    color: #c4b5fd;
+  }
+  .tf-pill.dl.hot {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.36);
+    color: #bae6fd;
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.16);
+  }
+  .tf-pill.ul.hot {
+    background: rgba(167, 139, 250, 0.18);
+    border-color: rgba(167, 139, 250, 0.4);
+    color: #ddd6fe;
+    box-shadow: 0 0 12px rgba(167, 139, 250, 0.18);
+  }
+  .tf-arr {
+    display: inline-block;
+    font-size: 0.74rem;
+    line-height: 1;
+  }
+  .tf-pill.dl.active .tf-arr { animation: dlArrowBob 1.4s ease-in-out infinite; }
+  .tf-pill.dl.hot .tf-arr { animation: dlArrowBob 0.75s ease-in-out infinite; }
+  .tf-pill.ul.active .tf-arr { animation: ulArrowBob 1.4s ease-in-out infinite; }
+  .tf-pill.ul.hot .tf-arr { animation: ulArrowBob 0.75s ease-in-out infinite; }
+  .tf-unit { font-size: 0.65rem; font-weight: 500; opacity: 0.72; }
+
+  .tf-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tf-bar {
+    flex: 1;
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(148, 163, 184, 0.12);
+    overflow: hidden;
+    display: flex;
+    gap: 1.5px;
+    position: relative;
+  }
+  .tf-seg {
+    height: 100%;
+    border-radius: 99px;
+    transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .tf-seg.dl { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+  .tf-seg.ul { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
+  .tf-bar.flowing::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 38%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+    animation: trafficGlide 1.9s ease-in-out infinite;
+    pointer-events: none;
+  }
+  .tf-bar.hot::after { animation-duration: 1.05s; }
+  .tf-total {
+    font-size: 0.69rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  /* Iconic Tunnel Drawer Action Tiles & Control Bars */
+  .action-tile.t-tile {
+    flex-direction: row;
+    align-items: center;
+    gap: 11px;
+    padding: 11px 12px;
+    background: linear-gradient(180deg, rgba(20, 29, 48, 0.88), rgba(14, 21, 36, 0.92));
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 12px;
+  }
+  .action-tile.t-tile:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(25, 37, 60, 0.96), rgba(17, 25, 42, 0.96));
+    border-color: rgba(56, 189, 248, 0.38);
+  }
+  .t-ico {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+  }
+  .t-ico svg { width: 16px; height: 16px; }
+  .action-tile.t-tile:hover:not(:disabled) .t-ico { transform: scale(1.08); }
+  .t-ico.cyan { background: rgba(56, 189, 248, 0.13); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25); }
+  .t-ico.violet { background: rgba(167, 139, 250, 0.14); color: #a78bfa; border: 1px solid rgba(167, 139, 250, 0.26); }
+  .t-ico.green { background: rgba(34, 197, 94, 0.13); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.25); }
+  .t-ico.amber { background: rgba(245, 158, 11, 0.13); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.26); }
+  .t-ico.rose { background: rgba(244, 63, 94, 0.13); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.26); }
+  .t-ico.slate { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.22); }
+  .t-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .t-txt strong { font-size: 0.82rem; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t-txt span { font-size: 0.7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 9px 7px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, rgba(20, 29, 48, 0.9), rgba(13, 19, 34, 0.94));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+  }
+  .ctrl-btn svg { width: 13px; height: 13px; flex-shrink: 0; }
+  .ctrl-btn.start { color: #86efac; }
+  .ctrl-btn.start:hover:not(:disabled) { border-color: rgba(34, 197, 94, 0.5); background: rgba(34, 197, 94, 0.14); color: #bbf7d0; box-shadow: 0 4px 14px rgba(34, 197, 94, 0.16); }
+  .ctrl-btn.restart { color: #7dd3fc; }
+  .ctrl-btn.restart:hover:not(:disabled) { border-color: rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.14); color: #bae6fd; box-shadow: 0 4px 14px rgba(56, 189, 248, 0.16); }
+  .ctrl-btn.stop { color: #fda4af; }
+  .ctrl-btn.stop:hover:not(:disabled) { border-color: rgba(244, 63, 94, 0.5); background: rgba(244, 63, 94, 0.14); color: #fecdd3; box-shadow: 0 4px 14px rgba(244, 63, 94, 0.16); }
+  .ctrl-btn.reapply { color: #fcd34d; }
+  .ctrl-btn.reapply:hover:not(:disabled) { border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.14); color: #fde68a; box-shadow: 0 4px 14px rgba(245, 158, 11, 0.16); }
+
+  .kpi-bw .tf-arr { font-size: 0.8rem; }
+  .kpi-bw .bw-rx.active .tf-arr { animation: dlArrowBob 1.3s ease-in-out infinite; }
+  .kpi-bw .bw-tx.active .tf-arr { animation: ulArrowBob 1.3s ease-in-out infinite; }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
@@ -2166,6 +2336,48 @@
   </div>
 </div>
 
+<!-- TRAFFIC LIMIT MODAL -->
+<div id="trafficLimitModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('trafficLimitModal')">
+  <div class="modal" style="max-width: 500px;">
+    <div class="modal-head">
+      <div class="modal-title" id="tlTitle">Traffic Limit</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('trafficLimitModal')">Close</button>
+    </div>
+    <div id="tlStatusBox" style="margin-bottom:14px;"></div>
+    <form id="trafficLimitForm" onsubmit="event.preventDefault(); submitTrafficLimit('set');">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Period</label>
+          <select id="tlPeriod">
+            <option value="monthly">Monthly</option>
+            <option value="daily">Daily</option>
+            <option value="manual">Manual</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Direction</label>
+          <select id="tlDirection">
+            <option value="both">RX + TX (Both)</option>
+            <option value="rx">RX Only</option>
+            <option value="tx">TX Only</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Limit in GiB (e.g. 500 or 1000)</label>
+        <input id="tlLimitGib" type="number" step="0.1" min="0.1" placeholder="e.g. 1000" required>
+      </div>
+      <div class="btn-row" style="justify-content:space-between;">
+        <div class="btn-row">
+          <button type="submit" class="btn btn-primary btn-sm">Save Limit</button>
+          <button type="button" class="btn btn-sm" onclick="submitTrafficLimit('reset')">Reset Usage</button>
+        </div>
+        <button type="button" class="btn btn-danger btn-sm" onclick="submitTrafficLimit('remove')">Remove Limit</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- TUNNEL TOOLS MODAL -->
 <div id="tunnelToolsModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('tunnelToolsModal')">
   <div class="modal" style="max-width: 480px;">
@@ -2416,6 +2628,70 @@ function renderPingCompact(up, pingMs, lossPct, probes) {
   return `<span class="${msCls} mono" style="font-size:0.74rem; font-weight:700;">${pingMs.toFixed(1)} ms</span><span class="loss-pill ${lossCls} mono">${lp}%</span>`;
 }
 
+function _fmtRateVal(mbps) {
+  const n = Number(mbps || 0);
+  if (n >= 1000) return { v: (n / 1000).toFixed(2), u: 'Gbps' };
+  if (n >= 100) return { v: n.toFixed(1), u: 'Mbps' };
+  return { v: n.toFixed(2), u: 'Mbps' };
+}
+
+function renderTrafficCell(rxMbps, txMbps, totalBytes = null, hasStats = true) {
+  if (!hasStats) return '<span style="color:var(--muted);">-</span>';
+  const rx = Math.max(0, Number(rxMbps || 0));
+  const tx = Math.max(0, Number(txMbps || 0));
+  const sum = rx + tx;
+  const rxFmt = _fmtRateVal(rx);
+  const txFmt = _fmtRateVal(tx);
+  const dlCls = rx >= 80 ? 'hot' : (rx >= 0.25 ? 'active' : '');
+  const ulCls = tx >= 80 ? 'hot' : (tx >= 0.25 ? 'active' : '');
+  // Logarithmic intensity so 2 Mbps and 600 Mbps both look proportional & alive
+  const totalFill = sum < 0.05 ? 0 : Math.min(100, Math.max(8, Math.round((Math.log10(sum + 1) / Math.log10(1001)) * 100)));
+  const dlW = sum > 0 ? Math.max(rx > 0.05 ? 4 : 0, Math.round((rx / sum) * totalFill)) : 0;
+  const ulW = sum > 0 ? Math.max(tx > 0.05 ? 4 : 0, totalFill - dlW) : 0;
+  const barCls = sum >= 80 ? 'flowing hot' : (sum >= 0.25 ? 'flowing' : '');
+  const totHtml = totalBytes !== null ? `<span class="tf-total mono">${formatBytes(totalBytes)}</span>` : '';
+  return `
+    <div class="tf-cell mono">
+      <div class="tf-rates">
+        <span class="tf-pill dl ${dlCls}" title="Download: ${rx.toFixed(2)} Mbps">
+          <span class="tf-arr">&darr;</span>${rxFmt.v}<span class="tf-unit">${rxFmt.u === 'Gbps' ? 'G' : ''}</span>
+        </span>
+        <span class="tf-pill ul ${ulCls}" title="Upload: ${tx.toFixed(2)} Mbps">
+          <span class="tf-arr">&uarr;</span>${txFmt.v}<span class="tf-unit">${txFmt.u === 'Gbps' ? 'G' : 'M'}</span>
+        </span>
+      </div>
+      <div class="tf-foot">
+        <div class="tf-bar ${barCls}">
+          <div class="tf-seg dl" style="width:${dlW}%"></div>
+          <div class="tf-seg ul" style="width:${ulW}%"></div>
+        </div>
+        ${totHtml}
+      </div>
+    </div>`;
+}
+
+function _tIcon(name) {
+  const icons = {
+    play: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+    restart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+    stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+    reapply: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>',
+    ping: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+    ports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>',
+    status: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    speed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
+    jitter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h3l2-6 4 12 3-8 2 2h6"/></svg>',
+    mtu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>',
+    tune: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+    bw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+    logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+  };
+  return icons[name] || '';
+}
+
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -2504,6 +2780,20 @@ function showOutputLoading(title, subtitle = 'Executing on server...', kind = 'g
     dns_test: 'Benchmarking DNS resolvers...',
     optimize: 'Applying 7-step server & TCP optimization...',
     osupdate: 'Updating system packages via APT...',
+    ping_both: 'Pinging peer from both Kharej & Iran ends...',
+    status: 'Collecting live interface & systemd status on both ends...',
+    automtu: 'Probing and applying optimal MTU on both servers...',
+    bandwidth: 'Reading live interface bandwidth & traffic counters...',
+    logs_iran: 'Fetching recent systemd logs from Iran server...',
+    benchmark: 'Running Bench.sh (CPU, Disk I/O & Global Network — ~60-120s)...',
+    media_ip_check: 'Testing streaming & media IP unlock regions (~30-60s)...',
+    dns_quad9: 'Applying Quad9 DNS (9.9.9.9 / 149.112.112.112)...',
+    dns_cloudflare: 'Applying Cloudflare DNS (1.1.1.1 / 1.0.0.1)...',
+    dns_google: 'Applying Google DNS (8.8.8.8 / 8.8.4.4)...',
+    dns_restore: 'Restoring original server DNS settings...',
+    forwarding_enable: 'Enabling IPv4 & IPv6 kernel forwarding...',
+    swap_custom: 'Creating custom swapfile on server...',
+    peer_preview: 'Generating peer setup command...', 
   };
   const sub = subtitle && subtitle !== 'Running on server...' && subtitle !== 'Running on servers...' ? subtitle : (hintMap[kind] || subtitle);
   vis.innerHTML = `
@@ -3173,7 +3463,7 @@ function showOutputResult(title, rawBody, ok = true, kind = 'auto') {
   if (!rendered && (kind === 'optimize' || /Optimization summary/i.test(clean))) {
     rendered = _renderOptimizeVisual(clean, ok);
   }
-  if (!rendered && kind === 'logs') {
+  if (!rendered && (kind === 'logs' || kind === 'logs_iran')) {
     rendered = _renderLogsVisual(clean);
   }
   if (!rendered && /\[Kharej\]/.test(clean) && /\[Iran\]/.test(clean)) {
@@ -3412,8 +3702,8 @@ function renderStats() {
     <div class="kpi-cell">
       <span class="kpi-label">Throughput</span>
       <div class="kpi-bw mono" title="RX ${totalRx.toFixed(1)} Mbps / TX ${totalTx.toFixed(1)} Mbps">
-        <span class="bw-rx">↓ ${fmtRate(totalRx)}</span>
-        <span class="bw-tx">↑ ${fmtRate(totalTx)}</span>
+        <span class="bw-rx ${totalRx >= 0.5 ? 'active' : ''}"><span class="tf-arr">&darr;</span> ${fmtRate(totalRx)}</span>
+        <span class="bw-tx ${totalTx >= 0.5 ? 'active' : ''}"><span class="tf-arr">&uarr;</span> ${fmtRate(totalTx)}</span>
       </div>
     </div>
     <div class="kpi-cell kpi-click" onclick="switchTab('settings')" title="${esc(state.tg_error || 'Telegram Sync Settings')}">
@@ -3530,9 +3820,7 @@ function renderServers() {
                       <div class="mini-metric"><span>${esc(m.disk_pct || '-')}</span><div class="bar-track"><div class="bar-fill ${barClass(diskP)}" style="width:${diskP}%"></div></div></div>
                     </div>
                   </td>
-                  <td class="mono" style="font-size:0.78rem; color:var(--text-soft); white-space:nowrap;">
-                    ↓ ${esc(m.rx_mbps || '0.00')} &nbsp; ↑ ${esc(m.tx_mbps || '0.00')} Mbps
-                  </td>
+                  <td>${renderTrafficCell(parseFloat(m.rx_mbps || '0') || 0, parseFloat(m.tx_mbps || '0') || 0, null, on)}</td>
                   <td>
                     <button class="srv-tunnel-btn ${tunnels.length ? '' : 'empty-t'}" onclick="event.stopPropagation(); openDrawer('${n.id}')">
                       ${tunnels.length ? `<span class="dot ${tUp === tunnels.length ? 'dot-up' : 'dot-down'}"></span>${tUp}/${tunnels.length} active` : 'None'}
@@ -3595,13 +3883,7 @@ function renderServers() {
           </div>
         </div>
 
-        <div class="srv-bw-row">
-          <span>Throughput</span>
-          <div class="bw-vals mono">
-            <span>↓ ${esc(m.rx_mbps || '0.00')} Mbps</span>
-            <span>↑ ${esc(m.tx_mbps || '0.00')} Mbps</span>
-          </div>
-        </div>
+        <div>${renderTrafficCell(parseFloat(m.rx_mbps || '0') || 0, parseFloat(m.tx_mbps || '0') || 0, null, on)}</div>
 
         <div class="card-foot" onclick="event.stopPropagation()">
           <button class="srv-tunnel-btn ${tunnels.length ? '' : 'empty-t'}" onclick="openDrawer('${n.id}')" title="View and control tunnels on this server">
@@ -3687,14 +3969,29 @@ function renderDrawerContent(nodeId) {
   document.getElementById('drawerBody').innerHTML = `
     ${tunnelsBlock}
     <div>
-      <div class="action-group-title">Diagnostics &amp; Health</div>
+      <div class="action-group-title">Diagnostics &amp; Benchmarks</div>
       <div class="action-grid">
         ${tile('doctor', 'Run Doctor', 'Full kernel & tunnel check')}
         ${tile('automtu', 'Auto-MTU', 'Probe & apply optimal MTU')}
         ${tile('fixip', 'Fix IP Change', 'Update stale local IPs')}
         ${tile('dns_test', 'DNS Speed Test', 'Benchmark DNS resolvers')}
+        ${tile('benchmark', 'Bench.sh', 'CPU, Disk I/O & network speed')}
+        ${tile('media_ip_check', 'Media IP Check', 'Streaming & region unlock test')}
         ${tile('telegram_report', 'Telegram Checkup', 'Send checkup report now')}
         ${tile('setup_monitoring', 'Setup Monitoring', 'Watchdog & 6h checkup')}
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">DNS Provider</div>
+      <div class="switch-row">
+        <select id="dnsSel-${n.id}" ${dis}>
+          <option value="dns_cloudflare">Cloudflare (1.1.1.1 / 1.0.0.1)</option>
+          <option value="dns_quad9">Quad9 (9.9.9.9 / 149.112.112.112)</option>
+          <option value="dns_google">Google (8.8.8.8 / 8.8.4.4)</option>
+          <option value="dns_restore">Restore Original DNS</option>
+        </select>
+        <button class="btn btn-primary btn-sm" ${dis} onclick="applyNodeDns('${n.id}','${esc(n.name)}')">Apply DNS</button>
       </div>
     </div>
 
@@ -3703,7 +4000,8 @@ function renderDrawerContent(nodeId) {
       <div class="action-grid">
         ${tile('optimize', 'Optimize Server', 'Full 7-step tuning')}
         ${tile('bbr', 'Enable BBR', 'TCP BBR + fq qdisc')}
-        ${tile('forwarding', 'IP Forwarding', 'Check IPv4/IPv6 forward')}
+        ${tile('forwarding_enable', 'Enable Forwarding', 'Turn on IPv4 & IPv6 forward')}
+        ${tile('forwarding', 'Check Forwarding', 'Inspect IPv4/IPv6 state')}
         ${tile('socket_buffers', 'Socket Buffers', '256 MiB TCP & NIC tune')}
         ${tile('tcp_cleanup', 'TCP Cleanup', 'Fast socket & conntrack')}
         ${tile('file_limit', 'File Limits', 'Set ulimit to 1,048,576')}
@@ -3713,7 +4011,7 @@ function renderDrawerContent(nodeId) {
     </div>
 
     <div>
-      <div class="action-group-title">System &amp; Maintenance</div>
+      <div class="action-group-title">System, Swap &amp; Updates</div>
       <div class="action-grid">
         ${tile('update_script', 'Update Script (Panel)', 'Pull gre-tunnel.sh from panel')}
         ${tile('update_script_github', 'Update Script (GitHub)', 'Pull latest from GitHub')}
@@ -3721,8 +4019,29 @@ function renderDrawerContent(nodeId) {
         ${tile('osupdate', 'OS Update', 'APT upgrade & cleanup')}
         ${tile('cleandisk', 'Clean Disk', 'Vacuum logs & APT cache')}
         ${tile('swap_auto', 'Auto Swap', 'Create 1–2 GB swapfile')}
+        <button class="action-tile" ${dis} onclick="customSwapPrompt('${n.id}','${esc(n.name)}')">
+          <strong>Custom Swap</strong>
+          <span>Specify size in MB</span>
+        </button>
         ${tile('swap_remove', 'Remove Swap', 'Delete managed swapfile')}
-        ${tile('shortcut_install', 'Install "gre" CLI', 'Add global shortcut')}
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Daily Auto-Update Timer</div>
+      <div class="ctrl-bar c3">
+        <button class="ctrl-btn start" ${dis} onclick="nodeAct('${n.id}','auto_update_on','Enable Auto-Update — ${esc(n.name)}')">Enable</button>
+        <button class="ctrl-btn stop" ${dis} onclick="nodeAct('${n.id}','auto_update_off','Disable Auto-Update — ${esc(n.name)}')">Disable</button>
+        <button class="ctrl-btn restart" ${dis} onclick="nodeAct('${n.id}','auto_update_status','Auto-Update Status — ${esc(n.name)}')">Status</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Global "gre" CLI Shortcut</div>
+      <div class="ctrl-bar c3">
+        <button class="ctrl-btn start" ${dis} onclick="nodeAct('${n.id}','shortcut_install','Install gre CLI — ${esc(n.name)}')">Install</button>
+        <button class="ctrl-btn stop" ${dis} onclick="nodeAct('${n.id}','shortcut_remove','Remove gre CLI — ${esc(n.name)}')">Remove</button>
+        <button class="ctrl-btn restart" ${dis} onclick="nodeAct('${n.id}','shortcut_status','gre CLI Status — ${esc(n.name)}')">Status</button>
       </div>
     </div>
 
@@ -3809,12 +4128,7 @@ function renderTunnels() {
                   <div class="mono" style="font-size:0.73rem; color:var(--muted); margin-top:2px;">${esc(t.kharej_ip)} &harr; ${esc(t.iran_ip)}</div>
                 </td>
                 <td>${renderPingCell(tr.up, tr.pingMs, tr.lossPct, tr.probes)}</td>
-                <td class="mono" style="font-size:0.78rem; white-space:nowrap;">
-                  ${tr.hasStats ? `
-                    <div><span class="bw-rx">↓ ${tr.rxMbps.toFixed(2)}</span> &nbsp; <span class="bw-tx">↑ ${tr.txMbps.toFixed(2)}</span> <span style="color:var(--muted); font-size:0.71rem;">Mbps</span></div>
-                    <div style="color:var(--muted); font-size:0.71rem; margin-top:2px;">Total ${formatBytes(tr.totalBytes)}</div>
-                  ` : `<span style="color:var(--muted);">-</span>`}
-                </td>
+                <td>${renderTrafficCell(tr.rxMbps, tr.txMbps, tr.totalBytes, tr.hasStats)}</td>
                 <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
                   <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
                 </td>
@@ -3863,12 +4177,7 @@ function renderTunnels() {
           </div>
         </div>
 
-        ${tr.hasStats ? `
-          <div class="srv-bw-row">
-            <span>Traffic (${formatBytes(tr.totalBytes)})</span>
-            <div class="bw-vals mono"><span class="bw-rx">↓ ${tr.rxMbps.toFixed(2)}</span><span class="bw-tx">↑ ${tr.txMbps.toFixed(2)} Mbps</span></div>
-          </div>
-        ` : ''}
+        ${tr.hasStats ? `<div>${renderTrafficCell(tr.rxMbps, tr.txMbps, tr.totalBytes, true)}</div>` : ''}
 
         <div class="card-foot" onclick="event.stopPropagation()">
           <span class="mono" style="font-size:0.74rem; color:var(--muted);">${esc(t.inner_a)} &harr; ${esc(t.inner_b)}</span>
@@ -3939,9 +4248,7 @@ function renderTunnels() {
                     <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}" style="margin-left:4px;">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
                   </td>
                   <td>${renderPingCell(up, pMs, lPct, prb)}</td>
-                  <td class="mono" style="font-size:0.77rem; white-space:nowrap;">
-                    ${hasStats ? `<span class="bw-rx">↓ ${esc(t.rx_mbps || '0.00')}</span> <span class="bw-tx">↑ ${esc(t.tx_mbps || '0.00')}</span> <span style="color:var(--muted);">Mbps (${formatBytes(totB)})</span>` : '<span style="color:var(--muted);">-</span>'}
-                  </td>
+                  <td>${renderTrafficCell(parseFloat(t.rx_mbps || '0') || 0, parseFloat(t.tx_mbps || '0') || 0, totB, hasStats)}</td>
                   <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
                     <button class="btn btn-primary btn-xs" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
                   </td>
@@ -4086,20 +4393,34 @@ function renderTunnelDrawer() {
       </div>
 
       <div>
-        <div class="action-group-title">Quick Actions</div>
-        <div class="action-grid">
-          <button class="action-tile" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')"><strong>Ping Test</strong><span>Verify inner IPv4 reachability</span></button>
-          <button class="action-tile" onclick="openPortsModal(${t.id},'iran')"><strong>Port Forwarding</strong><span>Manage Iran &amp; Kharej rules</span></button>
+        <div class="action-group-title">Control (Both Ends)</div>
+        <div class="ctrl-bar">
+          <button class="ctrl-btn start" onclick="tunnelAct(${t.id},'start','Start Both #${t.peer_number}')">${_tIcon('play')}Start</button>
+          <button class="ctrl-btn restart" onclick="tunnelAct(${t.id},'restart','Restart Both #${t.peer_number}')">${_tIcon('restart')}Restart</button>
+          <button class="ctrl-btn stop" onclick="tunnelAct(${t.id},'down','Stop Both #${t.peer_number}')">${_tIcon('stop')}Stop</button>
+          <button class="ctrl-btn reapply" onclick="tunnelAct(${t.id},'upgrade','Reapply Both #${t.peer_number}')">${_tIcon('reapply')}Reapply</button>
         </div>
       </div>
 
       <div>
-        <div class="action-group-title">Control (Both Ends)</div>
-        <div class="ctrl-bar">
-          <button class="ctrl-btn start" onclick="tunnelAct(${t.id},'start','Start Both #${t.peer_number}')">Start</button>
-          <button class="ctrl-btn" onclick="tunnelAct(${t.id},'restart','Restart Both #${t.peer_number}')">Restart</button>
-          <button class="ctrl-btn stop" onclick="tunnelAct(${t.id},'down','Stop Both #${t.peer_number}')">Stop</button>
-          <button class="ctrl-btn" onclick="tunnelAct(${t.id},'upgrade','Reapply Both #${t.peer_number}')">Reapply</button>
+        <div class="action-group-title">Quick Actions</div>
+        <div class="action-grid">
+          <button class="action-tile t-tile" onclick="tunnelAct(${t.id},'ping_both','Ping Both #${t.peer_number}')">
+            <span class="t-ico cyan">${_tIcon('ping')}</span>
+            <span class="t-txt"><strong>Ping Both Ends</strong><span>Kharej &amp; Iran reachability</span></span>
+          </button>
+          <button class="action-tile t-tile" onclick="openPortsModal(${t.id},'iran')">
+            <span class="t-ico violet">${_tIcon('ports')}</span>
+            <span class="t-txt"><strong>Port Forwarding</strong><span>Iran &amp; Kharej rules</span></span>
+          </button>
+          <button class="action-tile t-tile" onclick="openTrafficLimitModal('${t.kharej_node_id}','${t.kharej_peer_number || t.peer_number}','Tunnel #${t.peer_number}')">
+            <span class="t-ico amber">${_tIcon('bw')}</span>
+            <span class="t-txt"><strong>Traffic Limit</strong><span>Set daily / monthly GiB cap</span></span>
+          </button>
+          <button class="action-tile t-tile" onclick="tunnelAct(${t.id},'peer_preview','Peer Setup Command #${t.peer_number}')">
+            <span class="t-ico slate">${_tIcon('copy')}</span>
+            <span class="t-txt"><strong>Peer Setup Cmd</strong><span>CLI command for peer side</span></span>
+          </button>
         </div>
       </div>
 
@@ -4107,23 +4428,35 @@ function renderTunnelDrawer() {
         <div class="action-group-title">Protocol</div>
         <div class="switch-row">
           <select id="sw-${t.id}">${protoOpts(t.protocol)}</select>
-          <button class="btn btn-primary btn-sm" onclick="switchTunnelMode(${t.id})">Switch Both</button>
+          <button class="btn btn-primary btn-sm" onclick="switchTunnelMode(${t.id})">${_tIcon('swap')}Switch Both</button>
         </div>
       </div>
 
       <div>
         <div class="action-group-title">Diagnostics &amp; Speed</div>
         <div class="action-grid">
-          <button class="action-tile" onclick="tunnelAct(${t.id},'speedtest','Speed Test #${t.peer_number}')"><strong>Speed Test</strong><span>Bidirectional iperf3</span></button>
-          <button class="action-tile" onclick="tunnelAct(${t.id},'jitter','Jitter Test #${t.peer_number}')"><strong>Jitter &amp; Loss</strong><span>25-packet burst test</span></button>
-          <button class="action-tile" onclick="tunnelAct(${t.id},'mtu','MTU Test #${t.peer_number}')"><strong>MTU Probe</strong><span>Verify max packet size</span></button>
-          <button class="action-tile" onclick="tunnelAct(${t.id},'logs','Tunnel Logs #${t.peer_number}')"><strong>Service Logs</strong><span>Recent systemd output</span></button>
+          <button class="action-tile t-tile" onclick="tunnelAct(${t.id},'speedtest','Speed Test #${t.peer_number}')">
+            <span class="t-ico cyan">${_tIcon('speed')}</span>
+            <span class="t-txt"><strong>Speed Test</strong><span>Max-speed 24-stream (~12s)</span></span>
+          </button>
+          <button class="action-tile t-tile" onclick="tunnelAct(${t.id},'jitter','Jitter Test #${t.peer_number}')">
+            <span class="t-ico violet">${_tIcon('jitter')}</span>
+            <span class="t-txt"><strong>Jitter &amp; Loss</strong><span>Fast 15-packet burst</span></span>
+          </button>
+          <button class="action-tile t-tile" onclick="tunnelAct(${t.id},'mtu','MTU Probe #${t.peer_number}')">
+            <span class="t-ico amber">${_tIcon('mtu')}</span>
+            <span class="t-txt"><strong>MTU Probe</strong><span>Verify max packet size</span></span>
+          </button>
+          <button class="action-tile t-tile" onclick="tunnelAct(${t.id},'automtu','Auto-MTU Both #${t.peer_number}')">
+            <span class="t-ico green">${_tIcon('tune')}</span>
+            <span class="t-txt"><strong>Auto-MTU (Both)</strong><span>Auto-tune both servers</span></span>
+          </button>
         </div>
       </div>
 
       <div class="danger-zone">
         <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
-        <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">Delete Tunnel on Both Servers</button>
+        <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">${_tIcon('trash')}Delete Tunnel on Both Servers</button>
       </div>
     `;
     return;
@@ -4183,19 +4516,33 @@ function renderTunnelDrawer() {
     </div>
 
     <div>
-      <div class="action-group-title">Quick Actions</div>
-      <div class="action-grid">
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${esc(label)}')"><strong>Ping Test</strong><span>Check peer reachability</span></button>
-        <button class="action-tile" onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')"><strong>Port Forwarding</strong><span>Manage nftables rules</span></button>
+      <div class="action-group-title">Control (${esc(n.name)})</div>
+      <div class="ctrl-bar c3">
+        <button class="ctrl-btn start" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','start','Start ${esc(label)}')">${_tIcon('play')}Start</button>
+        <button class="ctrl-btn restart" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${esc(label)}')">${_tIcon('restart')}Restart</button>
+        <button class="ctrl-btn stop" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','down','Stop ${esc(label)}')">${_tIcon('stop')}Stop</button>
       </div>
     </div>
 
     <div>
-      <div class="action-group-title">Control (${esc(n.name)})</div>
-      <div class="ctrl-bar c3">
-        <button class="ctrl-btn start" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','start','Start ${esc(label)}')">Start</button>
-        <button class="ctrl-btn" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${esc(label)}')">Restart</button>
-        <button class="ctrl-btn stop" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','down','Stop ${esc(label)}')">Stop</button>
+      <div class="action-group-title">Quick Actions</div>
+      <div class="action-grid">
+        <button class="action-tile t-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${esc(label)}')">
+          <span class="t-ico cyan">${_tIcon('ping')}</span>
+          <span class="t-txt"><strong>Ping Test</strong><span>Peer reachability</span></span>
+        </button>
+        <button class="action-tile t-tile" onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">
+          <span class="t-ico violet">${_tIcon('ports')}</span>
+          <span class="t-txt"><strong>Port Forwarding</strong><span>Manage nftables rules</span></span>
+        </button>
+        <button class="action-tile t-tile" onclick="openTrafficLimitModal('${n.id}','${esc(numVal)}','${esc(label)}')">
+          <span class="t-ico amber">${_tIcon('bw')}</span>
+          <span class="t-txt"><strong>Traffic Limit</strong><span>Set daily / monthly GiB cap</span></span>
+        </button>
+        <button class="action-tile t-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','peer_preview','Peer Setup Cmd ${esc(label)}')">
+          <span class="t-ico slate">${_tIcon('copy')}</span>
+          <span class="t-txt"><strong>Peer Setup Cmd</strong><span>CLI command for other end</span></span>
+        </button>
       </div>
     </div>
 
@@ -4203,23 +4550,35 @@ function renderTunnelDrawer() {
       <div class="action-group-title">Protocol</div>
       <div class="switch-row">
         <select id="${swId}">${protoOpts(curMode)}</select>
-        <button class="btn btn-primary btn-sm" onclick="switchNodeTunnelMode('${n.id}','${esc(numVal)}','${swId}','${esc(label)}')">Switch Mode</button>
+        <button class="btn btn-primary btn-sm" onclick="switchNodeTunnelMode('${n.id}','${esc(numVal)}','${swId}','${esc(label)}')">${_tIcon('swap')}Switch Mode</button>
       </div>
     </div>
 
     <div>
-      <div class="action-group-title">Diagnostics</div>
+      <div class="action-group-title">Diagnostics &amp; Speed</div>
       <div class="action-grid">
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','speedtest','Speed Test ${esc(label)}')"><strong>Speed Test</strong><span>Bidirectional iperf3</span></button>
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','jitter','Jitter ${esc(label)}')"><strong>Jitter &amp; Loss</strong><span>25-packet burst test</span></button>
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','mtu','MTU Test ${esc(label)}')"><strong>MTU Probe</strong><span>Check max packet size</span></button>
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','logs','Logs ${esc(label)}')"><strong>Service Logs</strong><span>Recent systemd output</span></button>
+        <button class="action-tile t-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','speedtest','Speed Test ${esc(label)}')">
+          <span class="t-ico cyan">${_tIcon('speed')}</span>
+          <span class="t-txt"><strong>Speed Test</strong><span>Max-speed 24-stream</span></span>
+        </button>
+        <button class="action-tile t-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','jitter','Jitter ${esc(label)}')">
+          <span class="t-ico violet">${_tIcon('jitter')}</span>
+          <span class="t-txt"><strong>Jitter &amp; Loss</strong><span>Fast 15-packet burst</span></span>
+        </button>
+        <button class="action-tile t-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','mtu','MTU Probe ${esc(label)}')">
+          <span class="t-ico amber">${_tIcon('mtu')}</span>
+          <span class="t-txt"><strong>MTU Probe</strong><span>Max packet size</span></span>
+        </button>
+        <button class="action-tile t-tile" onclick="nodeAct('${n.id}','automtu','Auto-MTU — ${esc(n.name)}')">
+          <span class="t-ico green">${_tIcon('tune')}</span>
+          <span class="t-txt"><strong>Auto-MTU</strong><span>Auto-tune server MTU</span></span>
+        </button>
       </div>
     </div>
 
     <div class="danger-zone">
       <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
-      <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteNodeTunnel('${n.id}','${esc(n.name)}','${esc(numVal)}','${esc(label)}')">Delete Tunnel from ${esc(n.name)}</button>
+      <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteNodeTunnel('${n.id}','${esc(n.name)}','${esc(numVal)}','${esc(label)}')">${_tIcon('trash')}Delete Tunnel from ${esc(n.name)}</button>
     </div>
   `;
 }
@@ -4243,13 +4602,89 @@ function renderLogs() {
 }
 
 /* Actions */
-async function nodeAct(id, action, title) {
+async function nodeAct(id, action, title, value = '') {
   showOutputLoading(title, 'Running on server...', action);
   try {
-    const res = await api(`/api/nodes/${id}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    const payload = value ? { action, value: String(value) } : { action };
+    const res = await api(`/api/nodes/${id}/action`, { method: 'POST', body: JSON.stringify(payload) });
     showOutputResult(title, res.output || (res.ok ? 'Done.' : 'Failed.'), !!res.ok, action);
     refreshAll();
   } catch (e) { showOutputResult(title, e.message, false, action); }
+}
+
+function applyNodeDns(id, name) {
+  const sel = document.getElementById(`dnsSel-${id}`);
+  if (!sel) return;
+  const act = sel.value;
+  const lbl = sel.options[sel.selectedIndex]?.text || act;
+  nodeAct(id, act, `DNS: ${lbl} — ${name}`);
+}
+
+function customSwapPrompt(id, name) {
+  const mb = prompt('Enter custom swap size in MB (e.g. 2048 for 2 GB):', '2048');
+  if (!mb || !mb.trim()) return;
+  nodeAct(id, 'swap_custom', `Custom Swap (${mb.trim()} MB) — ${name}`, mb.trim());
+}
+
+let _tlCtx = null;
+
+async function openTrafficLimitModal(nodeId, peerNumber, label) {
+  _tlCtx = { nodeId, peerNumber: String(peerNumber), label };
+  document.getElementById('tlTitle').textContent = `Traffic Limit — ${label}`;
+  document.getElementById('tlStatusBox').innerHTML = '<div class="res-banner"><div class="res-meta">Loading current limit...</div></div>';
+  document.getElementById('trafficLimitModal').classList.remove('hidden');
+  await refreshTrafficLimitStatus();
+}
+
+async function refreshTrafficLimitStatus() {
+  if (!_tlCtx) return;
+  const box = document.getElementById('tlStatusBox');
+  try {
+    const res = await api(`/api/nodes/${_tlCtx.nodeId}/traffic-limit`, {
+      method: 'POST',
+      body: JSON.stringify({ peer_number: _tlCtx.peerNumber, op: 'get' }),
+    });
+    const txt = (res.output || 'No traffic limit set.').trim();
+    const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines.length <= 1) {
+      box.innerHTML = `<div class="res-banner" style="margin-bottom:0;"><div class="res-meta">${esc(txt)}</div></div>`;
+    } else {
+      box.innerHTML = `<div class="res-list">${lines.map(l => {
+        const kv = l.match(/^([^:]+):\s*(.+)$/);
+        return kv
+          ? `<div class="res-row"><span class="res-row-k">${esc(kv[1].trim())}</span><span class="res-row-v mono">${esc(kv[2].trim())}</span></div>`
+          : `<div class="res-row"><span class="mono">${esc(l)}</span></div>`;
+      }).join('')}</div>`;
+    }
+  } catch (e) {
+    box.innerHTML = `<div class="res-banner" style="margin-bottom:0;"><div class="res-meta" style="color:var(--red);">${esc(e.message)}</div></div>`;
+  }
+}
+
+async function submitTrafficLimit(op) {
+  if (!_tlCtx) return;
+  const period = document.getElementById('tlPeriod').value;
+  const direction = document.getElementById('tlDirection').value;
+  const limit_gib = document.getElementById('tlLimitGib').value.trim();
+  if (op === 'set' && (!limit_gib || parseFloat(limit_gib) <= 0)) {
+    toast('Enter a valid GiB limit');
+    return;
+  }
+  if (op === 'remove' && !confirm('Remove traffic limit on this tunnel?')) return;
+  try {
+    const res = await api(`/api/nodes/${_tlCtx.nodeId}/traffic-limit`, {
+      method: 'POST',
+      body: JSON.stringify({
+        peer_number: _tlCtx.peerNumber,
+        op,
+        period,
+        direction,
+        limit_gib: op === 'set' ? limit_gib : '',
+      }),
+    });
+    toast(res.ok ? 'Traffic limit updated' : (res.output || 'Failed'));
+    await refreshTrafficLimitStatus();
+  } catch (e) { toast(e.message); }
 }
 
 async function renameNodePrompt(id, cur) {
@@ -4976,7 +5411,7 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Escape') {
     closeDrawer();
     closeTunnelDrawer();
-    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal'].forEach(closeModal);
+    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal', 'trafficLimitModal'].forEach(closeModal);
   }
 });
 
