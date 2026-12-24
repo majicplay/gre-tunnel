@@ -856,6 +856,88 @@ def run_speed_test(pn: str) -> Tuple[bool, str]:
     return (ul_ok), "\n".join(lines)
 
 
+def manage_traffic_limit(pn: str, op: str, period: str = "monthly", direction: str = "both", limit_gib: str = "") -> Tuple[bool, str]:
+    """Read, set, reset, or remove /var/lib/gre-tunnel/traffic/{dev}.limit compatible with gre-tunnel.sh."""
+    tunnels = list_tunnels()
+    t = next((x for x in tunnels if str(x.get("num")) == str(pn)), None)
+    if not t:
+        return False, f"Tunnel #{pn} not found on this server."
+    dev = t["dev"]
+    tdir = Path("/var/lib/gre-tunnel/traffic")
+    lfile = tdir / f"{dev}.limit"
+
+    def _read_cur_bytes() -> Tuple[int, int]:
+        try:
+            rx = int(Path(f"/sys/class/net/{dev}/statistics/rx_bytes").read_text(encoding="utf-8").strip())
+            tx = int(Path(f"/sys/class/net/{dev}/statistics/tx_bytes").read_text(encoding="utf-8").strip())
+            return rx, tx
+        except Exception:
+            return 0, 0
+
+    def _fmt_status() -> str:
+        if not lfile.is_file():
+            return "No traffic limit set."
+        parts = lfile.read_text(encoding="utf-8").strip().split()
+        if len(parts) != 6:
+            return f"Invalid limit file: {' '.join(parts)}"
+        per, dr, cap_b, epoch, b_rx, b_tx = parts[0], parts[1], int(parts[2]), parts[3], int(parts[4]), int(parts[5])
+        rx, tx = _read_cur_bytes()
+        d_rx = max(0, rx - b_rx)
+        d_tx = max(0, tx - b_tx)
+        used = d_rx if dr == "rx" else (d_tx if dr == "tx" else d_rx + d_tx)
+        cap_gib = cap_b / (1024 ** 3)
+        used_gib = used / (1024 ** 3)
+        pct = min(100.0, (used * 100.0 / cap_b)) if cap_b > 0 else 0.0
+        state_lbl = "Reached" if used >= cap_b else "Active"
+        return (
+            f"Limit Status : {state_lbl}\n"
+            f"Period       : {per}\n"
+            f"Direction    : {dr.upper()}\n"
+            f"Usage        : {used_gib:.3f} / {cap_gib:.3f} GiB ({pct:.1f}%)\n"
+            f"Epoch        : {epoch}"
+        )
+
+    if op == "get":
+        return True, _fmt_status()
+
+    if op == "remove":
+        if lfile.is_file():
+            lfile.unlink(missing_ok=True)
+            return True, f"Removed traffic limit on {dev}."
+        return True, f"No traffic limit was set on {dev}."
+
+    if op == "reset":
+        if not lfile.is_file():
+            return False, f"No traffic limit is set on {dev}."
+        parts = lfile.read_text(encoding="utf-8").strip().split()
+        if len(parts) != 6:
+            return False, "Saved traffic limit is invalid; set a new one."
+        rx, tx = _read_cur_bytes()
+        now_ep = time.strftime("%Y-%m-%d") if parts[0] == "daily" else (time.strftime("%Y-%m") if parts[0] == "monthly" else "manual")
+        lfile.write_text(f"{parts[0]} {parts[1]} {parts[2]} {now_ep} {rx} {tx}\n", encoding="utf-8")
+        return True, f"Reset traffic limit usage on {dev}.\n" + _fmt_status()
+
+    if op == "set":
+        if period not in ("daily", "monthly", "manual"):
+            return False, "Period must be daily, monthly, or manual."
+        if direction not in ("both", "rx", "tx"):
+            return False, "Direction must be both, rx, or tx."
+        try:
+            gib = float(limit_gib)
+            if gib <= 0 or gib > 999999:
+                raise ValueError()
+        except Exception:
+            return False, "Enter a valid limit in GiB (e.g. 500 or 1000)."
+        cap_bytes = max(1, int(round(gib * (1024 ** 3))))
+        tdir.mkdir(parents=True, exist_ok=True)
+        rx, tx = _read_cur_bytes()
+        now_ep = time.strftime("%Y-%m-%d") if period == "daily" else (time.strftime("%Y-%m") if period == "monthly" else "manual")
+        lfile.write_text(f"{period} {direction} {cap_bytes} {now_ep} {rx} {tx}\n", encoding="utf-8")
+        return True, f"Saved traffic limit on {dev}.\n" + _fmt_status()
+
+    return False, f"Unknown traffic limit op: {op}"
+
+
 def run_gre_cmd(args: List[str], timeout: int = 60) -> Tuple[bool, str]:
     script = GRE_SCRIPT if Path(GRE_SCRIPT).is_file() else "/root/gre-tunnel.sh"
     try:
@@ -910,11 +992,19 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
             "swap_auto": ["swap", "auto"],
             "swap_remove": ["swap", "remove"],
             "dns_test": ["dns-test"],
+            "dns_quad9": ["dns-set", "Quad9"],
+            "dns_cloudflare": ["dns-set", "Cloudflare"],
+            "dns_google": ["dns-set", "Google"],
+            "dns_restore": ["dns-set", "restore"],
+            "forwarding_enable": ["forwarding", "4"],
+            "benchmark": ["benchmark"],
+            "media_ip_check": ["media-ip-check"],
             "auto_update_on": ["auto-update", "on"],
             "auto_update_off": ["auto-update", "off"],
             "auto_update_status": ["auto-update", "status"],
             "shortcut_install": ["shortcut", "install"],
             "shortcut_remove": ["shortcut", "remove"],
+            "shortcut_status": ["shortcut", "status"],
             "setup_monitoring": ["setup-monitoring"],
             "telegram_report": ["telegram-report"],
         }
@@ -924,8 +1014,19 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
             ok, out = await asyncio.get_running_loop().run_in_executor(None, sync_script_from_github)
         elif act == "update_agent":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, update_agent_from_panel)
+        elif act == "swap_custom":
+            mb = str(params.get("value", "")).strip()
+            if not mb.isdigit() or not (128 <= int(mb) <= 65536):
+                ok, out = False, "Swap size must be between 128 and 65536 MB."
+            else:
+                ok, out = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, ["swap", mb], 120)
+        elif act == "forwarding_enable":
+            ok4, out4 = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, ["forwarding", "4"], 25)
+            ok6, out6 = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, ["forwarding", "6"], 25)
+            ok = ok4 or ok6
+            out = "\n".join(x for x in (out4, out6) if x) or ("IPv4/IPv6 forwarding enabled." if ok else "Failed.")
         elif act in mapping:
-            tmo = 300 if act in ("optimize", "osupdate") else 75
+            tmo = 300 if act in ("optimize", "osupdate", "benchmark", "media_ip_check") else 75
             ok, out = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, mapping[act], tmo)
         else:
             out = f"Unsupported action: {act}"
@@ -948,6 +1049,13 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
         mode = str(params.get("mode", "gre"))
         prefix = [] if pn == "legacy" else ["--peer", pn]
         ok, out = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, prefix + ["switch-mode", "--yes", mode], 55)
+    elif action == "traffic_limit":
+        pn = str(params.get("peer_number", "1"))
+        op = str(params.get("op", "get"))
+        per = str(params.get("period", "monthly"))
+        dr = str(params.get("direction", "both"))
+        gib = str(params.get("limit_gib", ""))
+        ok, out = await asyncio.get_running_loop().run_in_executor(None, manage_traffic_limit, pn, op, per, dr, gib)
     elif action == "port_rule":
         pn = str(params.get("peer_number", "1"))
         op = str(params.get("op", "port-add"))
