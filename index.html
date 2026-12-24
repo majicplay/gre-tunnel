@@ -1045,16 +1045,176 @@
   .bw-tx { color: #c4b5fd; }
   .drawer-health-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: 12px;
+    overflow: hidden;
+    background: linear-gradient(180deg, rgba(20, 29, 48, 0.9), rgba(11, 16, 28, 0.95));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+  }
+  .dh-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 11px 12px;
+    position: relative;
+    min-width: 0;
+  }
+  .dh-item + .dh-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 18%;
+    bottom: 18%;
+    width: 1px;
+    background: rgba(148, 163, 184, 0.12);
+  }
+  .dh-k { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+  .dh-v { font-size: 0.88rem; font-weight: 700; white-space: nowrap; }
+  .dh-sub { font-size: 0.69rem; color: var(--muted); white-space: nowrap; }
+  .drawer-ep-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
     gap: 8px;
-    background: rgba(9, 13, 22, 0.55);
+    background: rgba(9, 13, 22, 0.5);
     border: 1px solid var(--border);
     border-radius: 11px;
-    padding: 10px 12px;
+    padding: 9px 12px;
   }
-  .dh-item { display: flex; flex-direction: column; gap: 2px; }
-  .dh-k { font-size: 0.69rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-  .dh-v { font-size: 0.86rem; font-weight: 700; }
+  .drawer-ep-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 4px 6px;
+    text-align: left;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    transition: background 0.14s, border-color 0.14s;
+  }
+  .drawer-ep-btn.right { text-align: right; align-items: flex-end; }
+  .drawer-ep-btn:hover { background: rgba(56, 189, 248, 0.07); border-color: rgba(56, 189, 248, 0.25); }
+  .ctrl-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .ctrl-bar.c3 { grid-template-columns: repeat(3, 1fr); }
+  .ctrl-btn {
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--text-soft);
+    border-radius: 9px;
+    padding: 8px 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    transition: all 0.14s;
+  }
+  .ctrl-btn:hover:not(:disabled) { background: var(--card-hover); border-color: rgba(56, 189, 248, 0.38); color: var(--text); }
+  .ctrl-btn.stop:hover:not(:disabled) { border-color: rgba(244, 63, 94, 0.45); color: #fda4af; background: rgba(244, 63, 94, 0.1); }
+  .ctrl-btn.start:hover:not(:disabled) { border-color: rgba(34, 197, 94, 0.45); color: #86efac; background: rgba(34, 197, 94, 0.1); }
+
+  /* Sleek Single-Row KPI Status Bar */
+  .stats-strip {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0;
+    padding: 0;
+    margin-bottom: 16px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: linear-gradient(180deg, rgba(20, 29, 48, 0.94), rgba(13, 19, 34, 0.96));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+  .kpi-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 12px 16px;
+    min-width: 0;
+    position: relative;
+    transition: background 0.15s ease;
+  }
+  .kpi-cell + .kpi-cell::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 20%;
+    bottom: 20%;
+    width: 1px;
+    background: rgba(148, 163, 184, 0.12);
+  }
+  .kpi-cell.kpi-click { cursor: pointer; }
+  .kpi-cell.kpi-click:hover { background: rgba(56, 189, 248, 0.05); }
+  .kpi-label {
+    font-size: 0.67rem;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .kpi-main {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .kpi-val {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .kpi-sub {
+    font-size: 0.72rem;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-bw {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .kpi-tg-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 99px;
+    width: fit-content;
+  }
+  .kpi-tg-badge.ok { background: rgba(34, 197, 94, 0.13); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.25); }
+  .kpi-tg-badge.err { background: rgba(244, 63, 94, 0.14); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.3); }
+  .kpi-tg-badge.setup { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.28); }
+
+  @media (max-width: 1180px) {
+    .stats-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .kpi-cell:nth-child(4)::before { display: none; }
+    .kpi-cell:nth-child(n+4) { border-top: 1px solid rgba(148, 163, 184, 0.1); }
+  }
+  @media (max-width: 640px) {
+    .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-cell:nth-child(odd)::before { display: none; }
+    .kpi-cell:nth-child(n+3) { border-top: 1px solid rgba(148, 163, 184, 0.1); }
+  }
 
   @media (max-width: 980px) {
     .stats-row { grid-template-columns: repeat(2, 1fr); }
@@ -1344,7 +1504,10 @@
         </div>
         <div class="mono" id="tDrawerSub" style="font-size:0.78rem; color:var(--muted); margin-top:4px;"></div>
       </div>
-      <button class="btn btn-ghost btn-sm" onclick="closeTunnelDrawer()">Close</button>
+      <div class="btn-row" style="flex-shrink:0;">
+        <button class="btn btn-soft btn-xs hidden" id="tDrawerRenameBtn">Rename</button>
+        <button class="btn btn-ghost btn-sm" onclick="closeTunnelDrawer()">Close</button>
+      </div>
     </div>
     <div class="drawer-body" id="tDrawerBody"></div>
   </div>
@@ -1990,39 +2153,54 @@ function renderStats() {
     if (tr.up && tr.pingMs !== null) pingSamples.push(tr.pingMs);
   }
   const avgPing = pingSamples.length ? (pingSamples.reduce((a, b) => a + b, 0) / pingSamples.length) : null;
-  const avgPingHtml = avgPing !== null
-    ? `<div class="strip-div"></div><div class="strip-item mono"><span>Avg Ping</span><strong class="${avgPing < 80 ? 'lat-good' : (avgPing < 160 ? 'lat-warn' : 'lat-bad')}">${avgPing.toFixed(1)} ms</strong></div>`
-    : '';
+  const pingCls = avgPing === null ? 'lat-muted' : (avgPing < 80 ? 'lat-good' : (avgPing < 160 ? 'lat-warn' : 'lat-bad'));
+  const pingVal = avgPing !== null ? `${avgPing.toFixed(1)} ms` : '—';
+  const fmtRate = (m) => m >= 1000 ? `${(m / 1000).toFixed(2)}G` : `${m.toFixed(0)}M`;
+
+  const allUp = online === state.nodes.length && state.nodes.length > 0;
+  const ifAllUp = liveUp === liveAll && liveAll > 0;
+  const tgCls = state.tg_error ? 'err' : (state.tg_configured ? 'ok' : 'setup');
+  const tgLbl = state.tg_error ? 'Error' : (state.tg_configured ? 'Active' : 'Setup');
 
   document.getElementById('statsRow').innerHTML = `
-    <div class="strip-group">
-      <div class="strip-item">
-        <span class="dot ${online === state.nodes.length && state.nodes.length ? 'dot-up' : 'dot-down'}"></span>
-        <span>Servers</span>
-        <strong>${online}/${state.nodes.length}</strong>
-        <span style="font-size:0.74rem;">(${kh} Kharej &bull; ${ir} Iran)</span>
+    <div class="kpi-cell kpi-click" onclick="switchTab('servers')">
+      <span class="kpi-label"><span class="dot ${allUp ? 'dot-up' : 'dot-down'}"></span>Servers</span>
+      <div class="kpi-main mono">
+        <span class="kpi-val">${online}/${state.nodes.length}</span>
+        <span class="kpi-sub">${kh}K &middot; ${ir}I</span>
       </div>
-      <div class="strip-div"></div>
-      <div class="strip-item">
-        <span>Paired Tunnels</span>
-        <strong style="color:var(--accent);">${state.tunnels.length}</strong>
-      </div>
-      <div class="strip-div"></div>
-      <div class="strip-item">
-        <span>Interfaces</span>
-        <strong style="color:${liveUp === liveAll && liveAll > 0 ? 'var(--green)' : 'var(--text)'};">${liveUp}/${liveAll} up</strong>
-      </div>
-      ${avgPingHtml}
     </div>
-    <div class="strip-group">
-      <div class="strip-item mono" style="font-size:0.78rem;">
-        <span>Total</span>
-        <strong style="font-size:0.8rem;">↓ ${totalRx.toFixed(1)} &nbsp; ↑ ${totalTx.toFixed(1)} Mbps</strong>
+    <div class="kpi-cell kpi-click" onclick="switchTab('tunnels')">
+      <span class="kpi-label">Paired Tunnels</span>
+      <div class="kpi-main mono">
+        <span class="kpi-val" style="color:var(--accent);">${state.tunnels.length}</span>
+        <span class="kpi-sub">synced</span>
       </div>
-      <div class="strip-div"></div>
-      <span class="pill ${state.tg_error ? 'pill-offline' : (state.tg_configured ? 'pill-online' : 'pill-proto')}" style="cursor:pointer;" onclick="switchTab('settings')" title="${esc(state.tg_error || 'Telegram Sync')}">
-        TG: ${state.tg_error ? 'Error' : (state.tg_configured ? 'Active' : 'Setup')}
-      </span>
+    </div>
+    <div class="kpi-cell kpi-click" onclick="switchTab('tunnels')">
+      <span class="kpi-label">Interfaces</span>
+      <div class="kpi-main mono">
+        <span class="kpi-val" style="color:${ifAllUp ? '#4ade80' : 'var(--text)'};">${liveUp}/${liveAll}</span>
+        <span class="kpi-sub">up</span>
+      </div>
+    </div>
+    <div class="kpi-cell kpi-click" onclick="switchTab('tunnels')">
+      <span class="kpi-label">Avg Ping</span>
+      <div class="kpi-main mono">
+        <span class="kpi-val ${pingCls}">${pingVal}</span>
+        ${avgPing !== null ? `<span class="kpi-sub">${pingSamples.length} live</span>` : ''}
+      </div>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-label">Throughput</span>
+      <div class="kpi-bw mono" title="RX ${totalRx.toFixed(1)} Mbps / TX ${totalTx.toFixed(1)} Mbps">
+        <span class="bw-rx">↓ ${fmtRate(totalRx)}</span>
+        <span class="bw-tx">↑ ${fmtRate(totalTx)}</span>
+      </div>
+    </div>
+    <div class="kpi-cell kpi-click" onclick="switchTab('settings')" title="${esc(state.tg_error || 'Telegram Sync Settings')}">
+      <span class="kpi-label">Telegram</span>
+      <span class="kpi-tg-badge ${tgCls}"><span class="dot ${state.tg_error ? 'dot-down' : (state.tg_configured ? 'dot-up' : 'dot-warn')}"></span>${tgLbl}</span>
     </div>
   `;
 
@@ -2267,9 +2445,10 @@ function renderDrawerContent(nodeId) {
             <div class="mini-t-row">
               <div class="mini-t-info">
                 <div class="mini-t-top">
-                  <span class="dot ${up ? 'dot-up' : 'dot-down'}"></span>
+                  <span class="dot ${getHealthDotClass(up, t.ping_ms ?? null, t.loss_pct ?? null, Number(t.probes || 0))}"></span>
                   <span>${lbl}</span>
                   <span class="pill pill-proto">${esc(t.mode || 'GRE')}</span>
+                  ${renderPingCompact(up, t.ping_ms ?? null, t.loss_pct ?? null, Number(t.probes || 0))}
                 </div>
                 <div class="mini-t-sub mono">${esc(t.local_in || '-')} &harr; ${esc(t.peer_in || '-')} &bull; ${esc(t.remote || '-')}</div>
               </div>
@@ -2317,14 +2496,13 @@ function renderDrawerContent(nodeId) {
     <div>
       <div class="action-group-title">System &amp; Maintenance</div>
       <div class="action-grid">
+        ${tile('update_script', 'Update Script (Panel)', 'Pull gre-tunnel.sh from panel')}
+        ${tile('update_script_github', 'Update Script (GitHub)', 'Pull latest from GitHub')}
+        ${tile('update_agent', 'Update Agent', 'Pull latest gre-agent.py')}
         ${tile('osupdate', 'OS Update', 'APT upgrade & cleanup')}
         ${tile('cleandisk', 'Clean Disk', 'Vacuum logs & APT cache')}
         ${tile('swap_auto', 'Auto Swap', 'Create 1–2 GB swapfile')}
         ${tile('swap_remove', 'Remove Swap', 'Delete managed swapfile')}
-        ${tile('update_script', 'Update Script', 'Pull latest gre-tunnel.sh')}
-        ${tile('update_agent', 'Update Agent', 'Pull latest gre-agent.py')}
-        ${tile('auto_update_on', 'Auto-Update ON', 'Daily script update timer')}
-        ${tile('auto_update_off', 'Auto-Update OFF', 'Disable daily timer')}
         ${tile('shortcut_install', 'Install "gre" CLI', 'Add global shortcut')}
       </div>
     </div>
@@ -2389,7 +2567,7 @@ function renderTunnels() {
               <th class="sortable ${tunnelSort.key==='route'?'sorted':''}" onclick="toggleTunnelSort('route')">Kharej &rarr; Iran ${sortArrow(tunnelSort,'route')}</th>
               <th class="sortable ${tunnelSort.key==='ping'?'sorted':''}" onclick="toggleTunnelSort('ping')">Ping / Loss ${sortArrow(tunnelSort,'ping')}</th>
               <th class="sortable ${tunnelSort.key==='traffic'?'sorted':''}" onclick="toggleTunnelSort('traffic')">Traffic ${sortArrow(tunnelSort,'traffic')}</th>
-              <th style="text-align:right;">Actions</th>
+              <th style="text-align:right;">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -2419,11 +2597,7 @@ function renderTunnels() {
                   ` : `<span style="color:var(--muted);">-</span>`}
                 </td>
                 <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-                  <div class="btn-row" style="justify-content:flex-end;">
-                    <button class="btn btn-soft btn-xs" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
-                    <button class="btn btn-soft btn-xs" onclick="openPortsModal(${t.id},'iran')">Ports</button>
-                    <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
-                  </div>
+                  <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
                 </td>
               </tr>`;
             }).join('')}
@@ -2478,10 +2652,7 @@ function renderTunnels() {
         ` : ''}
 
         <div class="card-foot" onclick="event.stopPropagation()">
-          <div class="btn-row">
-            <button class="btn btn-soft btn-sm" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
-            <button class="btn btn-soft btn-sm" onclick="openPortsModal(${t.id},'iran')">Ports</button>
-          </div>
+          <span class="mono" style="font-size:0.74rem; color:var(--muted);">${esc(t.inner_a)} &harr; ${esc(t.inner_b)}</span>
           <button class="btn btn-primary btn-sm" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
         </div>
       </div>`;
@@ -2520,7 +2691,7 @@ function renderTunnels() {
               <th>Server</th>
               <th>Ping / Loss</th>
               <th>Traffic</th>
-              <th style="text-align:right;">Actions</th>
+              <th style="text-align:right;">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -2553,11 +2724,7 @@ function renderTunnels() {
                     ${hasStats ? `<span class="bw-rx">↓ ${esc(t.rx_mbps || '0.00')}</span> <span class="bw-tx">↑ ${esc(t.tx_mbps || '0.00')}</span> <span style="color:var(--muted);">Mbps (${formatBytes(totB)})</span>` : '<span style="color:var(--muted);">-</span>'}
                   </td>
                   <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-                    <div class="btn-row" style="justify-content:flex-end;">
-                      <button class="btn btn-soft btn-xs" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
-                      <button class="btn btn-soft btn-xs" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
-                      <button class="btn btn-primary btn-xs" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
-                    </div>
+                    <button class="btn btn-primary btn-xs" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
                   </td>
                 </tr>
               `;
@@ -2610,10 +2777,7 @@ function renderTunnels() {
         </div>
 
         <div class="card-foot" onclick="event.stopPropagation()">
-          <div class="btn-row">
-            <button class="btn btn-soft btn-sm" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
-            <button class="btn btn-soft btn-sm" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
-          </div>
+          <span class="mono" style="font-size:0.74rem; color:var(--muted);">${esc(t.local_in || '-')} &harr; ${esc(t.peer_in || '-')}</span>
           <button class="btn btn-primary btn-sm" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
         </div>
       </div>
@@ -2642,6 +2806,7 @@ function closeTunnelDrawer() {
 function renderTunnelDrawer() {
   if (!activeTunnelDrawer) return;
   const protoOpts = (cur) => state.protocols.map(p => `<option value="${p}" ${p === cur ? 'selected' : ''}>${p.toUpperCase()}</option>`).join('');
+  const renameBtn = document.getElementById('tDrawerRenameBtn');
 
   if (activeTunnelDrawer.type === 'paired') {
     const t = state.tunnels.find(x => x.id === activeTunnelDrawer.id);
@@ -2651,36 +2816,74 @@ function renderTunnelDrawer() {
     document.getElementById('tDrawerProto').textContent = `${t.protocol.toUpperCase()}${t.ipsec_psk ? '+IPSEC' : ''}`;
     document.getElementById('tDrawerProto').className = 'pill pill-proto';
     document.getElementById('tDrawerProfile').textContent = t.profile || 'normal';
-    document.getElementById('tDrawerSub').textContent = `${t.kharej_name || '?'} (${t.inner_a}) ↔ ${t.iran_name || '?'} (${t.inner_b})${tr.hasStats ? ` • Total ${formatBytes(tr.totalBytes)}` : ''}`;
+    document.getElementById('tDrawerSub').textContent = `${t.inner_a} ↔ ${t.inner_b}`;
+    if (renameBtn) {
+      renameBtn.classList.remove('hidden');
+      renameBtn.onclick = () => renameTunnelPrompt(t.id, t.name || '');
+    }
 
     const dhPing = !tr.up ? '<span class="lat-bad">Down</span>'
       : (!tr.probes ? '<span class="lat-muted">Probing…</span>'
       : (tr.pingMs === null ? '<span class="lat-bad">No reply</span>'
       : `<span class="${tr.pingMs < 80 ? 'lat-good' : (tr.pingMs < 160 ? 'lat-warn' : 'lat-bad')}">${tr.pingMs.toFixed(1)} ms</span>`));
-    const dhLoss = !tr.up ? '<span class="lat-bad">-</span>'
-      : (!tr.probes ? '<span class="lat-muted">-</span>'
+    const dhLoss = !tr.up ? '<span class="lat-bad">—</span>'
+      : (!tr.probes ? '<span class="lat-muted">—</span>'
       : `<span class="${(tr.lossPct ?? 100) === 0 ? 'lat-good' : ((tr.lossPct ?? 100) < 20 ? 'lat-warn' : 'lat-bad')}">${tr.lossPct ?? 100}%</span>`);
+    const dhLossSub = tr.probes ? `${tr.probes} probes` : 'waiting';
+
     document.getElementById('tDrawerBody').innerHTML = `
       <div class="drawer-health-grid mono">
-        <div class="dh-item"><span class="dh-k">Live Ping</span><span class="dh-v">${dhPing}</span></div>
-        <div class="dh-item"><span class="dh-k">Packet Loss</span><span class="dh-v">${dhLoss}</span></div>
-        <div class="dh-item"><span class="dh-k">Throughput</span><span class="dh-v" style="font-size:0.77rem;"><span class="bw-rx">↓${tr.rxMbps.toFixed(1)}</span> <span class="bw-tx">↑${tr.txMbps.toFixed(1)}</span></span></div>
+        <div class="dh-item">
+          <span class="dh-k">Live Ping</span>
+          <span class="dh-v">${dhPing}</span>
+          <span class="dh-sub">${tr.up ? 'connected' : 'offline'}</span>
+        </div>
+        <div class="dh-item">
+          <span class="dh-k">Packet Loss</span>
+          <span class="dh-v">${dhLoss}</span>
+          <span class="dh-sub">${dhLossSub}</span>
+        </div>
+        <div class="dh-item">
+          <span class="dh-k">Throughput</span>
+          <span class="dh-v" style="font-size:0.78rem;"><span class="bw-rx">↓${tr.rxMbps.toFixed(1)}</span> <span class="bw-tx">↑${tr.txMbps.toFixed(1)}</span> <span style="font-size:0.66rem; color:var(--muted);">Mbps</span></span>
+          <span class="dh-sub">${tr.hasStats ? `Total ${formatBytes(tr.totalBytes)}` : '—'}</span>
+        </div>
       </div>
+
+      <div class="drawer-ep-row">
+        <button type="button" class="drawer-ep-btn" onclick="closeTunnelDrawer(); openDrawer('${t.kharej_node_id}')" title="Open Kharej server panel">
+          <span class="ep-role">Kharej</span>
+          <span class="ep-name">${esc(t.kharej_name || '?')}</span>
+          <span class="ep-ip mono">${esc(t.kharej_ip)}</span>
+        </button>
+        <div class="route-mid"><div class="route-line" style="width:36px;"></div></div>
+        <button type="button" class="drawer-ep-btn right" onclick="closeTunnelDrawer(); openDrawer('${t.iran_node_id}')" title="Open Iran server panel">
+          <span class="ep-role">Iran</span>
+          <span class="ep-name">${esc(t.iran_name || '?')}</span>
+          <span class="ep-ip mono">${esc(t.iran_ip)}</span>
+        </button>
+      </div>
+
       <div>
-        <div class="action-group-title">Tunnel Control (Both Ends)</div>
+        <div class="action-group-title">Quick Actions</div>
         <div class="action-grid">
-          <button class="action-tile" onclick="tunnelAct(${t.id},'start','Start Both #${t.peer_number}')"><strong>Start Both</strong><span>Bring both ends up</span></button>
-          <button class="action-tile" onclick="tunnelAct(${t.id},'restart','Restart Both #${t.peer_number}')"><strong>Restart Both</strong><span>Reload systemd service</span></button>
-          <button class="action-tile" onclick="tunnelAct(${t.id},'down','Stop Both #${t.peer_number}')"><strong>Stop Both</strong><span>Bring interfaces down</span></button>
+          <button class="action-tile" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')"><strong>Ping Test</strong><span>Verify inner IPv4 reachability</span></button>
           <button class="action-tile" onclick="openPortsModal(${t.id},'iran')"><strong>Port Forwarding</strong><span>Manage Iran &amp; Kharej rules</span></button>
         </div>
       </div>
 
       <div>
-        <div class="action-group-title">Identity &amp; Protocol</div>
-        <div class="btn-row" style="margin-bottom:10px;">
-          <button class="btn btn-sm" onclick="renameTunnelPrompt(${t.id}, '${esc(t.name || '')}')">Rename Tunnel</button>
+        <div class="action-group-title">Control (Both Ends)</div>
+        <div class="ctrl-bar">
+          <button class="ctrl-btn start" onclick="tunnelAct(${t.id},'start','Start Both #${t.peer_number}')">Start</button>
+          <button class="ctrl-btn" onclick="tunnelAct(${t.id},'restart','Restart Both #${t.peer_number}')">Restart</button>
+          <button class="ctrl-btn stop" onclick="tunnelAct(${t.id},'down','Stop Both #${t.peer_number}')">Stop</button>
+          <button class="ctrl-btn" onclick="tunnelAct(${t.id},'upgrade','Reapply Both #${t.peer_number}')">Reapply</button>
         </div>
+      </div>
+
+      <div>
+        <div class="action-group-title">Protocol</div>
         <div class="switch-row">
           <select id="sw-${t.id}">${protoOpts(t.protocol)}</select>
           <button class="btn btn-primary btn-sm" onclick="switchTunnelMode(${t.id})">Switch Both</button>
@@ -2690,19 +2893,16 @@ function renderTunnelDrawer() {
       <div>
         <div class="action-group-title">Diagnostics &amp; Speed</div>
         <div class="action-grid">
-          <button class="action-tile" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')"><strong>Ping Test</strong><span>Verify inner IPv4 reachability</span></button>
           <button class="action-tile" onclick="tunnelAct(${t.id},'speedtest','Speed Test #${t.peer_number}')"><strong>Speed Test</strong><span>Bidirectional iperf3</span></button>
           <button class="action-tile" onclick="tunnelAct(${t.id},'jitter','Jitter Test #${t.peer_number}')"><strong>Jitter &amp; Loss</strong><span>25-packet burst test</span></button>
           <button class="action-tile" onclick="tunnelAct(${t.id},'mtu','MTU Test #${t.peer_number}')"><strong>MTU Probe</strong><span>Verify max packet size</span></button>
-          <button class="action-tile" onclick="tunnelAct(${t.id},'bandwidth','Bandwidth #${t.peer_number}')"><strong>Live Bandwidth</strong><span>3-second RX/TX sample</span></button>
           <button class="action-tile" onclick="tunnelAct(${t.id},'logs','Tunnel Logs #${t.peer_number}')"><strong>Service Logs</strong><span>Recent systemd output</span></button>
-          <button class="action-tile" onclick="tunnelAct(${t.id},'upgrade','Reapply Both #${t.peer_number}')"><strong>Reapply / Upgrade</strong><span>Rebuild saved unit</span></button>
         </div>
       </div>
 
       <div class="danger-zone">
         <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
-        <button class="btn btn-danger btn-sm" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">Delete Tunnel on Both Servers</button>
+        <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">Delete Tunnel on Both Servers</button>
       </div>
     `;
     return;
@@ -2712,7 +2912,7 @@ function renderTunnelDrawer() {
   const n = state.nodes.find(x => x.id === activeTunnelDrawer.nodeId);
   const t = n ? (n.tunnels || []).find(x => String(x.num) === activeTunnelDrawer.num) : null;
   if (!n || !t) { closeTunnelDrawer(); return; }
-  const up = t.state === 'Connected';
+  const up = !!(n.status === 'online' && t.state === 'Connected');
   const numVal = String(t.num);
   const label = t.name ? `${t.name} (${t.dev})` : (t.dev || ('#' + numVal));
   const modeKeyMap = { 'GRE':'gre','GRETAP':'gretap','GRE-TAP':'gretap','XGRE':'xgre','IPIP':'ipip','SIT':'sit','ISATAP':'isatap','ERSPAN':'erspan','VXLAN':'vxlan','GENEVE':'geneve','FOU-GRE':'fou-gre','GUE-IPIP':'gue-ipip','L2TP':'l2tp' };
@@ -2723,21 +2923,63 @@ function renderTunnelDrawer() {
   document.getElementById('tDrawerProto').textContent = t.mode || 'GRE';
   document.getElementById('tDrawerProto').className = 'pill pill-proto';
   document.getElementById('tDrawerProfile').textContent = up ? 'Connected' : 'Down';
-  document.getElementById('tDrawerSub').textContent = `On ${n.name} • ${t.local_in || '-'} ↔ ${t.peer_in || '-'} (${t.remote || '-'})`;
+  document.getElementById('tDrawerSub').textContent = `On ${n.name} • ${t.local_in || '-'} ↔ ${t.peer_in || '-'}`;
+  if (renameBtn) renameBtn.classList.add('hidden');
+
+  const pMs = (t.ping_ms !== null && t.ping_ms !== undefined) ? Number(t.ping_ms) : null;
+  const lPct = (t.loss_pct !== null && t.loss_pct !== undefined) ? Number(t.loss_pct) : null;
+  const prb = Number(t.probes || 0);
+  const rxM = parseFloat(t.rx_mbps || '0') || 0;
+  const txM = parseFloat(t.tx_mbps || '0') || 0;
+  const totB = Number(t.rx_bytes || 0) + Number(t.tx_bytes || 0);
+  const hasStats = ('rx_bytes' in t) || ('rx_mbps' in t);
+
+  const dhPing = !up ? '<span class="lat-bad">Down</span>'
+    : (!prb ? '<span class="lat-muted">Probing…</span>'
+    : (pMs === null ? '<span class="lat-bad">No reply</span>'
+    : `<span class="${pMs < 80 ? 'lat-good' : (pMs < 160 ? 'lat-warn' : 'lat-bad')}">${pMs.toFixed(1)} ms</span>`));
+  const dhLoss = !up ? '<span class="lat-bad">—</span>'
+    : (!prb ? '<span class="lat-muted">—</span>'
+    : `<span class="${(lPct ?? 100) === 0 ? 'lat-good' : ((lPct ?? 100) < 20 ? 'lat-warn' : 'lat-bad')}">${lPct ?? 100}%</span>`);
 
   document.getElementById('tDrawerBody').innerHTML = `
+    <div class="drawer-health-grid mono">
+      <div class="dh-item">
+        <span class="dh-k">Live Ping</span>
+        <span class="dh-v">${dhPing}</span>
+        <span class="dh-sub">${up ? 'connected' : 'offline'}</span>
+      </div>
+      <div class="dh-item">
+        <span class="dh-k">Packet Loss</span>
+        <span class="dh-v">${dhLoss}</span>
+        <span class="dh-sub">${prb ? `${prb} probes` : 'waiting'}</span>
+      </div>
+      <div class="dh-item">
+        <span class="dh-k">Throughput</span>
+        <span class="dh-v" style="font-size:0.78rem;"><span class="bw-rx">↓${rxM.toFixed(1)}</span> <span class="bw-tx">↑${txM.toFixed(1)}</span> <span style="font-size:0.66rem; color:var(--muted);">Mbps</span></span>
+        <span class="dh-sub">${hasStats ? `Total ${formatBytes(totB)}` : '—'}</span>
+      </div>
+    </div>
+
     <div>
-      <div class="action-group-title">Tunnel Control (${esc(n.name)})</div>
+      <div class="action-group-title">Quick Actions</div>
       <div class="action-grid">
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','${up ? 'down' : 'start'}','${up ? 'Stop' : 'Start'} ${esc(label)}')"><strong>${up ? 'Stop Tunnel' : 'Start Tunnel'}</strong><span>${up ? 'Bring interface down' : 'Bring interface up'}</span></button>
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${esc(label)}')"><strong>Restart</strong><span>Reload tunnel service</span></button>
         <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${esc(label)}')"><strong>Ping Test</strong><span>Check peer reachability</span></button>
         <button class="action-tile" onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')"><strong>Port Forwarding</strong><span>Manage nftables rules</span></button>
       </div>
     </div>
 
     <div>
-      <div class="action-group-title">Switch Protocol</div>
+      <div class="action-group-title">Control (${esc(n.name)})</div>
+      <div class="ctrl-bar c3">
+        <button class="ctrl-btn start" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','start','Start ${esc(label)}')">Start</button>
+        <button class="ctrl-btn" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${esc(label)}')">Restart</button>
+        <button class="ctrl-btn stop" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','down','Stop ${esc(label)}')">Stop</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Protocol</div>
       <div class="switch-row">
         <select id="${swId}">${protoOpts(curMode)}</select>
         <button class="btn btn-primary btn-sm" onclick="switchNodeTunnelMode('${n.id}','${esc(numVal)}','${swId}','${esc(label)}')">Switch Mode</button>
@@ -2747,16 +2989,16 @@ function renderTunnelDrawer() {
     <div>
       <div class="action-group-title">Diagnostics</div>
       <div class="action-grid">
+        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','speedtest','Speed Test ${esc(label)}')"><strong>Speed Test</strong><span>Bidirectional iperf3</span></button>
         <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','jitter','Jitter ${esc(label)}')"><strong>Jitter &amp; Loss</strong><span>25-packet burst test</span></button>
         <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','mtu','MTU Test ${esc(label)}')"><strong>MTU Probe</strong><span>Check max packet size</span></button>
-        <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','bandwidth','Bandwidth ${esc(label)}')"><strong>Live Bandwidth</strong><span>3-second RX/TX sample</span></button>
         <button class="action-tile" onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','logs','Logs ${esc(label)}')"><strong>Service Logs</strong><span>Recent systemd output</span></button>
       </div>
     </div>
 
     <div class="danger-zone">
       <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
-      <button class="btn btn-danger btn-sm" onclick="closeTunnelDrawer(); deleteNodeTunnel('${n.id}','${esc(n.name)}','${esc(numVal)}','${esc(label)}')">Delete Tunnel from ${esc(n.name)}</button>
+      <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteNodeTunnel('${n.id}','${esc(n.name)}','${esc(numVal)}','${esc(label)}')">Delete Tunnel from ${esc(n.name)}</button>
     </div>
   `;
 }
@@ -3112,10 +3354,27 @@ function applyPortPreset(ports, proto) {
 function parsePortRules(raw) {
   const rules = [];
   const seen = new Set();
-  for (const line of String(raw || '').split(/\r?\n/)) {
+  const clean = String(raw || '').replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+  for (const line of clean.split(/\r?\n/)) {
     const l = line.trim();
-    if (!l || l.startsWith('#') || /no port|none|empty/i.test(l)) continue;
-    let m = l.match(/\b(tcp|udp|both)\b[^\d]*(\d{1,5}(?:-\d{1,5})?(?:,\s*\d{1,5})*)\s*(?:->|dnat\s+to|to)\s*([^\s,;]+)/i);
+    if (!l || l.startsWith('#') || /^port forwarding/i.test(l) || /no saved rules|no port|none|empty/i.test(l)) continue;
+
+    // Format from gre-tunnel.sh ports_list():
+    //   1  TCP  94.183.154.229:443     10.200.0.1:443        Active
+    let m = l.match(/^\d+\s+(tcp|udp|both)\s+([^\s:]+):(\d{1,5}(?:-\d{1,5})?)\s+([^\s]+)\s+(.+)$/i);
+    if (m) {
+      const proto = m[1].toLowerCase();
+      const listenIp = m[2];
+      const ports = m[3];
+      const target = m[4];
+      const status = m[5].trim();
+      const key = `${proto}|${listenIp}|${ports}|${target}`;
+      if (!seen.has(key)) { seen.add(key); rules.push({ proto, listenIp, ports, target, status }); }
+      continue;
+    }
+
+    // Fallback: arrow / nftables formats
+    m = l.match(/\b(tcp|udp|both)\b[^\d]*(\d{1,5}(?:-\d{1,5})?(?:,\s*\d{1,5})*)\s*(?:->|dnat\s+to|to)\s*([^\s,;]+)/i);
     if (!m) {
       const m2 = l.match(/\b(tcp|udp)\b.*?\bdport\s+\{?\s*([\d,\s-]+?)\s*\}?\s+dnat\s+to\s+([^\s;]+)/i);
       if (m2) m = m2;
@@ -3124,8 +3383,8 @@ function parsePortRules(raw) {
       const proto = m[1].toLowerCase();
       const ports = m[2].replace(/\s+/g, '');
       const target = m[3];
-      const key = `${proto}|${ports}|${target}`;
-      if (!seen.has(key)) { seen.add(key); rules.push({ proto, ports, target }); }
+      const key = `${proto}||${ports}|${target}`;
+      if (!seen.has(key)) { seen.add(key); rules.push({ proto, listenIp: '', ports, target, status: 'Active' }); }
     }
   }
   return rules;
@@ -3135,7 +3394,7 @@ function renderPortsTable(raw) {
   const wrap = document.getElementById('portsTableWrap');
   const rules = parsePortRules(raw);
   if (!rules.length) {
-    const emptyMsg = !raw || /no port|none|0 rules/i.test(raw)
+    const emptyMsg = !raw || /no saved rules|no port|none|0 rules/i.test(raw)
       ? 'No active port forwarding rules.'
       : 'Could not parse structured rows — click <b>Raw output</b> above to view.';
     wrap.innerHTML = `<div style="padding:12px; color:var(--muted); font-size:0.8rem;">${emptyMsg}</div>`;
@@ -3143,31 +3402,36 @@ function renderPortsTable(raw) {
   }
   wrap.innerHTML = `
     <table>
-      <thead><tr><th>Proto</th><th>Port(s)</th><th>Target</th><th style="text-align:right;"></th></tr></thead>
+      <thead><tr><th>Proto</th><th>Listen</th><th>Target</th><th>Status</th><th style="text-align:right;"></th></tr></thead>
       <tbody>
-        ${rules.map(r => `
+        ${rules.map(r => {
+          const stLow = (r.status || '').toLowerCase();
+          const stCls = stLow === 'active' ? 'pill-online' : (stLow === 'paused' ? 'pill-neutral' : 'pill-offline');
+          const listenDisp = r.listenIp ? `${r.listenIp}:${r.ports}` : r.ports;
+          return `
           <tr>
             <td><span class="pill pill-proto">${esc(r.proto.toUpperCase())}</span></td>
-            <td class="mono">${esc(r.ports)}</td>
+            <td class="mono">${esc(listenDisp)}</td>
             <td class="mono" style="color:var(--accent);">${esc(r.target)}</td>
+            <td><span class="pill ${stCls}">${esc(r.status || 'Active')}</span></td>
             <td style="text-align:right;">
-              <button type="button" class="btn btn-danger btn-xs" onclick="removeParsedPortRule('${esc(r.proto)}','${esc(r.ports)}')">Remove</button>
+              <button type="button" class="btn btn-danger btn-xs" onclick="removeParsedPortRule('${esc(r.proto)}','${esc(r.ports)}','${esc(r.listenIp || '')}')">Remove</button>
             </td>
-          </tr>
-        `).join('')}
+          </tr>`;
+        }).join('')}
       </tbody>
     </table>
   `;
 }
 
-async function removeParsedPortRule(proto, ports) {
+async function removeParsedPortRule(proto, ports, listenIp = '') {
   document.getElementById('pfProto').value = proto === 'tcp' || proto === 'udp' ? proto : 'both';
   document.getElementById('pfPorts').value = ports;
   document.getElementById('pfPeerPort').value = '';
-  await submitPortRule('remove');
+  await submitPortRule('remove', listenIp);
 }
 
-async function submitPortRule(op) {
+async function submitPortRule(op, overrideListenIp = '') {
   const ports = document.getElementById('pfPorts').value.trim();
   const peerPort = document.getElementById('pfPeerPort').value.trim();
   if (!ports) { toast('Enter port(s)'); return; }
@@ -3187,7 +3451,7 @@ async function submitPortRule(op) {
       body: JSON.stringify({
         peer_number: String(pn),
         proto: document.getElementById('pfProto').value,
-        listen_ip,
+        listen_ip: overrideListenIp || listen_ip,
         ports,
         peer_port: op === 'add' ? peerPort : '',
       }),
