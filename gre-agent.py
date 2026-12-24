@@ -524,6 +524,161 @@ def update_agent_from_panel() -> Tuple[bool, str]:
         return False, f"Agent update failed: {e}"
 
 
+def start_speed_listener(pn: str) -> Tuple[bool, str]:
+    """Ensure iperf3 is installed and a non-blocking speed listener is running on port 5202."""
+    tunnels = list_tunnels()
+    t = next((x for x in tunnels if str(x.get("num")) == str(pn)), None)
+    if not t:
+        return False, f"Tunnel #{pn} not found on this server."
+    if t.get("state") != "Connected" or not t.get("local_in"):
+        return False, f"Tunnel #{pn} is not connected."
+
+    dev = t["dev"]
+    local_ip = t["local_in"]
+    svc = "gre-speed-tunnel.service" if pn == "legacy" else f"gre-speed-iran{pn}.service"
+
+    # Ensure iperf3 is available
+    if not shutil.which("iperf3"):
+        if not shutil.which("apt-get"):
+            return False, "iperf3 is not installed and apt-get is unavailable."
+        res = subprocess.run(
+            ["bash", "-c", "DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iperf3"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if res.returncode != 0 or not shutil.which("iperf3"):
+            err = (res.stderr or res.stdout or "apt-get install iperf3 failed").strip()
+            return False, f"Could not install iperf3: {err[:200]}"
+
+    # If the managed systemd speed listener service is already active, we are ready
+    chk = subprocess.run(
+        ["systemctl", "is-active", "--quiet", svc],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if chk.returncode == 0:
+        return True, f"Automatic speed listener is active on {local_ip}:5202."
+
+    # Check if iperf3 is already listening on local_ip:5202
+    try:
+        ss_out = subprocess.check_output(["ss", "-H", "-lnt", "sport = :5202"], text=True, timeout=3)
+        if local_ip in ss_out or "0.0.0.0:5202" in ss_out or "*:5202" in ss_out:
+            return True, f"Speed listener already running on {local_ip}:5202."
+    except Exception:
+        pass
+
+    # Launch detached iperf3 server for 90s (handles both DL and UL runs without blocking RPC)
+    cmd = ["timeout", "-k", "2", "90", "iperf3", "-s", "-B", local_ip, "-p", "5202"]
+    try:
+        help_out = subprocess.run(["iperf3", "--help"], capture_output=True, text=True, timeout=5)
+        if "--bind-dev" in (help_out.stdout or "") + (help_out.stderr or ""):
+            cmd += ["--bind-dev", dev]
+    except Exception:
+        pass
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        time.sleep(0.4)
+        if proc.poll() is not None:
+            return False, f"iperf3 listener exited immediately (code {proc.returncode})."
+        return True, f"Speed listener started on {local_ip}:5202 (90s window)."
+    except Exception as e:
+        return False, f"Failed to start iperf3 listener: {e}"
+
+
+def _parse_iperf_mbps(out: str) -> str:
+    sum_val = ""
+    last_val = ""
+    for line in (out or "").splitlines():
+        if "receiver" in line:
+            parts = line.split()
+            if len(parts) >= 3:
+                val = parts[-3]
+                if "[SUM]" in line:
+                    sum_val = val
+                last_val = val
+    return sum_val or last_val or "?"
+
+
+def run_speed_test(pn: str) -> Tuple[bool, str]:
+    """Run a fast, bounded bidirectional iperf3 test over the tunnel (no hanging)."""
+    tunnels = list_tunnels()
+    t = next((x for x in tunnels if str(x.get("num")) == str(pn)), None)
+    if not t:
+        return False, f"Tunnel #{pn} not found on this server."
+    if t.get("state") != "Connected" or not t.get("local_in") or not t.get("peer_in"):
+        return False, f"Tunnel #{pn} is not connected."
+
+    dev = t["dev"]
+    local_ip = t["local_in"]
+    peer_ip = t["peer_in"]
+
+    if not shutil.which("iperf3"):
+        if not shutil.which("apt-get"):
+            return False, "iperf3 is not installed on this server."
+        try:
+            res = subprocess.run(
+                ["bash", "-c", "DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iperf3"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=35,
+            )
+            if res.returncode != 0 or not shutil.which("iperf3"):
+                return False, f"Could not install iperf3: {(res.stderr or res.stdout).strip()[:200]}"
+        except subprocess.TimeoutExpired:
+            return False, "Timed out installing iperf3 on this server."
+
+    bind_args: List[str] = []
+    omit_args: List[str] = []
+    try:
+        hp = subprocess.run(["iperf3", "--help"], capture_output=True, text=True, timeout=5)
+        htxt = (hp.stdout or "") + (hp.stderr or "")
+        if "--bind-dev" in htxt:
+            bind_args = ["--bind-dev", dev]
+        if "--omit" in htxt or "-O," in htxt:
+            omit_args = ["-O", "1"]
+    except Exception:
+        pass
+
+    base_cmd = ["iperf3", "-c", peer_ip, "-B", local_ip] + bind_args + [
+        "-p", "5202", "--connect-timeout", "3000", "-P", "8",
+    ] + omit_args + ["-t", "5", "-f", "m"]
+
+    try:
+        dl = subprocess.run(base_cmd + ["-R"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return False, f"Download test timed out connecting to {peer_ip}:5202."
+    if dl.returncode != 0:
+        err = (dl.stderr or dl.stdout or "iperf3 failed").strip()
+        return False, f"Download test failed ({peer_ip}:5202):\n{err[:500]}"
+    dl_mbps = _parse_iperf_mbps(dl.stdout)
+
+    try:
+        ul = subprocess.run(base_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return False, f"Download: {dl_mbps} Mbits/sec\nUpload test timed out."
+    if ul.returncode != 0:
+        err = (ul.stderr or ul.stdout or "iperf3 failed").strip()
+        return False, f"Download: {dl_mbps} Mbits/sec\nUpload test failed:\n{err[:500]}"
+    ul_mbps = _parse_iperf_mbps(ul.stdout)
+
+    return True, (
+        f"Speed Test | {local_ip} <-> {peer_ip} (8 streams, 5s each)\n"
+        f"  Download : {dl_mbps} Mbits/sec\n"
+        f"  Upload   : {ul_mbps} Mbits/sec"
+    )
+
+
 def run_gre_cmd(args: List[str], timeout: int = 60) -> Tuple[bool, str]:
     script = GRE_SCRIPT if Path(GRE_SCRIPT).is_file() else "/root/gre-tunnel.sh"
     try:
@@ -600,10 +755,15 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
     elif action == "tunnel_action":
         pn = str(params.get("peer_number", "1"))
         act = str(params.get("action", "status"))
-        prefix = [] if pn == "legacy" else ["--peer", pn]
-        args = prefix + ([act, "bidir"] if act == "speed-test" else [act])
-        tmo = 95 if act == "speed-test" else 50
-        ok, out = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, args, tmo)
+        if act == "speed-listen":
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, start_speed_listener, pn)
+        elif act == "speed-test":
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_speed_test, pn)
+        else:
+            prefix = [] if pn == "legacy" else ["--peer", pn]
+            args = prefix + ([act, "bidir"] if act == "speed-test" else [act])
+            tmo = 120 if act == "speed-test" else 50
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_gre_cmd, args, tmo)
     elif action == "switch_mode":
         pn = str(params.get("peer_number", "1"))
         mode = str(params.get("mode", "gre"))
@@ -823,6 +983,23 @@ async def agent_main() -> None:
                         await ws.ping()
                     await asyncio.sleep(5)
 
+            async def _run_and_reply(rpc_msg: Dict[str, Any]) -> None:
+                try:
+                    resp = await handle_rpc(rpc_msg)
+                    if not ws.closed:
+                        await ws.send(json.dumps(resp))
+                except Exception as exc:
+                    if not ws.closed:
+                        try:
+                            await ws.send(json.dumps({
+                                "type": "rpc_result",
+                                "id": rpc_msg.get("id", ""),
+                                "ok": False,
+                                "output": f"RPC error: {exc}",
+                            }))
+                        except Exception:
+                            pass
+
             async def receiver() -> None:
                 while not ws.closed:
                     raw = await ws.recv()
@@ -830,8 +1007,7 @@ async def agent_main() -> None:
                         break
                     msg = json.loads(raw)
                     if msg.get("type") == "rpc":
-                        resp = await handle_rpc(msg)
-                        await ws.send(json.dumps(resp))
+                        asyncio.create_task(_run_and_reply(msg))
 
             async def prober() -> None:
                 while not ws.closed:
