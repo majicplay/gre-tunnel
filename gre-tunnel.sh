@@ -7632,33 +7632,70 @@ doctor() {
 }
 
 update_script() (
-    local current download='' backup='' ref_data commit url downloaded=false
+    local current download='' backup='' ref_data commit url downloaded=false src='' ui_selected_key=''
     local ref_url="https://api.github.com/repos/majicplay/gre-tunnel/git/ref/heads/main?update=$(date +%s)-$RANDOM"
     (( EUID == 0 )) || die 'Run the dashboard with sudo to update the script.'
     command -v curl >/dev/null || die 'Install curl to download script updates.'
     current=$(realpath -e -- "${BASH_SOURCE[0]}") || die 'Save gre-tunnel.sh as a local file before updating it.'
     [[ -f $current && -r $current ]] || die 'Run the update from your saved script file.'
+
+    while (( $# > 0 )); do
+        case ${1,,} in
+            --source) src=${2,,}; shift 2 ;;
+            panel|github) src=${1,,}; shift ;;
+            *) shift ;;
+        esac
+    done
+
+    if [[ -z $src && -t 0 ]]; then
+        local clean_p="${panel_url%/}"
+        if ! ui_menu_select 'Download gre-tunnel.sh update from:'             "1:Panel (${clean_p:-not set})"             '2:GitHub (majicplay/gre-tunnel)'             '0:Back'; then
+            return 0
+        fi
+        case $ui_selected_key in
+            1) src=panel ;;
+            2) src=github ;;
+            0|'') return 0 ;;
+            *) die 'Choose 1 (Panel) or 2 (GitHub).' ;;
+        esac
+    fi
+
     lock_changes /run/gre-tunnel-update.lock || die 'Could not lock the script update.'
     trap 'rm -f -- "$download" "$backup"' EXIT
     download=$(mktemp -- "$current.update.XXXXXX") || die 'Could not stage the download.'
-    if [[ -n ${panel_url:-} && $(panel_mode_get) != disabled ]]; then
+
+    if [[ $src == panel ]]; then
+        [[ -n ${panel_url:-} ]] || die 'Panel URL is not configured.'
         local clean_panel="${panel_url%/}"
         printf 'Downloading gre-tunnel.sh from panel (%s)...\n' "$clean_panel"
-        if curl -4 --fail --silent --show-error --header 'Cache-Control: no-cache' \
-            --connect-timeout 6 --max-time 25 --output "$download" "$clean_panel/dl/gre-tunnel.sh" 2>/dev/null &&
-            [[ -s $download ]]; then
-            downloaded=true
-        fi
-    fi
-    if [[ $downloaded == false ]]; then
-        printf 'Downloading gre-tunnel.sh from majicplay/gre-tunnel...\n'
-        ref_data=$(curl --fail --silent --show-error --proto '=https' --header 'Cache-Control: no-cache' \
-            --connect-timeout 10 --max-time 15 "$ref_url") || die 'Could not look up the latest GitHub commit.'
+        curl -4 --fail --silent --show-error --header 'Cache-Control: no-cache'             --connect-timeout 6 --max-time 25 --output "$download" "$clean_panel/dl/gre-tunnel.sh" &&
+            [[ -s $download ]] || die "Could not download gre-tunnel.sh from panel ($clean_panel)."
+        downloaded=true
+    elif [[ $src == github ]]; then
+        printf 'Downloading gre-tunnel.sh from GitHub (majicplay/gre-tunnel)...\n'
+        ref_data=$(curl --fail --silent --show-error --proto '=https' --header 'Cache-Control: no-cache'             --connect-timeout 10 --max-time 15 "$ref_url") || die 'Could not look up the latest GitHub commit.'
         commit=$(sed -nE 's/^[[:blank:]]*"sha"[[:blank:]]*:[[:blank:]]*"([a-f0-9]{40})",?[[:space:]]*$/\1/p' <<< "$ref_data")
         [[ $commit =~ ^[a-f0-9]{40}$ ]] || die 'GitHub did not return a valid commit ID.'
         url=https://raw.githubusercontent.com/majicplay/gre-tunnel/$commit/gre-tunnel.sh
-        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --header 'Cache-Control: no-cache' \
-            --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --header 'Cache-Control: no-cache'             --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download from GitHub failed. Try again later.'
+        downloaded=true
+    else
+        if [[ -n ${panel_url:-} && $(panel_mode_get) != disabled ]]; then
+            local clean_panel="${panel_url%/}"
+            printf 'Downloading gre-tunnel.sh from panel (%s)...\n' "$clean_panel"
+            if curl -4 --fail --silent --show-error --header 'Cache-Control: no-cache'                 --connect-timeout 6 --max-time 25 --output "$download" "$clean_panel/dl/gre-tunnel.sh" 2>/dev/null &&
+                [[ -s $download ]]; then
+                downloaded=true
+            fi
+        fi
+        if [[ $downloaded == false ]]; then
+            printf 'Downloading gre-tunnel.sh from majicplay/gre-tunnel...\n'
+            ref_data=$(curl --fail --silent --show-error --proto '=https' --header 'Cache-Control: no-cache'                 --connect-timeout 10 --max-time 15 "$ref_url") || die 'Could not look up the latest GitHub commit.'
+            commit=$(sed -nE 's/^[[:blank:]]*"sha"[[:blank:]]*:[[:blank:]]*"([a-f0-9]{40})",?[[:space:]]*$/\1/p' <<< "$ref_data")
+            [[ $commit =~ ^[a-f0-9]{40}$ ]] || die 'GitHub did not return a valid commit ID.'
+            url=https://raw.githubusercontent.com/majicplay/gre-tunnel/$commit/gre-tunnel.sh
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --header 'Cache-Control: no-cache'                 --connect-timeout 10 --max-time 60 --output "$download" "$url" || die 'Download failed. Try again later.'
+        fi
     fi
     if ! grep -Fxq '#!/usr/bin/env bash' "$download" || ! grep -Fxq 'owner=gre-tunnel.sh' "$download" ||
        ! grep -Eq '^menu[[:blank:]]*\([[:blank:]]*\)[[:blank:]]*[{(]' "$download"; then
@@ -8510,7 +8547,7 @@ dashboard_menu() (
             7) choice=optimize-server ;;
             8) choice=bench-protocols ;;
             m)
-                if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '10:Benchmark all protocols'                     '11:Doctor (full diagnostics)'                     '12:Send Telegram checkup now'                     '13:Connect to Web UI panel'                     '0:Back'; then
+                if ! ui_menu_select 'More actions'                     '1:Bandwidth'                     '2:IP forwarding'                     '3:DNS settings'                     '4:IPv6 on/off'                     '5:Disk & log cleaner'                     '6:Benchmark (Bench.sh)'                     '7:Cloudflare WARP (warp-yg)'                     '8:LightKnightBBR'                     '9:Media IP Check'                     '10:Benchmark all protocols'                     '11:Connect to Web UI panel'                     '0:Back'; then
                     continue
                 fi
                 choice=$ui_selected_key
@@ -8525,9 +8562,7 @@ dashboard_menu() (
                     8) choice=lightknight-bbr ;;
                     9) choice=media-ip-check ;;
                     10) choice=bench-protocols ;;
-                    11) choice=doctor ;;
-                    12) choice=telegram-report ;;
-                    13) choice=connect-panel ;;
+                    11) choice=connect-panel ;;
                     0|'') continue ;;
                     *) notice='Choose an option from More actions.'; continue ;;
                 esac
@@ -8739,7 +8774,7 @@ case ${1-} in
     benchmark|cf-warp|media-ip-check) run_server_tool "$1" ;;
     update-server) update_server ;;
     optimize-server) optimize_server ;;
-    update-script) update_script ;;
+    update-script) shift; update_script "$@" ;;
     auto-update) shift; auto_update_command "$@" ;;
     auto-update-menu) auto_update_menu ;;
     shortcut) shift; shortcut_command "$@" ;;
