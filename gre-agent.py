@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import py_compile
+import re
 import secrets
+from collections import deque
 import shutil
 import socket
 import ssl
@@ -41,6 +43,77 @@ MODE_LABELS = {
 }
 
 _prev_tunnel_net: Dict[str, Tuple[int, int, float]] = {}
+_ping_history: Dict[str, deque] = {}
+_ping_latest: Dict[str, Dict[str, Any]] = {}
+_RTT_RE = re.compile(r"=\s*[0-9.]+/([0-9.]+)/|time=([0-9.]+)\s*ms")
+
+
+async def _probe_single_tunnel(dev: str, peer_in: str) -> None:
+    rtt: Optional[float] = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ping", "-4", "-n", "-q", "-c", "1", "-W", "1", "-I", dev, peer_in,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            stdout_b, _ = await asyncio.wait_for(proc.communicate(), timeout=2.5)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            stdout_b = b""
+        if proc.returncode == 0 and stdout_b:
+            m = _RTT_RE.search(stdout_b.decode("utf-8", errors="ignore"))
+            if m:
+                val = m.group(1) or m.group(2)
+                if val:
+                    rtt = round(float(val), 1)
+    except Exception:
+        rtt = None
+
+    hist = _ping_history.get(dev)
+    if hist is None:
+        hist = deque(maxlen=12)
+        _ping_history[dev] = hist
+    hist.append(rtt)
+
+    total = len(hist)
+    ok_vals = [v for v in hist if v is not None]
+    missed = total - len(ok_vals)
+    loss_pct = int(round((missed * 100.0) / total)) if total > 0 else 100
+    recent = list(hist)[-3:]
+    recent_ok = [v for v in recent if v is not None]
+    if rtt is not None:
+        cur_ms: Optional[float] = rtt
+    elif recent_ok:
+        cur_ms = round(sum(recent_ok) / len(recent_ok), 1)
+    else:
+        cur_ms = None
+    _ping_latest[dev] = {
+        "ping_ms": cur_ms,
+        "loss_pct": loss_pct,
+        "probes": total,
+    }
+
+
+async def probe_connected_tunnels() -> None:
+    tunnels = list_tunnels()
+    active_devs = set()
+    tasks = []
+    for t in tunnels:
+        dev = t["dev"]
+        if t.get("state") == "Connected" and t.get("peer_in"):
+            active_devs.add(dev)
+            tasks.append(_probe_single_tunnel(dev, t["peer_in"]))
+    for stale in list(_ping_history.keys()):
+        if stale not in active_devs:
+            _ping_history.pop(stale, None)
+            _ping_latest.pop(stale, None)
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def load_conf() -> Dict[str, Any]:
@@ -277,6 +350,7 @@ def list_tunnels() -> List[Dict[str, Any]]:
             except Exception:
                 pass
         rx_b, tx_b, rx_m, tx_m = read_iface_stats(dev)
+        pinfo = _ping_latest.get(dev) or {}
         out.append({
             "num": num,
             "dev": dev,
@@ -290,6 +364,9 @@ def list_tunnels() -> List[Dict[str, Any]]:
             "tx_bytes": tx_b,
             "rx_mbps": rx_m,
             "tx_mbps": tx_m,
+            "ping_ms": pinfo.get("ping_ms"),
+            "loss_pct": pinfo.get("loss_pct"),
+            "probes": pinfo.get("probes", 0),
         })
     return out
 
@@ -756,7 +833,15 @@ async def agent_main() -> None:
                         resp = await handle_rpc(msg)
                         await ws.send(json.dumps(resp))
 
-            tasks = [asyncio.create_task(sender()), asyncio.create_task(receiver())]
+            async def prober() -> None:
+                while not ws.closed:
+                    try:
+                        await probe_connected_tunnels()
+                    except Exception:
+                        pass
+                    await asyncio.sleep(8)
+
+            tasks = [asyncio.create_task(sender()), asyncio.create_task(receiver()), asyncio.create_task(prober())]
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for t in pending:
                 t.cancel()
