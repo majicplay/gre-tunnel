@@ -7440,6 +7440,7 @@ install_monitoring_services() (
        managed_file "$unit_dir/$report_timer" && systemctl is-active --quiet "$report_timer" 2>/dev/null &&
        managed_file "$unit_dir/$tgbot_unit" &&
        { systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null || systemctl is-active --quiet gre-panel.service 2>/dev/null || systemctl is-active --quiet "$tgbot_unit" 2>/dev/null; }; then
+        sync_panel_agent || true
         return 0
     fi
 
@@ -7542,6 +7543,7 @@ EOF
             systemctl restart "$tgbot_unit" >/dev/null 2>&1 || true
         fi || die 'Could not activate monitoring services.'
 
+    sync_panel_agent || true
     if [[ ${1-} != quiet ]]; then
         printf 'Monitoring active: Watchdog (60s), 6-hour Tehran Telegram checkup (00:00/06:00/12:00/18:00 IRST), and Telegram /status bot.\n'
     fi
@@ -8015,6 +8017,58 @@ prompt_panel_startup() {
     done
 }
 
+sync_panel_agent() {
+    (( EUID == 0 )) || return 0
+    local clean_url="${panel_url%/}" agent_file=/opt/gre-agent/gre-agent.py tmp_ag='' cur_sh=''
+    [[ -n $clean_url ]] || return 0
+
+    # Keep /root/gre-tunnel.sh in sync with the running script if present
+    cur_sh=$(realpath -e -- "${BASH_SOURCE[0]}" 2>/dev/null || true)
+    if [[ -n $cur_sh && -f /root/gre-tunnel.sh && ! -L /root/gre-tunnel.sh ]]; then
+        local root_real
+        root_real=$(realpath -e -- /root/gre-tunnel.sh 2>/dev/null || true)
+        if [[ $root_real != "$cur_sh" ]] && ! cmp -s -- "$cur_sh" /root/gre-tunnel.sh; then
+            local tmp_r=''
+            tmp_r=$(mktemp -- /root/gre-tunnel.sh.sync.XXXXXX 2>/dev/null) || tmp_r=''
+            if [[ -n $tmp_r ]]; then
+                if cp -p -- "$cur_sh" "$tmp_r" 2>/dev/null && mv -fT -- "$tmp_r" /root/gre-tunnel.sh 2>/dev/null; then
+                    :
+                else
+                    rm -f -- "$tmp_r" 2>/dev/null || true
+                fi
+            fi
+        fi
+    fi
+
+    [[ -f $agent_file ]] || return 0
+    command -v curl >/dev/null 2>&1 || return 0
+    command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null || return 0
+
+    tmp_ag=$(mktemp -- /tmp/gre-agent.py.update.XXXXXX 2>/dev/null) || return 0
+    if curl -4 --fail --silent --header 'Cache-Control: no-cache'         --connect-timeout 6 --max-time 20 --output "$tmp_ag" "$clean_url/dl/gre-agent.py" 2>/dev/null &&
+       [[ -s $tmp_ag ]] && grep -q 'def agent_main' "$tmp_ag"; then
+        if ! cmp -s -- "$agent_file" "$tmp_ag"; then
+            local py_ok=true
+            if command -v python3 >/dev/null 2>&1; then
+                python3 -m py_compile "$tmp_ag" >/dev/null 2>&1 || py_ok=false
+            fi
+            if [[ $py_ok == true ]]; then
+                chmod 0755 "$tmp_ag" 2>/dev/null || true
+                if mv -fT -- "$tmp_ag" "$agent_file" 2>/dev/null; then
+                    tmp_ag=''
+                    if command -v systemd-run >/dev/null 2>&1; then
+                        systemd-run --quiet --no-block --on-active=2s --unit="gre-agent-reload-$$-$RANDOM"                             /bin/systemctl restart "$panel_agent_unit" >/dev/null 2>&1 || true
+                    else
+                        setsid -f /bin/bash -c "sleep 2 && systemctl restart $panel_agent_unit" </dev/null >/dev/null 2>&1 || true
+                    fi
+                fi
+            fi
+        fi
+    fi
+    [[ -n $tmp_ag ]] && rm -f -- "$tmp_ag" 2>/dev/null || true
+    return 0
+}
+
 auto_connect_panel() {
     (( EUID == 0 )) || return 0
     [[ -n ${panel_url:-} && -n ${panel_join_token:-} ]] || return 0
@@ -8041,6 +8095,7 @@ auto_connect_panel() {
        grep -Fq "\"panel_url\": \"$clean_url\"" "$panel_agent_conf" 2>/dev/null &&
        systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null; then
         systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
+        sync_panel_agent || true
         return 0
     fi
 
