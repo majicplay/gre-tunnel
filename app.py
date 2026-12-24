@@ -94,6 +94,61 @@ def _rename_paired_tunnel(tid: int, new_name: str) -> bool:
     finally:
         conn.close()
 
+def _dedupe_paired_tunnels(db_path_override: Optional[str] = None) -> int:
+    """Remove duplicate paired_tunnels rows pointing to the same Kharej/Iran peer pair, keeping the newest."""
+    db_path = db_path_override or _get_db_path()
+    if not os.path.isfile(db_path):
+        return 0
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(paired_tunnels)").fetchall()}
+        has_side_pn = "kharej_peer_number" in cols and "iran_peer_number" in cols
+        rows = conn.execute("SELECT * FROM paired_tunnels ORDER BY id DESC").fetchall()
+        seen = set()
+        drop_ids = []
+        for r in rows:
+            k_pn = int((r["kharej_peer_number"] if has_side_pn else 0) or r["peer_number"])
+            i_pn = int((r["iran_peer_number"] if has_side_pn else 0) or r["peer_number"])
+            key = (r["kharej_node_id"], r["iran_node_id"], k_pn, i_pn)
+            if key in seen:
+                drop_ids.append(r["id"])
+            else:
+                seen.add(key)
+        if drop_ids:
+            conn.executemany("DELETE FROM paired_tunnels WHERE id = ?", [(i,) for i in drop_ids])
+            conn.commit()
+        return len(drop_ids)
+    finally:
+        conn.close()
+
+
+def _remove_existing_paired_slot(kharej_node_id: str, iran_node_id: str, peer_num: int) -> None:
+    """Clear any auto-paired row for this exact slot before saving an explicit create_paired_tunnel record."""
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return
+    conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(paired_tunnels)").fetchall()}
+        if "kharej_peer_number" in cols and "iran_peer_number" in cols:
+            conn.execute(
+                """
+                DELETE FROM paired_tunnels
+                WHERE kharej_node_id = ? AND iran_node_id = ?
+                  AND (peer_number = ? OR (kharej_peer_number = ? AND iran_peer_number = ?))
+                """,
+                (kharej_node_id, iran_node_id, peer_num, peer_num, peer_num),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM paired_tunnels WHERE kharej_node_id = ? AND iran_node_id = ? AND peer_number = ?",
+                (kharej_node_id, iran_node_id, peer_num),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
 
 class PanelManager:
     def __init__(self, database: Database):
@@ -101,6 +156,7 @@ class PanelManager:
         self.sockets: Dict[str, WebSocket] = {}
         self.pending: Dict[str, asyncio.Future] = {}
         self.bot: Optional[PanelTelegramBot] = None
+        self._creating_tunnels: int = 0
 
     def is_connected(self, node_id: str) -> bool:
         return node_id in self.sockets
@@ -215,17 +271,24 @@ class PanelManager:
         self.db.add_log(source, "delete_node", f"Removed {n['name']}", True)
         return True, f"Removed {n['name']} from panel."
 
-    async def run_node_action(self, node_id: str, action: str, source: str = "web") -> Tuple[bool, str]:
+    async def run_node_action(self, node_id: str, action: str, source: str = "web", value: str = "") -> Tuple[bool, str]:
         allowed = {
             "doctor", "automtu", "fixip", "optimize", "cleandisk", "osupdate", "reboot", "update_script", "update_script_github", "update_agent",
-            "bbr", "forwarding", "ipv6_on", "ipv6_off", "file_limit", "tcp_cleanup", "socket_buffers",
-            "swap_auto", "swap_remove", "dns_test", "auto_update_on", "auto_update_off",
-            "auto_update_status", "shortcut_install", "shortcut_remove", "setup_monitoring", "telegram_report",
+            "bbr", "forwarding", "forwarding_enable", "ipv6_on", "ipv6_off", "file_limit", "tcp_cleanup", "socket_buffers",
+            "swap_auto", "swap_custom", "swap_remove",
+            "dns_test", "dns_quad9", "dns_cloudflare", "dns_google", "dns_restore",
+            "benchmark", "media_ip_check",
+            "auto_update_on", "auto_update_off", "auto_update_status",
+            "shortcut_install", "shortcut_remove", "shortcut_status",
+            "setup_monitoring", "telegram_report",
         }
         if action not in allowed:
             return False, f"Unsupported action: {action}"
-        timeout = 300.0 if action in ("optimize", "osupdate") else 75.0
-        ok, out, _ = await self.send_rpc(node_id, "server_action", {"action": action}, timeout=timeout)
+        timeout = 310.0 if action in ("optimize", "osupdate", "benchmark", "media_ip_check") else 75.0
+        payload = {"action": action}
+        if value:
+            payload["value"] = value
+        ok, out, _ = await self.send_rpc(node_id, "server_action", payload, timeout=timeout)
         n = self.db.get_node(node_id) or {"name": node_id}
         self.db.add_log(source, f"node:{action}", f"{n['name']}: {out[:160]}", ok)
         return ok, out or ("Done." if ok else "Failed.")
@@ -238,7 +301,7 @@ class PanelManager:
             return False, "Server not found."
         rpc_act = {
             "test": "test", "jitter": "jitter-test", "mtu": "mtu-test", "delete": "uninstall",
-            "speedtest": "speed-test", "speedlisten": "speed-listen",
+            "speedtest": "speed-test", "speedlisten": "speed-listen", "peer_preview": "peer-preview",
         }.get(action, action)
         tmo = 95.0 if rpc_act == "speed-test" else 55.0
         ok, out, _ = await self.send_rpc(
@@ -361,38 +424,48 @@ class PanelManager:
             "remote_ip": kh["public_ip"],
         }
 
-        (kh_ok, kh_out, _), (ir_ok, ir_out, _) = await asyncio.gather(
-            self.send_rpc(kharej_node_id, "install_tunnel", kh_params, timeout=75.0),
-            self.send_rpc(iran_node_id, "install_tunnel", ir_params, timeout=75.0),
-        )
+        self._creating_tunnels += 1
+        try:
+            (kh_ok, kh_out, _), (ir_ok, ir_out, _) = await asyncio.gather(
+                self.send_rpc(kharej_node_id, "install_tunnel", kh_params, timeout=75.0),
+                self.send_rpc(iran_node_id, "install_tunnel", ir_params, timeout=75.0),
+            )
 
-        if not (kh_ok and ir_ok):
-            rollback_tasks = []
-            if kh_ok:
-                rollback_tasks.append(self.send_rpc(kharej_node_id, "tunnel_action", {"peer_number": peer_num, "action": "uninstall"}, timeout=30.0))
-            if ir_ok:
-                rollback_tasks.append(self.send_rpc(iran_node_id, "tunnel_action", {"peer_number": peer_num, "action": "uninstall"}, timeout=30.0))
-            if rollback_tasks:
-                await asyncio.gather(*rollback_tasks)
-            err = f"Kharej ({kh['name']}): {'OK' if kh_ok else kh_out}\nIran ({ir['name']}): {'OK' if ir_ok else ir_out}"
-            self.db.add_log(source, "create_tunnel", err[:240], False)
-            return False, err, None
+            if not (kh_ok and ir_ok):
+                rollback_tasks = []
+                if kh_ok:
+                    rollback_tasks.append(self.send_rpc(kharej_node_id, "tunnel_action", {"peer_number": peer_num, "action": "uninstall"}, timeout=30.0))
+                if ir_ok:
+                    rollback_tasks.append(self.send_rpc(iran_node_id, "tunnel_action", {"peer_number": peer_num, "action": "uninstall"}, timeout=30.0))
+                if rollback_tasks:
+                    await asyncio.gather(*rollback_tasks)
+                err = f"Kharej ({kh['name']}): {'OK' if kh_ok else kh_out}\nIran ({ir['name']}): {'OK' if ir_ok else ir_out}"
+                self.db.add_log(source, "create_tunnel", err[:240], False)
+                return False, err, None
 
-        record = self.db.create_paired_tunnel({
-            "name": name,
-            "peer_number": peer_num,
-            "kharej_node_id": kharej_node_id,
-            "iran_node_id": iran_node_id,
-            "kharej_ip": kh["public_ip"],
-            "iran_ip": ir["public_ip"],
-            "inner_a": inner_a,
-            "inner_b": inner_b,
-            "protocol": proto,
-            "profile": prof,
-            "udp_port": udp_port,
-            "vni": vni,
-            "ipsec_psk": ipsec_psk,
-        })
+            try:
+                _remove_existing_paired_slot(kharej_node_id, iran_node_id, peer_num)
+            except Exception:
+                pass
+            record = self.db.create_paired_tunnel({
+                "name": name,
+                "peer_number": peer_num,
+                "kharej_peer_number": peer_num,
+                "iran_peer_number": peer_num,
+                "kharej_node_id": kharej_node_id,
+                "iran_node_id": iran_node_id,
+                "kharej_ip": kh["public_ip"],
+                "iran_ip": ir["public_ip"],
+                "inner_a": inner_a,
+                "inner_b": inner_b,
+                "protocol": proto,
+                "profile": prof,
+                "udp_port": udp_port,
+                "vni": vni,
+                "ipsec_psk": ipsec_psk,
+            })
+        finally:
+            self._creating_tunnels = max(0, self._creating_tunnels - 1)
         p_ok, _, _ = await self.send_rpc(kharej_node_id, "tunnel_action", {"peer_number": peer_num, "action": "test"}, timeout=15.0)
         summary = (
             f"Paired tunnel #{peer_num} ({proto.upper()}{'+IPsec' if ipsec_psk else ''}, {prof}) deployed!\n"
@@ -416,15 +489,37 @@ class PanelManager:
             )
             if not l_ok:
                 return False, f"[Kharej listener failed] {l_out}"
-            await asyncio.sleep(1.0)
+            if "already running" not in (l_out or "").lower() and "active" not in (l_out or "").lower():
+                await asyncio.sleep(0.25)
             ok, out, _ = await self.send_rpc(
-                t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "speed-test", "direction": "bidir"}, timeout=130.0
+                t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "speed-test", "direction": "bidir"}, timeout=65.0
             )
             self.db.add_log(source, "tunnel:speedtest", f"#{pn} -> {'OK' if ok else 'Fail'}", ok)
             return ok, out or ("Speed test finished." if ok else "Speed test failed.")
-        if action in ("test", "jitter", "mtu", "bandwidth", "logs"):
-            map_act = {"test": "test", "jitter": "jitter-test", "mtu": "mtu-test", "bandwidth": "bandwidth", "logs": "logs"}[action]
+        if action == "logs_iran":
+            ok, out, _ = await self.send_rpc(t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": "logs"}, timeout=45.0)
+            return ok, out
+        if action in ("test", "jitter", "mtu", "bandwidth", "logs", "peer_preview"):
+            map_act = {"test": "test", "jitter": "jitter-test", "mtu": "mtu-test", "bandwidth": "bandwidth", "logs": "logs", "peer_preview": "peer-preview"}[action]
             ok, out, _ = await self.send_rpc(t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": map_act}, timeout=45.0)
+            return ok, out
+        if action == "automtu":
+            (k_ok, k_out, _), (i_ok, i_out, _) = await asyncio.gather(
+                self.send_rpc(t["kharej_node_id"], "server_action", {"action": "automtu"}, timeout=75.0),
+                self.send_rpc(t["iran_node_id"], "server_action", {"action": "automtu"}, timeout=75.0),
+            )
+            ok = k_ok and i_ok
+            out = f"[Kharej] {k_out or ('OK' if k_ok else 'Failed')}\n[Iran] {i_out or ('OK' if i_ok else 'Failed')}"
+            self.db.add_log(source, "tunnel:automtu", f"#{pn} -> {'OK' if ok else 'Partial/Fail'}", ok)
+            return ok, out
+        if action in ("ping_both", "status"):
+            rpc_act = "test" if action == "ping_both" else "status"
+            (k_ok, k_out, _), (i_ok, i_out, _) = await asyncio.gather(
+                self.send_rpc(t["kharej_node_id"], "tunnel_action", {"peer_number": k_pn, "action": rpc_act}, timeout=35.0),
+                self.send_rpc(t["iran_node_id"], "tunnel_action", {"peer_number": i_pn, "action": rpc_act}, timeout=35.0),
+            )
+            ok = k_ok and i_ok
+            out = f"[Kharej] {k_out or ('OK' if k_ok else 'Failed')}\n[Iran] {i_out or ('OK' if i_ok else 'Failed')}"
             return ok, out
         if action not in ("start", "restart", "down", "upgrade"):
             return False, f"Unsupported tunnel action: {action}"
@@ -507,6 +602,10 @@ async def _watchdog_loop():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    try:
+        _dedupe_paired_tunnels()
+    except Exception:
+        pass
     await tg_bot.start()
     wd_task = asyncio.create_task(_watchdog_loop())
     try:
@@ -581,6 +680,15 @@ class RenameNodeReq(BaseModel):
 
 class NodeActionReq(BaseModel):
     action: str
+    value: str = ""
+
+
+class TrafficLimitReq(BaseModel):
+    peer_number: str = "1"
+    op: str = "get"
+    period: str = "monthly"
+    direction: str = "both"
+    limit_gib: str = ""
 
 
 class NodeTunnelActionReq(BaseModel):
@@ -726,7 +834,7 @@ async def ws_agent(ws: WebSocket):
                     tunnels=msg.get("tunnels") or [],
                 )
                 try:
-                    db.auto_pair_discovered_tunnels()
+                    if manager._creating_tunnels == 0: db.auto_pair_discovered_tunnels()
                 except Exception:
                     pass
             elif mtype == "rpc_result":
@@ -744,7 +852,7 @@ async def ws_agent(ws: WebSocket):
 @app.get("/api/overview")
 async def api_overview(request: Request, _user: str = Depends(require_auth)):
     try:
-        db.auto_pair_discovered_tunnels()
+        if manager._creating_tunnels == 0: db.auto_pair_discovered_tunnels()
     except Exception:
         pass
     nodes = db.list_nodes()
@@ -801,7 +909,26 @@ async def api_toggle_role(node_id: str, _user: str = Depends(require_auth)):
 
 @app.post("/api/nodes/{node_id}/action")
 async def api_node_action(node_id: str, req: NodeActionReq, _user: str = Depends(require_auth)):
-    ok, out = await manager.run_node_action(node_id, req.action, source="web")
+    ok, out = await manager.run_node_action(node_id, req.action, source="web", value=req.value)
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/traffic-limit")
+async def api_node_traffic_limit(node_id: str, req: TrafficLimitReq, _user: str = Depends(require_auth)):
+    ok, out, _ = await manager.send_rpc(
+        node_id,
+        "traffic_limit",
+        {
+            "peer_number": str(req.peer_number),
+            "op": req.op,
+            "period": req.period,
+            "direction": req.direction,
+            "limit_gib": req.limit_gib,
+        },
+        timeout=25.0,
+    )
+    if req.op != "get":
+        db.add_log("web", f"traffic_limit:{req.op}", f"{node_id} #{req.peer_number}: {out[:120]}", ok)
     return {"ok": ok, "output": out}
 
 
