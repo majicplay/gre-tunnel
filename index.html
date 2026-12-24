@@ -523,6 +523,7 @@
   .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
   .dot-up { background: var(--green); }
   .dot-down { background: var(--red); }
+  .dot-warn { background: var(--amber); }
 
   /* Card Footer */
   .card-foot {
@@ -959,6 +960,101 @@
     background: rgba(2, 6, 23, 0.65);
     z-index: 35;
   }
+
+  /* Refined Dashboard Polish & Live Latency / Packet Loss */
+  .mono { font-variant-numeric: tabular-nums; }
+  .table-card {
+    background: linear-gradient(180deg, rgba(18, 26, 43, 0.96), rgba(14, 21, 36, 0.96));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  }
+  .srv-table th {
+    padding: 12px 16px;
+    font-size: 0.71rem;
+    letter-spacing: 0.07em;
+    background: rgba(8, 12, 22, 0.65);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  }
+  .srv-table td {
+    padding: 13px 16px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+    transition: background 0.14s ease, box-shadow 0.14s ease;
+  }
+  tr.click-row:hover td { background: rgba(56, 189, 248, 0.055); }
+  tr.click-row:hover td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+
+  .stats-strip {
+    background: linear-gradient(180deg, rgba(18, 26, 43, 0.9), rgba(13, 19, 33, 0.9));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+    padding: 11px 18px;
+  }
+  .srv-card {
+    background: linear-gradient(180deg, rgba(19, 28, 46, 0.96), rgba(14, 21, 36, 0.96));
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  }
+  .srv-card:hover {
+    border-color: rgba(56, 189, 248, 0.32);
+    transform: translateY(-1px);
+  }
+
+  .btn-soft {
+    background: rgba(255, 255, 255, 0.035);
+    border-color: rgba(148, 163, 184, 0.18);
+    color: var(--text-soft);
+  }
+  .btn-soft:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(148, 163, 184, 0.34);
+    color: var(--text);
+  }
+  .pill-proto {
+    border: 1px solid rgba(245, 158, 11, 0.26);
+    letter-spacing: 0.03em;
+  }
+
+  .lat-wrap { display: flex; flex-direction: column; gap: 3px; }
+  .lat-top { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 0.81rem; }
+  .lat-sub { display: inline-flex; align-items: center; gap: 5px; font-size: 0.71rem; }
+  .lat-good { color: #4ade80; }
+  .lat-warn { color: #fbbf24; }
+  .lat-bad { color: #fb7185; }
+  .lat-muted { color: var(--muted); }
+  .loss-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 99px;
+    font-size: 0.69rem;
+    font-weight: 600;
+  }
+  .loss-ok { background: rgba(34, 197, 94, 0.1); color: #86efac; }
+  .loss-warn { background: rgba(245, 158, 11, 0.14); color: #fcd34d; }
+  .loss-bad { background: rgba(244, 63, 94, 0.16); color: #fda4af; }
+  .sig-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
+  .sig-bars i { display: block; width: 2.5px; border-radius: 1px; background: rgba(148, 163, 184, 0.2); }
+  .sig-bars i:nth-child(1) { height: 4px; }
+  .sig-bars i:nth-child(2) { height: 7px; }
+  .sig-bars i:nth-child(3) { height: 11px; }
+  .sig-bars.s3 i { background: #4ade80; }
+  .sig-bars.s2 i:nth-child(1), .sig-bars.s2 i:nth-child(2) { background: #fbbf24; }
+  .sig-bars.s1 i:nth-child(1) { background: #fb7185; }
+
+  .bw-rx { color: #7dd3fc; }
+  .bw-tx { color: #c4b5fd; }
+  .drawer-health-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    background: rgba(9, 13, 22, 0.55);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 10px 12px;
+  }
+  .dh-item { display: flex; flex-direction: column; gap: 2px; }
+  .dh-k { font-size: 0.69rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .dh-v { font-size: 0.86rem; font-weight: 700; }
 
   @media (max-width: 980px) {
     .stats-row { grid-template-columns: repeat(2, 1fr); }
@@ -1666,7 +1762,58 @@ function getPairedTraffic(t) {
   const rxBytes = Number(ref.rx_bytes || 0);
   const txBytes = Number(ref.tx_bytes || 0);
   const hasStats = ('rx_bytes' in ref) || ('rx_mbps' in ref);
-  return { rxMbps, txMbps, rxBytes, txBytes, totalMbps: rxMbps + txMbps, totalBytes: rxBytes + txBytes, hasStats };
+
+  const kUp = !!(kNode?.status === 'online' && kTun?.state === 'Connected');
+  const iUp = !!(iNode?.status === 'online' && iTun?.state === 'Connected');
+  const up = kUp || iUp;
+  const pingRef = (kTun && (kTun.probes || 0) > 0) ? kTun : ((iTun && (iTun.probes || 0) > 0) ? iTun : ref);
+  const probes = Number(pingRef.probes || 0);
+  const pingMs = (pingRef.ping_ms !== null && pingRef.ping_ms !== undefined) ? Number(pingRef.ping_ms) : null;
+  const lossPct = (pingRef.loss_pct !== null && pingRef.loss_pct !== undefined) ? Number(pingRef.loss_pct) : null;
+  return {
+    rxMbps, txMbps, rxBytes, txBytes,
+    totalMbps: rxMbps + txMbps, totalBytes: rxBytes + txBytes,
+    hasStats, up, kUp, iUp, pingMs, lossPct, probes,
+  };
+}
+
+function getHealthDotClass(up, pingMs, lossPct, probes) {
+  if (!up) return 'dot-down';
+  if (probes > 0 && (pingMs === null || (lossPct !== null && lossPct >= 20))) return 'dot-down';
+  if (probes > 0 && lossPct !== null && lossPct > 0) return 'dot-warn';
+  return 'dot-up';
+}
+
+function renderPingCell(up, pingMs, lossPct, probes) {
+  if (!up) {
+    return `<div class="lat-wrap"><span class="lat-top lat-bad"><span class="dot dot-down"></span>Down</span><span class="lat-sub lat-muted">Interface offline</span></div>`;
+  }
+  if (!probes) {
+    return `<div class="lat-wrap"><span class="lat-top lat-muted">Probing…</span><span class="lat-sub lat-muted">Waiting for sample</span></div>`;
+  }
+  if (pingMs === null) {
+    const lp = lossPct !== null ? lossPct : 100;
+    return `<div class="lat-wrap"><span class="lat-top lat-bad"><span class="sig-bars s1"><i></i><i></i><i></i></span>No reply</span><span class="lat-sub"><span class="loss-pill loss-bad">${lp}% loss</span></span></div>`;
+  }
+  const lp = lossPct !== null ? lossPct : 0;
+  const msCls = pingMs < 80 ? 'lat-good' : (pingMs < 160 ? 'lat-warn' : 'lat-bad');
+  const sigCls = (lp >= 20 || pingMs >= 160) ? 's1' : ((lp > 0 || pingMs >= 80) ? 's2' : 's3');
+  const lossCls = lp === 0 ? 'loss-ok' : (lp < 20 ? 'loss-warn' : 'loss-bad');
+  return `
+    <div class="lat-wrap mono">
+      <span class="lat-top ${msCls}"><span class="sig-bars ${sigCls}"><i></i><i></i><i></i></span>${pingMs.toFixed(1)} ms</span>
+      <span class="lat-sub"><span class="loss-pill ${lossCls}">${lp}% loss</span></span>
+    </div>`;
+}
+
+function renderPingCompact(up, pingMs, lossPct, probes) {
+  if (!up) return `<span class="lat-bad mono" style="font-size:0.72rem; font-weight:600;">Down</span>`;
+  if (!probes) return `<span class="lat-muted mono" style="font-size:0.71rem;">Probing…</span>`;
+  if (pingMs === null) return `<span class="loss-pill loss-bad mono">No reply (${lossPct ?? 100}%)</span>`;
+  const lp = lossPct !== null ? lossPct : 0;
+  const msCls = pingMs < 80 ? 'lat-good' : (pingMs < 160 ? 'lat-warn' : 'lat-bad');
+  const lossCls = lp === 0 ? 'loss-ok' : (lp < 20 ? 'loss-warn' : 'loss-bad');
+  return `<span class="${msCls} mono" style="font-size:0.74rem; font-weight:700;">${pingMs.toFixed(1)} ms</span><span class="loss-pill ${lossCls} mono">${lp}%</span>`;
 }
 
 function toast(msg) {
@@ -1837,6 +1984,16 @@ function renderStats() {
     tgBadge.textContent = 'Setup';
   }
 
+  const pingSamples = [];
+  for (const pt of (state.tunnels || [])) {
+    const tr = getPairedTraffic(pt);
+    if (tr.up && tr.pingMs !== null) pingSamples.push(tr.pingMs);
+  }
+  const avgPing = pingSamples.length ? (pingSamples.reduce((a, b) => a + b, 0) / pingSamples.length) : null;
+  const avgPingHtml = avgPing !== null
+    ? `<div class="strip-div"></div><div class="strip-item mono"><span>Avg Ping</span><strong class="${avgPing < 80 ? 'lat-good' : (avgPing < 160 ? 'lat-warn' : 'lat-bad')}">${avgPing.toFixed(1)} ms</strong></div>`
+    : '';
+
   document.getElementById('statsRow').innerHTML = `
     <div class="strip-group">
       <div class="strip-item">
@@ -1855,6 +2012,7 @@ function renderStats() {
         <span>Interfaces</span>
         <strong style="color:${liveUp === liveAll && liveAll > 0 ? 'var(--green)' : 'var(--text)'};">${liveUp}/${liveAll} up</strong>
       </div>
+      ${avgPingHtml}
     </div>
     <div class="strip-group">
       <div class="strip-item mono" style="font-size:0.78rem;">
@@ -1888,6 +2046,11 @@ function renderAttention() {
     const downT = (n.tunnels || []).filter(t => t.state !== 'Connected');
     if (downT.length) {
       issues.push({ crit: true, label: `${n.name}: ${downT.length} tunnel${downT.length > 1 ? 's' : ''} down`, nodeId: n.id });
+    }
+    const lossyT = (n.tunnels || []).filter(t => t.state === 'Connected' && (t.probes || 0) >= 2 && (t.ping_ms === null || (t.loss_pct || 0) >= 20));
+    if (lossyT.length) {
+      const worst = Math.max(...lossyT.map(t => Number(t.loss_pct ?? 100)));
+      issues.push({ crit: worst >= 50, label: `${n.name}: ${lossyT.length} tunnel${lossyT.length > 1 ? 's' : ''} ${worst}% loss`, nodeId: n.id });
     }
   }
   bar.classList.toggle('hidden', issues.length === 0);
@@ -2201,6 +2364,12 @@ function renderTunnels() {
     if (tunnelSort.key === 'peer_number') cmp = (a.peer_number - b.peer_number) || (a.name || '').localeCompare(b.name || '');
     else if (tunnelSort.key === 'protocol') cmp = (a.protocol || '').localeCompare(b.protocol || '');
     else if (tunnelSort.key === 'route') cmp = (a.kharej_name || '').localeCompare(b.kharej_name || '');
+    else if (tunnelSort.key === 'ping') {
+      const pa = getPairedTraffic(a), pb = getPairedTraffic(b);
+      const va = (!pa.up || pa.pingMs === null) ? 99999 : (pa.pingMs + (pa.lossPct || 0) * 10);
+      const vb = (!pb.up || pb.pingMs === null) ? 99999 : (pb.pingMs + (pb.lossPct || 0) * 10);
+      cmp = va - vb;
+    }
     else if (tunnelSort.key === 'traffic') cmp = getPairedTraffic(a).totalMbps - getPairedTraffic(b).totalMbps;
     return cmp * tunnelSort.dir;
   });
@@ -2218,6 +2387,7 @@ function renderTunnels() {
               <th class="sortable ${tunnelSort.key==='peer_number'?'sorted':''}" onclick="toggleTunnelSort('peer_number')">Tunnel ${sortArrow(tunnelSort,'peer_number')}</th>
               <th class="sortable ${tunnelSort.key==='protocol'?'sorted':''}" onclick="toggleTunnelSort('protocol')">Protocol ${sortArrow(tunnelSort,'protocol')}</th>
               <th class="sortable ${tunnelSort.key==='route'?'sorted':''}" onclick="toggleTunnelSort('route')">Kharej &rarr; Iran ${sortArrow(tunnelSort,'route')}</th>
+              <th class="sortable ${tunnelSort.key==='ping'?'sorted':''}" onclick="toggleTunnelSort('ping')">Ping / Loss ${sortArrow(tunnelSort,'ping')}</th>
               <th class="sortable ${tunnelSort.key==='traffic'?'sorted':''}" onclick="toggleTunnelSort('traffic')">Traffic ${sortArrow(tunnelSort,'traffic')}</th>
               <th style="text-align:right;">Actions</th>
             </tr>
@@ -2225,28 +2395,35 @@ function renderTunnels() {
           <tbody>
             ${filteredPaired.map(t => {
               const tr = getPairedTraffic(t);
+              const dotCls = getHealthDotClass(tr.up, tr.pingMs, tr.lossPct, tr.probes);
               const tTitle = t.name ? `#${t.peer_number} ${esc(t.name)}` : `#${t.peer_number} ${esc(t.kharej_name || '?')} - ${esc(t.iran_name || '?')}`;
               return `
               <tr class="click-row" onclick="openPairedTunnelDrawer(${t.id})">
                 <td>
-                  <strong>${tTitle}</strong>
-                  <div style="font-size:0.74rem; color:var(--muted);">${esc(t.profile)}</div>
+                  <div class="card-title-row" style="gap:8px;">
+                    <span class="dot ${dotCls}"></span>
+                    <strong style="font-size:0.89rem;">${tTitle}</strong>
+                  </div>
+                  <div style="font-size:0.72rem; color:var(--muted); padding-left:15px; margin-top:2px;">${esc(t.profile)}</div>
                 </td>
                 <td><span class="pill pill-proto">${esc(t.protocol.toUpperCase())}${t.ipsec_psk ? '+IPSEC' : ''}</span></td>
                 <td>
-                  <div style="font-size:0.84rem; font-weight:500;">${esc(t.kharej_name || '?')} &harr; ${esc(t.iran_name || '?')}</div>
-                  <div class="mono" style="font-size:0.74rem; color:var(--muted);">${esc(t.kharej_ip)} &harr; ${esc(t.iran_ip)}</div>
+                  <div style="font-size:0.84rem; font-weight:600; color:var(--text);">${esc(t.kharej_name || '?')} <span style="color:var(--muted); font-weight:400;">&harr;</span> ${esc(t.iran_name || '?')}</div>
+                  <div class="mono" style="font-size:0.73rem; color:var(--muted); margin-top:2px;">${esc(t.kharej_ip)} &harr; ${esc(t.iran_ip)}</div>
                 </td>
-                <td class="mono" style="font-size:0.77rem; white-space:nowrap;">
+                <td>${renderPingCell(tr.up, tr.pingMs, tr.lossPct, tr.probes)}</td>
+                <td class="mono" style="font-size:0.78rem; white-space:nowrap;">
                   ${tr.hasStats ? `
-                    <div style="color:var(--text-soft);">↓ ${tr.rxMbps.toFixed(2)} &nbsp; ↑ ${tr.txMbps.toFixed(2)} Mbps</div>
-                    <div style="color:var(--muted); font-size:0.72rem; margin-top:2px;">Total ${formatBytes(tr.totalBytes)}</div>
+                    <div><span class="bw-rx">↓ ${tr.rxMbps.toFixed(2)}</span> &nbsp; <span class="bw-tx">↑ ${tr.txMbps.toFixed(2)}</span> <span style="color:var(--muted); font-size:0.71rem;">Mbps</span></div>
+                    <div style="color:var(--muted); font-size:0.71rem; margin-top:2px;">Total ${formatBytes(tr.totalBytes)}</div>
                   ` : `<span style="color:var(--muted);">-</span>`}
                 </td>
                 <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-                  <button class="btn btn-xs" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
-                  <button class="btn btn-xs" onclick="openPortsModal(${t.id},'iran')">Ports</button>
-                  <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
+                  <div class="btn-row" style="justify-content:flex-end;">
+                    <button class="btn btn-soft btn-xs" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
+                    <button class="btn btn-soft btn-xs" onclick="openPortsModal(${t.id},'iran')">Ports</button>
+                    <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
+                  </div>
                 </td>
               </tr>`;
             }).join('')}
@@ -2258,17 +2435,20 @@ function renderTunnels() {
     el.className = 'srv-grid';
     el.innerHTML = filteredPaired.map(t => {
       const tr = getPairedTraffic(t);
+      const dotCls = getHealthDotClass(tr.up, tr.pingMs, tr.lossPct, tr.probes);
       const tTitle = t.name ? `#${t.peer_number} ${esc(t.name)}` : `#${t.peer_number}`;
       return `
       <div class="srv-card" style="cursor:pointer;" onclick="openPairedTunnelDrawer(${t.id})">
         <div class="card-head">
           <div style="min-width:0;">
             <div class="card-title-row">
+              <span class="dot ${dotCls}"></span>
               <span class="card-title">${tTitle}</span>
               <span class="pill pill-proto">${esc(t.protocol.toUpperCase())}${t.ipsec_psk ? '+IPSEC' : ''}</span>
               <span class="pill pill-neutral">${esc(t.profile)}</span>
             </div>
           </div>
+          <div style="display:flex; align-items:center; gap:5px;">${renderPingCompact(tr.up, tr.pingMs, tr.lossPct, tr.probes)}</div>
         </div>
 
         <div class="route-box">
@@ -2292,15 +2472,15 @@ function renderTunnels() {
 
         ${tr.hasStats ? `
           <div class="srv-bw-row">
-            <span>Interface Traffic (${formatBytes(tr.totalBytes)})</span>
-            <div class="bw-vals mono"><span>↓ ${tr.rxMbps.toFixed(2)}</span><span>↑ ${tr.txMbps.toFixed(2)} Mbps</span></div>
+            <span>Traffic (${formatBytes(tr.totalBytes)})</span>
+            <div class="bw-vals mono"><span class="bw-rx">↓ ${tr.rxMbps.toFixed(2)}</span><span class="bw-tx">↑ ${tr.txMbps.toFixed(2)} Mbps</span></div>
           </div>
         ` : ''}
 
         <div class="card-foot" onclick="event.stopPropagation()">
           <div class="btn-row">
-            <button class="btn btn-sm" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
-            <button class="btn btn-sm" onclick="openPortsModal(${t.id},'iran')">Ports</button>
+            <button class="btn btn-soft btn-sm" onclick="tunnelAct(${t.id},'test','Ping #${t.peer_number}')">Ping</button>
+            <button class="btn btn-soft btn-sm" onclick="openPortsModal(${t.id},'iran')">Ports</button>
           </div>
           <button class="btn btn-primary btn-sm" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
         </div>
@@ -2338,7 +2518,7 @@ function renderTunnels() {
             <tr>
               <th>Interface</th>
               <th>Server</th>
-              <th>Status</th>
+              <th>Ping / Loss</th>
               <th>Traffic</th>
               <th style="text-align:right;">Actions</th>
             </tr>
@@ -2351,24 +2531,33 @@ function renderTunnels() {
               const label = t.name ? `${esc(t.name)} (${esc(t.dev)})` : esc(t.dev || ('#' + numVal));
               const hasStats = ('rx_bytes' in t) || ('rx_mbps' in t);
               const totB = Number(t.rx_bytes || 0) + Number(t.tx_bytes || 0);
+              const pMs = (t.ping_ms !== null && t.ping_ms !== undefined) ? Number(t.ping_ms) : null;
+              const lPct = (t.loss_pct !== null && t.loss_pct !== undefined) ? Number(t.loss_pct) : null;
+              const prb = Number(t.probes || 0);
+              const dotCls = getHealthDotClass(up, pMs, lPct, prb);
               return `
                 <tr class="click-row" onclick="${on ? `openNodeTunnelDrawer('${n.id}','${esc(numVal)}')` : ''}">
                   <td>
-                    <strong>${label}</strong>
-                    <span class="pill pill-proto" style="margin-left:6px;">${esc(t.mode || 'GRE')}</span>
+                    <div class="card-title-row" style="gap:7px;">
+                      <span class="dot ${dotCls}"></span>
+                      <strong>${label}</strong>
+                      <span class="pill pill-proto">${esc(t.mode || 'GRE')}</span>
+                    </div>
                   </td>
                   <td>
                     ${esc(n.name)}
                     <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}" style="margin-left:4px;">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
                   </td>
-                  <td><span class="pill ${up ? 'pill-online' : 'pill-offline'}">${up ? 'Connected' : 'Disconnected'}</span></td>
+                  <td>${renderPingCell(up, pMs, lPct, prb)}</td>
                   <td class="mono" style="font-size:0.77rem; white-space:nowrap;">
-                    ${hasStats ? `↓ ${esc(t.rx_mbps || '0.00')} ↑ ${esc(t.tx_mbps || '0.00')} Mbps <span style="color:var(--muted);">(${formatBytes(totB)})</span>` : '<span style="color:var(--muted);">-</span>'}
+                    ${hasStats ? `<span class="bw-rx">↓ ${esc(t.rx_mbps || '0.00')}</span> <span class="bw-tx">↑ ${esc(t.tx_mbps || '0.00')}</span> <span style="color:var(--muted);">Mbps (${formatBytes(totB)})</span>` : '<span style="color:var(--muted);">-</span>'}
                   </td>
                   <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-                    <button class="btn btn-xs" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
-                    <button class="btn btn-xs" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
-                    <button class="btn btn-primary btn-xs" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
+                    <div class="btn-row" style="justify-content:flex-end;">
+                      <button class="btn btn-soft btn-xs" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
+                      <button class="btn btn-soft btn-xs" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
+                      <button class="btn btn-primary btn-xs" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
+                    </div>
                   </td>
                 </tr>
               `;
@@ -2382,16 +2571,20 @@ function renderTunnels() {
 
   detEl.className = 'srv-grid';
   detEl.innerHTML = detItems.map(({ node: n, t }) => {
-    const up = t.state === 'Connected';
+    const up = !!(n.status === 'online' && t.state === 'Connected');
     const on = n.status === 'online';
     const numVal = String(t.num);
     const label = t.name ? `${esc(t.name)} (${esc(t.dev)})` : esc(t.dev || ('#' + numVal));
+    const pMs = (t.ping_ms !== null && t.ping_ms !== undefined) ? Number(t.ping_ms) : null;
+    const lPct = (t.loss_pct !== null && t.loss_pct !== undefined) ? Number(t.loss_pct) : null;
+    const prb = Number(t.probes || 0);
+    const dotCls = getHealthDotClass(up, pMs, lPct, prb);
     return `
       <div class="srv-card" style="cursor:pointer;" onclick="${on ? `openNodeTunnelDrawer('${n.id}','${esc(numVal)}')` : ''}">
         <div class="card-head">
           <div>
             <div class="card-title-row">
-              <span class="dot ${up ? 'dot-up' : 'dot-down'}"></span>
+              <span class="dot ${dotCls}"></span>
               <span class="card-title">${label}</span>
               <span class="pill pill-proto">${esc(t.mode || 'GRE')}</span>
             </div>
@@ -2399,7 +2592,7 @@ function renderTunnels() {
               On <b>${esc(n.name)}</b> <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
             </div>
           </div>
-          <span class="pill ${up ? 'pill-online' : 'pill-offline'}">${up ? 'Connected' : 'Down'}</span>
+          <div style="display:flex; align-items:center; gap:5px;">${renderPingCompact(up, pMs, lPct, prb)}</div>
         </div>
 
         <div class="route-box">
@@ -2418,8 +2611,8 @@ function renderTunnels() {
 
         <div class="card-foot" onclick="event.stopPropagation()">
           <div class="btn-row">
-            <button class="btn btn-sm" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
-            <button class="btn btn-sm" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
+            <button class="btn btn-soft btn-sm" ${!on ? 'disabled' : ''} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${label}')">Ping</button>
+            <button class="btn btn-soft btn-sm" ${!on ? 'disabled' : ''} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
           </div>
           <button class="btn btn-primary btn-sm" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
         </div>
@@ -2460,7 +2653,19 @@ function renderTunnelDrawer() {
     document.getElementById('tDrawerProfile').textContent = t.profile || 'normal';
     document.getElementById('tDrawerSub').textContent = `${t.kharej_name || '?'} (${t.inner_a}) ↔ ${t.iran_name || '?'} (${t.inner_b})${tr.hasStats ? ` • Total ${formatBytes(tr.totalBytes)}` : ''}`;
 
+    const dhPing = !tr.up ? '<span class="lat-bad">Down</span>'
+      : (!tr.probes ? '<span class="lat-muted">Probing…</span>'
+      : (tr.pingMs === null ? '<span class="lat-bad">No reply</span>'
+      : `<span class="${tr.pingMs < 80 ? 'lat-good' : (tr.pingMs < 160 ? 'lat-warn' : 'lat-bad')}">${tr.pingMs.toFixed(1)} ms</span>`));
+    const dhLoss = !tr.up ? '<span class="lat-bad">-</span>'
+      : (!tr.probes ? '<span class="lat-muted">-</span>'
+      : `<span class="${(tr.lossPct ?? 100) === 0 ? 'lat-good' : ((tr.lossPct ?? 100) < 20 ? 'lat-warn' : 'lat-bad')}">${tr.lossPct ?? 100}%</span>`);
     document.getElementById('tDrawerBody').innerHTML = `
+      <div class="drawer-health-grid mono">
+        <div class="dh-item"><span class="dh-k">Live Ping</span><span class="dh-v">${dhPing}</span></div>
+        <div class="dh-item"><span class="dh-k">Packet Loss</span><span class="dh-v">${dhLoss}</span></div>
+        <div class="dh-item"><span class="dh-k">Throughput</span><span class="dh-v" style="font-size:0.77rem;"><span class="bw-rx">↓${tr.rxMbps.toFixed(1)}</span> <span class="bw-tx">↑${tr.txMbps.toFixed(1)}</span></span></div>
+      </div>
       <div>
         <div class="action-group-title">Tunnel Control (Both Ends)</div>
         <div class="action-grid">
