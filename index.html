@@ -1469,6 +1469,39 @@
   .res-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .res-side-body { font-size: 0.79rem; color: var(--text-soft); white-space: pre-wrap; word-break: break-word; line-height: 1.48; }
 
+  /* Compact Media Platforms Grid */
+  .media-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    max-height: 390px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+  .media-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: rgba(9, 13, 22, 0.56);
+    border: 1px solid var(--border);
+    font-size: 0.8rem;
+    min-width: 0;
+  }
+  .media-card.yes { border-color: rgba(34, 197, 94, 0.22); }
+  .media-name {
+    color: var(--text);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @media (max-width: 560px) {
+    .media-grid { grid-template-columns: 1fr; }
+  }
+
   /* Styled Log Viewer */
   .res-log-box {
     background: #060a13; border: 1px solid var(--border); border-radius: 11px;
@@ -1949,6 +1982,189 @@
     padding-right: 4px;
   }
 
+  /* Upgraded Server Tunnel Cards (Drawer) */
+  .srv-tun-list { display: flex; flex-direction: column; gap: 10px; }
+  .srv-tun-card {
+    position: relative;
+    background: linear-gradient(180deg, rgba(20, 29, 48, 0.92), rgba(11, 17, 30, 0.96));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-left: 3px solid var(--green);
+    border-radius: 13px;
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease, box-shadow 0.2s ease;
+  }
+  .srv-tun-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(56, 189, 248, 0.35);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
+  }
+  .srv-tun-card.warn { border-left-color: var(--amber); }
+  .srv-tun-card.down { border-left-color: var(--red); }
+  .srv-tun-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .srv-tun-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: 0.87rem;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .srv-tun-title span.tn-lbl {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .srv-tun-ping { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .srv-tun-route {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    background: rgba(7, 11, 20, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.1);
+    font-size: 0.74rem;
+  }
+  .srv-tun-ips {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: #7dd3fc;
+    font-weight: 600;
+    min-width: 0;
+  }
+  .srv-tun-remote {
+    color: var(--muted);
+    font-size: 0.72rem;
+    cursor: pointer;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    transition: color 0.14s, border-color 0.14s, background 0.14s;
+    flex-shrink: 0;
+  }
+  .srv-tun-remote:hover { color: var(--accent); border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); }
+  .srv-tun-actions {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .srv-tun-actions .ctrl-btn {
+    padding: 7px 5px;
+    font-size: 0.74rem;
+    border-radius: 8px;
+  }
+  .ctrl-btn.ports { color: #c4b5fd; }
+  .ctrl-btn.ports:hover:not(:disabled) { border-color: rgba(167, 139, 250, 0.5); background: rgba(167, 139, 250, 0.14); color: #ede9fe; box-shadow: 0 4px 14px rgba(167, 139, 250, 0.16); }
+
+  /* Enhanced Status History Chart Card */
+  @keyframes chartLineIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes beaconPulse {
+    0%, 100% { r: 3.2; opacity: 1; }
+    50% { r: 5.4; opacity: 0.45; }
+  }
+  .chart-box {
+    background: linear-gradient(180deg, rgba(16, 24, 42, 0.92), rgba(9, 13, 23, 0.96));
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 13px;
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24);
+  }
+  .chart-stats-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .chart-stat-pill {
+    background: rgba(7, 11, 20, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    border-radius: 9px;
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .chart-stat-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.67rem;
+    color: var(--muted);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .chart-stat-top i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; }
+  .chart-stat-val { font-size: 0.9rem; font-weight: 700; color: var(--text); }
+  .chart-stat-sub { font-size: 0.66rem; color: var(--muted); }
+  .chart-svg { width: 100%; height: 112px; display: block; overflow: visible; animation: chartLineIn 0.35s ease both; }
+  .chart-beacon-ring { animation: beaconPulse 2.2s ease-in-out infinite; }
+
+  /* Animated Server Identity & Danger Zone Tiles */
+  @keyframes iconShake {
+    0%, 100% { transform: rotate(0deg) scale(1.06); }
+    25% { transform: rotate(-9deg) scale(1.08); }
+    75% { transform: rotate(9deg) scale(1.08); }
+  }
+  @keyframes dangerBorderPulse {
+    0%, 100% { border-color: rgba(244, 63, 94, 0.26); box-shadow: 0 6px 20px rgba(244, 63, 94, 0.06); }
+    50% { border-color: rgba(244, 63, 94, 0.44); box-shadow: 0 6px 24px rgba(244, 63, 94, 0.13); }
+  }
+  .id-tile .t-ico svg { transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+  .id-tile.rename:hover .t-ico svg { transform: rotate(-14deg) scale(1.1); }
+  .id-tile.role:hover .t-ico svg { transform: rotate(180deg) scale(1.08); }
+
+  .danger-zone {
+    border: 1px solid rgba(244, 63, 94, 0.28);
+    background: linear-gradient(180deg, rgba(244, 63, 94, 0.08), rgba(15, 11, 22, 0.72));
+    border-radius: 13px;
+    padding: 13px;
+    animation: dangerBorderPulse 4s ease-in-out infinite;
+  }
+  .dz-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 10px;
+  }
+  .dz-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--red);
+    box-shadow: 0 0 8px rgba(244, 63, 94, 0.75);
+  }
+  .dz-tile {
+    background: rgba(15, 12, 24, 0.85) !important;
+    border-color: rgba(244, 63, 94, 0.24) !important;
+  }
+  .dz-tile:hover:not(:disabled) {
+    background: rgba(244, 63, 94, 0.14) !important;
+    border-color: rgba(244, 63, 94, 0.55) !important;
+    box-shadow: 0 8px 22px rgba(244, 63, 94, 0.2) !important;
+  }
+  .dz-tile .t-ico svg { transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+  .dz-tile.reboot:hover:not(:disabled) .t-ico svg { transform: rotate(180deg) scale(1.08); }
+  .dz-tile.remove:hover:not(:disabled) .t-ico svg { animation: iconShake 0.42s ease; }
+
   /* Iconic Tunnel Drawer Action Tiles & Control Bars */
   .action-tile.t-tile {
     flex-direction: row;
@@ -2052,15 +2268,10 @@
   .wb-tile:hover { border-color: rgba(56, 189, 248, 0.45); transform: translateY(-2px); }
   .wb-tile.bad { border-color: rgba(244, 63, 94, 0.45); background: linear-gradient(180deg, rgba(44, 16, 28, 0.9), rgba(16, 12, 22, 0.95)); }
 
-  /* Inline History Charts */
-  .chart-box {
-    background: rgba(9, 13, 22, 0.56); border: 1px solid var(--border);
-    border-radius: 12px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px;
-  }
+  /* Inline History Chart Helpers */
   .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .chart-legend { display: flex; align-items: center; gap: 10px; font-size: 0.7rem; color: var(--muted); }
   .chart-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
-  .chart-svg { width: 100%; height: 92px; display: block; overflow: visible; }
 
   /* Speedtest History Strip */
   .st-hist-list { display: flex; flex-direction: column; gap: 6px; }
@@ -2103,6 +2314,90 @@
     font-size: 0.72rem; font-weight: 800; background: rgba(148, 163, 184, 0.15); color: var(--text-soft);
   }
   .bench-row.winner .bench-rank { background: var(--green); color: #052e16; }
+
+  /* Wallboard Alert Pulse */
+  @keyframes wbAlertPulse {
+    0%, 100% { border-color: rgba(244, 63, 94, 0.45); box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.14); }
+    50% { border-color: rgba(244, 63, 94, 0.85); box-shadow: 0 0 18px 1px rgba(244, 63, 94, 0.28); }
+  }
+  .wb-tile.bad { animation: wbAlertPulse 2.4s ease-in-out infinite; }
+
+  /* Command Palette keyboard selection */
+  .cmd-item.selected {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.42);
+    color: var(--text);
+    transform: translateX(3px);
+  }
+
+  /* Quick hover actions on Tunnel list rows */
+  .row-quick-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .row-ico-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    background: rgba(15, 22, 38, 0.85);
+    color: var(--muted);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    opacity: 0.62;
+    transition: opacity 0.14s, color 0.14s, border-color 0.14s, background 0.14s, transform 0.14s;
+  }
+  .row-ico-btn svg { width: 13px; height: 13px; }
+  tr.click-row:hover .row-ico-btn { opacity: 1; }
+  .row-ico-btn:hover { color: var(--accent); border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); transform: translateY(-1px); }
+
+  /* Login password reveal wrapper */
+  .pass-wrap { position: relative; }
+  .pass-wrap input { padding-right: 40px; }
+  .pass-eye {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: color 0.14s, background 0.14s;
+  }
+  .pass-eye:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+  .pass-eye svg { width: 16px; height: 16px; }
+
+  /* Activity expandable detail */
+  .log-detail-cell {
+    max-width: 420px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: color 0.14s;
+  }
+  .log-detail-cell:hover { color: var(--text) !important; }
+  .log-detail-cell.expanded {
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-width: none;
+  }
+
+  /* Settings Sub-Tabs */
+  .settings-tabs { margin-bottom: 14px; }
+  .settings-pane { display: flex; flex-direction: column; gap: 16px; }
+
+  /* Custom Dark Dialog Modal (Confirm / Prompt) */
+  .dialog-modal { max-width: 420px; }
+  .dialog-msg { font-size: 0.88rem; color: var(--text-soft); line-height: 1.55; margin-bottom: 14px; white-space: pre-line; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
@@ -2154,11 +2449,16 @@
     <form id="loginForm">
       <div class="form-group">
         <label>Username</label>
-        <input id="loginUser" value="ata" required autocomplete="username">
+        <input id="loginUser" placeholder="Admin username" required autocomplete="username">
       </div>
       <div class="form-group">
         <label>Password</label>
-        <input id="loginPass" type="password" placeholder="Enter admin password" required autocomplete="current-password">
+        <div class="pass-wrap">
+          <input id="loginPass" type="password" placeholder="Enter admin password" required autocomplete="current-password">
+          <button type="button" class="pass-eye" onclick="toggleLoginPass()" aria-label="Show or hide password" title="Show / hide password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
       </div>
       <div id="loginErr" style="color:var(--red); font-size:0.83rem; margin-bottom:12px;" class="hidden"></div>
       <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">Sign In</button>
@@ -2277,9 +2577,10 @@
       <section id="tab-servers">
         <div class="toolbar toolbar-bar">
           <div class="segmented" id="roleFilter">
-            <button class="seg-btn active" data-role="all" onclick="setRoleFilter('all')">All Servers</button>
-            <button class="seg-btn" data-role="kharej" onclick="setRoleFilter('kharej')">Kharej</button>
-            <button class="seg-btn" data-role="iran" onclick="setRoleFilter('iran')">Iran</button>
+            <button class="seg-btn active" data-role="all" onclick="setRoleFilter('all')">All <span class="seg-badge" id="sfCountAll">0</span></button>
+            <button class="seg-btn" data-role="kharej" onclick="setRoleFilter('kharej')">Kharej <span class="seg-badge" id="sfCountKh">0</span></button>
+            <button class="seg-btn" data-role="iran" onclick="setRoleFilter('iran')">Iran <span class="seg-badge" id="sfCountIr">0</span></button>
+            <button class="seg-btn" data-role="issues" onclick="setRoleFilter('issues')">Issues <span class="seg-badge" id="sfCountBad">0</span></button>
           </div>
           <div class="toolbar-right">
             <div class="search-wrap">
@@ -2394,13 +2695,25 @@
 
       <!-- SETTINGS TAB -->
       <section id="tab-settings" class="hidden">
-        <div class="settings-grid">
-          <div class="card">
-            <div>
-              <div class="card-title">Panel &amp; Telegram Sync</div>
-              <div class="brand-sub">Configure public URL, Telegram bot credentials, and admin access.</div>
-            </div>
-            <form id="settingsForm">
+        <div class="toolbar toolbar-bar settings-tabs">
+          <div class="segmented" id="settingsSubTabs">
+            <button type="button" class="seg-btn active" data-st="general" onclick="switchSettingsTab('general')">General &amp; Telegram</button>
+            <button type="button" class="seg-btn" data-st="alerts" onclick="switchSettingsTab('alerts')">Alerts &amp; Auto-Heal</button>
+            <button type="button" class="seg-btn" data-st="backup" onclick="switchSettingsTab('backup')">Backup &amp; Token</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" id="testTgBtn" onclick="testTelegramAlert()">Test Telegram</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('settingsForm').requestSubmit()">Save Settings</button>
+          </div>
+        </div>
+
+        <form id="settingsForm">
+          <div id="setPane-general" class="settings-pane">
+            <div class="card">
+              <div>
+                <div class="card-title">Panel &amp; Telegram Sync</div>
+                <div class="brand-sub">Configure public URL, Telegram bot credentials, and admin access.</div>
+              </div>
               <div class="form-group">
                 <label>Public Panel URL</label>
                 <input id="setPanelUrl" placeholder="https://panel.yourdomain.com">
@@ -2425,9 +2738,22 @@
                 <label>New Admin Password (leave blank to keep current)</label>
                 <input id="setNewPass" type="password" placeholder="Min 6 characters">
               </div>
+              <div id="tgErrorBox" class="hidden" style="padding:10px 12px; border-radius:9px; background:var(--red-bg); border:1px solid rgba(244,63,94,0.3); font-size:0.8rem; color:#fda4af;"></div>
+              <div class="btn-row" style="margin-top:4px;">
+                <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+                <button type="button" class="btn btn-sm" onclick="testTelegramAlert()">Send Test Message</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="toggleTokenMask()">Show/Hide Token</button>
+              </div>
+            </div>
+          </div>
 
-              <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:14px;">
-                <div class="card-title" style="font-size:0.93rem; margin-bottom:10px;">Custom Alert Thresholds</div>
+          <div id="setPane-alerts" class="settings-pane hidden">
+            <div class="settings-grid">
+              <div class="card">
+                <div>
+                  <div class="card-title">Custom Alert Thresholds</div>
+                  <div class="brand-sub">Tune when offline, packet loss, and high disk alerts fire.</div>
+                </div>
                 <div class="form-row">
                   <div class="form-group">
                     <label>Offline Alert After (sec)</label>
@@ -2448,10 +2774,28 @@
                     <input id="setAlertDisk" type="number" min="50" max="99" value="90">
                   </div>
                 </div>
+                <div style="border-top:1px solid var(--border); padding-top:14px;">
+                  <div class="card-title" style="font-size:0.93rem; margin-bottom:10px;">Scheduled Daily Telegram Report</div>
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label class="check-row">
+                        <input id="setDailyRep" type="checkbox">
+                        <span>Send daily summary report</span>
+                      </label>
+                    </div>
+                    <div class="form-group">
+                      <label>Report Hour (0–23 server time)</label>
+                      <input id="setDailyHour" type="number" min="0" max="23" value="9">
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:6px;">
-                <div class="card-title" style="font-size:0.93rem; margin-bottom:10px;">Auto-Heal &amp; Protocol Failover</div>
+              <div class="card">
+                <div>
+                  <div class="card-title">Auto-Heal &amp; Protocol Failover</div>
+                  <div class="brand-sub">Automatically recover degraded tunnels without manual intervention.</div>
+                </div>
                 <div class="form-group">
                   <label class="check-row">
                     <input id="setAutoHeal" type="checkbox">
@@ -2474,46 +2818,33 @@
                     <option value="">Restart only (no protocol switch)</option>
                   </select>
                 </div>
-              </div>
-
-              <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:6px;">
-                <div class="card-title" style="font-size:0.93rem; margin-bottom:10px;">Scheduled Daily Telegram Report</div>
-                <div class="form-row">
-                  <div class="form-group">
-                    <label class="check-row">
-                      <input id="setDailyRep" type="checkbox">
-                      <span>Send daily summary report</span>
-                    </label>
-                  </div>
-                  <div class="form-group">
-                    <label>Report Hour (0–23 server time)</label>
-                    <input id="setDailyHour" type="number" min="0" max="23" value="9">
-                  </div>
+                <div class="btn-row">
+                  <button type="submit" class="btn btn-primary btn-sm">Save Alert &amp; Heal Rules</button>
                 </div>
               </div>
-
-              <div class="btn-row" style="margin-top:6px;">
-                <button type="submit" class="btn btn-primary">Save All Settings</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="toggleTokenMask()">Show/Hide Token</button>
-              </div>
-            </form>
+            </div>
           </div>
+        </form>
 
-          <div class="card">
-            <div>
-              <div class="card-title">Node Join Token</div>
-              <div class="brand-sub">Used by new servers when pairing via the auto-connect script.</div>
+        <div id="setPane-backup" class="settings-pane hidden">
+          <div class="settings-grid">
+            <div class="card">
+              <div>
+                <div class="card-title">Node Join Token</div>
+                <div class="brand-sub">Used by new servers when pairing via the auto-connect script.</div>
+              </div>
+              <div class="code-box" id="settingsJoinToken">Loading...</div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-sm" onclick="copyText(state.join_token, 'Join token copied')">Copy Token</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="regenJoinToken()">Regenerate Token</button>
+              </div>
             </div>
-            <div class="code-box" id="settingsJoinToken">Loading...</div>
-            <div class="btn-row">
-              <button type="button" class="btn btn-sm" onclick="copyText(state.join_token, 'Join token copied')">Copy Token</button>
-              <button type="button" class="btn btn-danger btn-sm" onclick="regenJoinToken()">Regenerate Token</button>
-            </div>
-            <div id="tgErrorBox" class="hidden" style="margin-top:8px; padding:10px 12px; border-radius:9px; background:var(--red-bg); border:1px solid rgba(244,63,94,0.3); font-size:0.8rem; color:#fda4af;"></div>
 
-            <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:4px;">
-              <div class="card-title" style="font-size:0.93rem;">Backup &amp; Migration</div>
-              <div class="brand-sub" style="margin-bottom:10px;">Download a consistent SQLite snapshot or JSON topology export for migrating to a new VPS.</div>
+            <div class="card">
+              <div>
+                <div class="card-title">Backup &amp; Migration</div>
+                <div class="brand-sub">Download a consistent SQLite snapshot or JSON topology export for migrating to a new VPS.</div>
+              </div>
               <div class="btn-row">
                 <a class="btn btn-primary btn-sm" href="/api/backup/db" style="text-decoration:none;">Download panel.db</a>
                 <a class="btn btn-sm" href="/api/backup/json" style="text-decoration:none;">Export Topology JSON</a>
@@ -2804,14 +3135,21 @@
   </div>
 </div>
 
-<!-- TUNNEL TOOLS MODAL -->
-<div id="tunnelToolsModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('tunnelToolsModal')">
-  <div class="modal" style="max-width: 480px;">
+<!-- CUSTOM CONFIRM / PROMPT DIALOG MODAL -->
+<div id="uiDialogModal" class="modal-backdrop hidden" style="z-index: 88;" onclick="if(event.target===this) _resolveUiDialog(null)">
+  <div class="modal dialog-modal">
     <div class="modal-head">
-      <div class="modal-title" id="ttTitle">Tunnel Diagnostics</div>
-      <button class="btn btn-ghost btn-sm" onclick="closeModal('tunnelToolsModal')">Close</button>
+      <div class="modal-title" id="uiDialogTitle">Confirm</div>
+      <button class="btn btn-ghost btn-sm" onclick="_resolveUiDialog(null)">Close</button>
     </div>
-    <div id="ttBody"></div>
+    <div id="uiDialogMsg" class="dialog-msg"></div>
+    <div id="uiDialogInputWrap" class="form-group hidden">
+      <input id="uiDialogInput" autocomplete="off">
+    </div>
+    <div class="btn-row" style="justify-content:flex-end;">
+      <button type="button" class="btn btn-sm" onclick="_resolveUiDialog(null)">Cancel</button>
+      <button type="button" id="uiDialogOkBtn" class="btn btn-primary btn-sm" onclick="_submitUiDialog()">Confirm</button>
+    </div>
   </div>
 </div>
 
@@ -3209,8 +3547,100 @@ function _tIcon(name) {
     update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
     shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
     clean: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+    power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>',
   };
   return icons[name] || '';
+}
+
+let _uiDialogCb = null;
+let _uiDialogMode = 'confirm';
+
+function uiConfirm(message, title = 'Confirm Action', danger = false, okLabel = 'Confirm') {
+  return new Promise((resolve) => {
+    _uiDialogMode = 'confirm';
+    _uiDialogCb = resolve;
+    document.getElementById('uiDialogTitle').textContent = title;
+    document.getElementById('uiDialogMsg').textContent = message;
+    document.getElementById('uiDialogInputWrap').classList.add('hidden');
+    const okBtn = document.getElementById('uiDialogOkBtn');
+    okBtn.textContent = okLabel;
+    okBtn.className = danger ? 'btn btn-danger btn-sm' : 'btn btn-primary btn-sm';
+    document.getElementById('uiDialogModal').classList.remove('hidden');
+    setTimeout(() => okBtn.focus(), 20);
+  });
+}
+
+function uiPrompt(message, defaultVal = '', title = 'Enter Value', okLabel = 'Save') {
+  return new Promise((resolve) => {
+    _uiDialogMode = 'prompt';
+    _uiDialogCb = resolve;
+    document.getElementById('uiDialogTitle').textContent = title;
+    document.getElementById('uiDialogMsg').textContent = message;
+    document.getElementById('uiDialogInputWrap').classList.remove('hidden');
+    const inp = document.getElementById('uiDialogInput');
+    inp.value = defaultVal ?? '';
+    const okBtn = document.getElementById('uiDialogOkBtn');
+    okBtn.textContent = okLabel;
+    okBtn.className = 'btn btn-primary btn-sm';
+    document.getElementById('uiDialogModal').classList.remove('hidden');
+    setTimeout(() => { inp.focus(); inp.select(); }, 25);
+  });
+}
+
+function _resolveUiDialog(val) {
+  document.getElementById('uiDialogModal').classList.add('hidden');
+  const cb = _uiDialogCb;
+  _uiDialogCb = null;
+  if (cb) cb(_uiDialogMode === 'confirm' ? Boolean(val) : val);
+}
+
+function _submitUiDialog() {
+  if (_uiDialogMode === 'prompt') {
+    _resolveUiDialog(document.getElementById('uiDialogInput').value);
+  } else {
+    _resolveUiDialog(true);
+  }
+}
+
+document.getElementById('uiDialogInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); _submitUiDialog(); }
+});
+
+function toggleLoginPass() {
+  const inp = document.getElementById('loginPass');
+  if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+function switchSettingsTab(name) {
+  ['general', 'alerts', 'backup'].forEach(t => {
+    const pane = document.getElementById('setPane-' + t);
+    if (pane) pane.classList.toggle('hidden', t !== name);
+  });
+  document.querySelectorAll('#settingsSubTabs .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.st === name);
+  });
+}
+
+async function testTelegramAlert() {
+  const btn = document.getElementById('testTgBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+  try {
+    const res = await api('/api/settings/test-telegram', { method: 'POST' });
+    toast(res.message || 'Test Telegram message sent');
+  } catch (e) {
+    toast(e.message || 'Telegram test failed');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Test Telegram'; }
+  }
+}
+
+function _relTime(tsSec) {
+  const diff = Math.max(0, Math.floor(Date.now() / 1000 - tsSec));
+  if (diff < 60) return `${diff}s ago`;
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
 }
 
 function toast(msg) {
@@ -3905,22 +4335,74 @@ function _renderDualSideVisual(raw, ok) {
   return { html };
 }
 
+let _mediaShowAll = false;
+let _mediaLastRaw = '';
+let _mediaLastOk = true;
+
+function toggleMediaScope(showAll) {
+  _mediaShowAll = !!showAll;
+  const rendered = _renderMediaVisual(_mediaLastRaw, _mediaLastOk);
+  if (rendered) {
+    document.getElementById('outputVisual').innerHTML = rendered.html;
+  }
+}
+
 function _renderMediaVisual(raw, ok) {
-  const rows = [];
+  _mediaLastRaw = raw;
+  _mediaLastOk = ok;
+
+  const ignoreKeyRe = /^\*|^input\s+number|supporting\s+os|github|telegram|starts\s+at|^version$|cdn\b|region\b|currency|ip\s+address|checking|choosing|please\s+enter|media\s+unlock/i;
+  const majorRe = /^(chatgpt|openai|google\s*gemini|gemini|claude|meta\s*ai|copilot|sora|netflix|youtube(\s*premium)?|disney\+?|amazon\s*prime(\s*video)?|prime\s*video|spotify|tiktok|apple\s*tv\+?|hbo(\s*max)?|max|dazn|paramount\+?|peacock|crunchyroll|steam(\s*store)?|twitch|reddit|instagram|sony|bbc\s*iplayer|canal\+?|sky\s*go|discovery\+?|espn\+?|hulu)$/i;
+
+  const normalizeStatus = (val) => {
+    const v = val.trim();
+    const regM = v.match(/region\s*:\s*([A-Z]{2})/i) || v.match(/\(([A-Z]{2})\)/);
+    if (/^yes\b/i.test(v)) {
+      return { state: 'yes', label: regM ? `Yes (${regM[1].toUpperCase()})` : 'Yes' };
+    }
+    if (/originals\s*only/i.test(v)) {
+      return { state: 'warn', label: 'Originals' };
+    }
+    if (/^no\b|banned|blocked|not\s+available|unsupported/i.test(v)) {
+      return { state: 'no', label: 'No' };
+    }
+    if (/failed|error|timeout/i.test(v)) {
+      return { state: 'no', label: 'Failed' };
+    }
+    return null;
+  };
+
+  const seen = new Set();
+  const allPlatforms = [];
   for (const l of raw.split(/\r?\n/)) {
     const s = l.trim();
     if (!s) continue;
-    const kv = s.match(/^([^:]{2,34})\s*:\s*(.+)$/);
-    if (kv) rows.push({ k: kv[1].trim(), v: kv[2].trim() });
+    const kv = s.match(/^([^:]{2,36})\s*:\s*(.+)$/);
+    if (!kv) continue;
+    const k = kv[1].trim();
+    const v = kv[2].trim();
+    if (ignoreKeyRe.test(k)) continue;
+    const st = normalizeStatus(v);
+    if (!st) continue;
+    const dedup = k.toLowerCase();
+    if (seen.has(dedup)) continue;
+    seen.add(dedup);
+    allPlatforms.push({ k, state: st.state, label: st.label, major: majorRe.test(k) });
   }
-  if (!rows.length) return null;
-  const yesCnt = rows.filter(r => /^yes\b/i.test(r.v)).length;
+  if (!allPlatforms.length) return null;
+
+  const majorList = allPlatforms.filter(p => p.major);
+  const hasMajor = majorList.length >= 3;
+  const shown = (_mediaShowAll || !hasMajor) ? allPlatforms : majorList;
+
+  // Sort: Unlocked (yes) first, then Originals (warn), then No/Failed
+  const rank = { yes: 0, warn: 1, no: 2 };
+  shown.sort((a, b) => (rank[a.state] - rank[b.state]) || a.k.localeCompare(b.k));
+
+  const yesCnt = shown.filter(r => r.state === 'yes').length;
   const cls = yesCnt > 0 ? 'ok' : (ok ? 'warn' : 'err');
-  const pillFor = (v) => {
-    if (/^yes\b/i.test(v)) return `<span class="pill pill-online">${esc(v)}</span>`;
-    if (/^no\b|failed|banned|blocked|not\s+available/i.test(v)) return `<span class="pill pill-offline">${esc(v)}</span>`;
-    return `<span class="mono" style="font-size:0.78rem; color:var(--text);">${esc(v)}</span>`;
-  };
+  const pillCls = (st) => st === 'yes' ? 'pill-online' : (st === 'warn' ? 'pill-proto' : 'pill-offline');
+
   return {
     html: `
       <div class="res-stage">
@@ -3928,19 +4410,127 @@ function _renderMediaVisual(raw, ok) {
           <div class="res-banner-left">
             <div class="res-badge-ico ${cls}">${_svgIcon(cls)}</div>
             <div>
-              <div class="res-headline">Media IP Unlock Check (Region #6)</div>
-              <div class="res-meta">${yesCnt} unlocked out of ${rows.length} services checked</div>
+              <div class="res-headline">Streaming &amp; AI Platforms</div>
+              <div class="res-meta">${yesCnt} of ${shown.length} unlocked</div>
             </div>
           </div>
-          <span class="pill ${yesCnt > 0 ? 'pill-online' : 'pill-proto'}">${yesCnt}/${rows.length} Unlocked</span>
+          <div class="btn-row" style="gap:8px;">
+            ${hasMajor ? `
+              <div class="segmented" style="padding:2px;">
+                <button type="button" class="seg-btn ${!_mediaShowAll ? 'active' : ''}" style="padding:3px 9px; font-size:0.73rem;" onclick="toggleMediaScope(false)">Major (${majorList.length})</button>
+                <button type="button" class="seg-btn ${_mediaShowAll ? 'active' : ''}" style="padding:3px 9px; font-size:0.73rem;" onclick="toggleMediaScope(true)">All (${allPlatforms.length})</button>
+              </div>` : ''}
+            <span class="pill ${yesCnt > 0 ? 'pill-online' : 'pill-proto'}">${yesCnt}/${shown.length}</span>
+          </div>
         </div>
-        <div class="res-list" style="max-height:360px;">
-          ${rows.map((r, i) => `
-            <div class="res-row" style="animation-delay:${Math.min(i * 0.025, 0.35)}s">
-              <span class="res-row-k" style="color:var(--text-soft);">${esc(r.k)}</span>
-              <span class="res-row-v">${pillFor(r.v)}</span>
+        <div class="media-grid">
+          ${shown.map(r => `
+            <div class="media-card ${r.state}">
+              <span class="media-name" title="${esc(r.k)}">${esc(r.k)}</span>
+              <span class="pill ${pillCls(r.state)}">${esc(r.label)}</span>
             </div>`).join('')}
         </div>
+      </div>`,
+  };
+}
+
+function _renderBenchVisual(raw, ok) {
+  const specs = [];
+  const ioRuns = [];
+  let ioAvg = '';
+  let speedRow = null;
+
+  for (const line of raw.split(/\r?\n/)) {
+    const s = line.trim();
+    if (!s) continue;
+    const ioM = s.match(/^I\/O\s+Speed\(([^)]+)\)\s*:\s*(.+)$/i);
+    if (ioM) {
+      const valStr = ioM[2].trim();
+      const numM = valStr.match(/([0-9.]+)\s*(MB\/s|GB\/s|KB\/s)/i);
+      let mbs = 0;
+      if (numM) {
+        mbs = parseFloat(numM[1]);
+        const u = numM[2].toLowerCase();
+        if (u.startsWith('g')) mbs *= 1024;
+        else if (u.startsWith('k')) mbs /= 1024;
+      }
+      ioRuns.push({ label: ioM[1], val: valStr, mbs });
+      continue;
+    }
+    const avgM = s.match(/^I\/O\s+Speed\(average\)\s*:\s*(.+)$/i);
+    if (avgM) { ioAvg = avgM[1].trim(); continue; }
+
+    // Bench.sh speedtest row: "Speedtest.net   940.12 Mbps   880.45 Mbps   1.23 ms"
+    const spM = s.match(/^(.+?)\s+([0-9.]+)\s*(Mbps|Gbps)\s+([0-9.]+)\s*(Mbps|Gbps)\s+([0-9.]+)\s*ms/i);
+    if (spM && !speedRow) {
+      let up = parseFloat(spM[2]); if (spM[3].toLowerCase() === 'gbps') up *= 1000;
+      let dl = parseFloat(spM[4]); if (spM[5].toLowerCase() === 'gbps') dl *= 1000;
+      speedRow = { node: spM[1].trim(), ul: up, dl: dl, lat: parseFloat(spM[6]) };
+      continue;
+    }
+
+    const kv = s.match(/^([A-Za-z0-9 _/()-]{2,26})\s*:\s*(.+)$/);
+    if (kv && !/node\s+name|upload\s+speed/i.test(kv[1])) {
+      specs.push({ k: kv[1].trim(), v: kv[2].trim() });
+    }
+  }
+  if (!specs.length && !ioRuns.length && !speedRow) return null;
+
+  const maxIo = Math.max(...ioRuns.map(x => x.mbs), 100);
+  return {
+    html: `
+      <div class="res-stage">
+        <div class="res-banner">
+          <div class="res-banner-left">
+            <div class="res-badge-ico ${ok ? 'ok' : 'warn'}">${_svgIcon(ok ? 'ok' : 'warn')}</div>
+            <div>
+              <div class="res-headline">Server Benchmark (Bench.sh)</div>
+              <div class="res-meta">${ioAvg ? `Disk Avg: ${esc(ioAvg)}` : 'Hardware, Disk I/O & Nearest Speedtest'}</div>
+            </div>
+          </div>
+          <span class="pill ${ok ? 'pill-online' : 'pill-proto'}">${ok ? 'Completed' : 'Partial'}</span>
+        </div>
+
+        ${speedRow ? `
+          <div class="res-metrics c3 mono">
+            <div class="res-tile">
+              <span class="res-tile-k">Download</span>
+              <span class="res-tile-v bw-rx">${speedRow.dl.toFixed(1)} Mbps</span>
+              <span class="res-tile-s">${esc(speedRow.node)}</span>
+            </div>
+            <div class="res-tile">
+              <span class="res-tile-k">Upload</span>
+              <span class="res-tile-v bw-tx">${speedRow.ul.toFixed(1)} Mbps</span>
+              <span class="res-tile-s">Nearest node</span>
+            </div>
+            <div class="res-tile">
+              <span class="res-tile-k">Latency</span>
+              <span class="res-tile-v lat-good">${speedRow.lat.toFixed(1)} ms</span>
+              <span class="res-tile-s">Speedtest.net</span>
+            </div>
+          </div>` : ''}
+
+        ${ioRuns.length ? `
+          <div class="speed-bar-wrap mono" style="margin-bottom:12px;">
+            ${ioRuns.map((r, i) => {
+              const pct = Math.min(100, Math.max(8, Math.round((r.mbs / maxIo) * 100)));
+              return `
+                <div class="speed-bar-row" style="grid-template-columns: 95px 1fr 100px;">
+                  <span style="color:var(--muted);">Disk I/O (${esc(r.label)})</span>
+                  <div class="speed-bar-track"><div class="speed-bar-fill dl" style="width:${pct}%; animation-delay:${i * 0.08}s"></div></div>
+                  <span style="text-align:right; color:var(--text);">${esc(r.val)}</span>
+                </div>`;
+            }).join('')}
+          </div>` : ''}
+
+        ${specs.length ? `
+          <div class="res-list" style="max-height:220px;">
+            ${specs.map((r, i) => `
+              <div class="res-row" style="animation-delay:${Math.min(i * 0.03, 0.3)}s">
+                <span class="res-row-k">${esc(r.k)}</span>
+                <span class="res-row-v mono" style="font-size:0.76rem;">${esc(r.v)}</span>
+              </div>`).join('')}
+          </div>` : ''}
       </div>`,
   };
 }
@@ -4026,6 +4616,9 @@ function showOutputResult(title, rawBody, ok = true, kind = 'auto') {
   }
   if (!rendered && kind === 'media_ip_check') {
     rendered = _renderMediaVisual(clean, ok);
+  }
+  if (!rendered && kind === 'benchmark') {
+    rendered = _renderBenchVisual(clean, ok);
   }
   if (!rendered && (kind === 'logs' || kind === 'logs_iran')) {
     rendered = _renderLogsVisual(clean);
@@ -4139,9 +4732,11 @@ async function init() {
     document.querySelectorAll('#tunnelViewSwitch .seg-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.view === tunnelView);
     });
+    _syncNotifBtn();
     await refreshAll();
+    connectUiWebSocket();
     setInterval(() => {
-      if (!document.getElementById('appView').classList.contains('hidden')) refreshAll();
+      if (!document.getElementById('appView').classList.contains('hidden') && !_uiWsConnected) refreshAll();
     }, 5000);
   } catch { showLogin(); }
 }
@@ -4157,12 +4752,22 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
       body: JSON.stringify({
         username: document.getElementById('loginUser').value,
         password: document.getElementById('loginPass').value,
+        totp_code: (document.getElementById('loginTotp')?.value || '').trim(),
       }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || 'Invalid credentials');
+    if (data.totp_required) {
+      document.getElementById('loginTotpWrap').classList.remove('hidden');
+      document.getElementById('loginTotp').focus();
+      toast('Enter your 6-digit 2FA authenticator code');
+      return;
+    }
+    document.getElementById('loginTotpWrap').classList.add('hidden');
+    if (document.getElementById('loginTotp')) document.getElementById('loginTotp').value = '';
     showApp(data.username);
     await refreshAll();
+    connectUiWebSocket();
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove('hidden');
@@ -4176,25 +4781,166 @@ async function logout() {
 
 let _didInitialAnim = false;
 
+let _uiWs = null;
+let _uiWsConnected = false;
+let _uiWsReconnectT = null;
+let _prevNodeOnline = {};
+let _prevTunLossy = {};
+let _browserNotifsOn = localStorage.getItem('gre_browser_notifs') === '1';
+
+function _syncNotifBtn() {
+  const b = document.getElementById('notifToggleBtn');
+  if (!b) return;
+  b.classList.toggle('notif-on', _browserNotifsOn);
+  b.title = _browserNotifsOn ? 'Desktop alerts & outage chime ON (click to mute)' : 'Enable desktop alerts & outage chime';
+}
+
+function _playAlertChime() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.28);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.32);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.34);
+  } catch {}
+}
+
+async function toggleBrowserNotifs() {
+  if (!_browserNotifsOn) {
+    if ('Notification' in window && Notification.permission === 'default') {
+      try { await Notification.requestPermission(); } catch {}
+    }
+    _browserNotifsOn = true;
+    localStorage.setItem('gre_browser_notifs', '1');
+    _playAlertChime();
+    toast('Desktop outage alerts & chime enabled');
+  } else {
+    _browserNotifsOn = false;
+    localStorage.setItem('gre_browser_notifs', '0');
+    toast('Desktop alerts muted');
+  }
+  _syncNotifBtn();
+}
+
+function _checkOutageAlerts(newState) {
+  const prevHas = Object.keys(_prevNodeOnline).length > 0;
+  const fired = [];
+  for (const n of (newState.nodes || [])) {
+    const on = n.status === 'online';
+    if (prevHas && _prevNodeOnline[n.id] === true && !on) {
+      fired.push(`Server offline: ${n.name} (${n.public_ip || ''})`);
+    }
+    _prevNodeOnline[n.id] = on;
+  }
+  for (const t of (newState.tunnels || [])) {
+    const kn = (newState.nodes || []).find(x => x.id === t.kharej_node_id);
+    const kNum = String(t.kharej_peer_number || t.peer_number);
+    const kt = (kn?.tunnels || []).find(x => String(x.num) === kNum);
+    const bad = !!(kt && (kt.probes || 0) >= 3 && (kt.ping_ms === null || (kt.loss_pct || 0) >= 25));
+    if (prevHas && _prevTunLossy[t.id] === false && bad) {
+      fired.push(`Tunnel #${t.peer_number} ${t.name || ''} high packet loss (${kt.loss_pct ?? 100}%)`);
+    }
+    _prevTunLossy[t.id] = bad;
+  }
+  if (fired.length && _browserNotifsOn) {
+    _playAlertChime();
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try { new Notification('GRE Panel Alert', { body: fired.slice(0, 3).join('\n') }); } catch {}
+    }
+  }
+}
+
+function _setLiveBadge(wsLive) {
+  const txt = document.getElementById('liveSyncTxt');
+  if (txt) txt.textContent = wsLive ? 'Live WS' : 'Live sync';
+}
+
+function connectUiWebSocket() {
+  if (_uiWs && (_uiWs.readyState === WebSocket.OPEN || _uiWs.readyState === WebSocket.CONNECTING)) return;
+  try {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws/ui`);
+    _uiWs = ws;
+    ws.onopen = () => {
+      _uiWsConnected = true;
+      _setLiveBadge(true);
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'overview' && msg.data) applyOverviewState(msg.data);
+      } catch {}
+    };
+    ws.onclose = () => {
+      _uiWsConnected = false;
+      _setLiveBadge(false);
+      clearTimeout(_uiWsReconnectT);
+      if (!document.getElementById('appView').classList.contains('hidden')) {
+        _uiWsReconnectT = setTimeout(connectUiWebSocket, 4000);
+      }
+    };
+    ws.onerror = () => { try { ws.close(); } catch {} };
+  } catch {
+    _uiWsConnected = false;
+    _setLiveBadge(false);
+  }
+}
+
+function applyOverviewState(newState) {
+  _checkOutageAlerts(newState);
+  state = newState;
+  renderStats();
+  renderServers();
+  renderTunnels();
+  renderLogs();
+  if (!_didInitialAnim) {
+    _didInitialAnim = true;
+    _triggerAnim(document.getElementById('statsRow'), 'stagger-enter', 520);
+    _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 520);
+    _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 520);
+  }
+  if (currentTab === 'topology') renderTopology();
+  if (!document.getElementById('wallboardOverlay').classList.contains('hidden')) renderWallboard();
+  if (activeDrawerNodeId) {
+    const dbEl = document.getElementById('drawerBody');
+    const focusedInside = dbEl && dbEl.contains(document.activeElement) && /^(SELECT|INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+    if (!focusedInside) {
+      const prevScroll = dbEl ? dbEl.scrollTop : 0;
+      renderDrawerContent(activeDrawerNodeId);
+      if (dbEl) dbEl.scrollTop = prevScroll;
+    }
+  }
+  if (activeTunnelDrawer) {
+    const tbEl = document.getElementById('tDrawerBody');
+    const focusedInside = tbEl && tbEl.contains(document.activeElement) && /^(SELECT|INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+    if (!focusedInside) {
+      const prevScroll = tbEl ? tbEl.scrollTop : 0;
+      const selEl = tbEl ? tbEl.querySelector('select') : null;
+      const prevSelId = selEl ? selEl.id : null;
+      const prevSelVal = selEl ? selEl.value : null;
+      renderTunnelDrawer();
+      if (prevSelId && prevSelVal) {
+        const newSel = document.getElementById(prevSelId);
+        if (newSel) newSel.value = prevSelVal;
+      }
+      if (tbEl) tbEl.scrollTop = prevScroll;
+    }
+  }
+}
+
 async function refreshAll(manual = false) {
   const rBtn = manual ? document.getElementById('refreshBtn') : null;
   if (rBtn) rBtn.classList.add('spinning');
   try {
-    state = await api('/api/overview');
-    renderStats();
-    renderServers();
-    renderTunnels();
-    renderLogs();
-    if (!_didInitialAnim) {
-      _didInitialAnim = true;
-      _triggerAnim(document.getElementById('statsRow'), 'stagger-enter', 520);
-      _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 520);
-      _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 520);
-    }
-    if (currentTab === 'topology') renderTopology();
-    if (!document.getElementById('wallboardOverlay').classList.contains('hidden')) renderWallboard();
-    if (activeDrawerNodeId) renderDrawerContent(activeDrawerNodeId);
-    if (activeTunnelDrawer) renderTunnelDrawer();
+    const data = await api('/api/overview');
+    applyOverviewState(data);
     if (manual) toast('Synced');
   } catch {} finally {
     if (rBtn) setTimeout(() => rBtn.classList.remove('spinning'), 380);
@@ -4331,11 +5077,61 @@ function renderAttention() {
   `;
 }
 
+function _slaBadge(pct) {
+  if (pct === null || pct === undefined || isNaN(Number(pct))) return '';
+  const v = Number(pct);
+  const cls = v >= 99 ? 'sla-hi' : (v >= 95 ? 'sla-mid' : 'sla-lo');
+  return `<span class="sla-pill ${cls} mono" title="24h Uptime SLA">${v.toFixed(1)}%</span>`;
+}
+
+function _nodeOutdatedBadge(n) {
+  if (n.status !== 'online') return '';
+  const pv = state.panel_versions || {};
+  const m = n.metrics || {};
+  const needAgent = !!(pv.agent_sha && m.agent_sha && m.agent_sha !== pv.agent_sha);
+  const needScript = !!(pv.script_sha && m.script_sha && m.script_sha !== pv.script_sha);
+  if (!needAgent && !needScript) return '';
+  const what = [needAgent ? 'Agent' : '', needScript ? 'Script' : ''].filter(Boolean).join(' & ');
+  return `<button type="button" class="upd-badge" title="${what} update available — click to push" onclick="event.stopPropagation(); openScriptUpdateModal()">&#8635; ${what}</button>`;
+}
+
+function _nodeMetaBadges(nodeId) {
+  const meta = (state.node_meta || {})[nodeId];
+  if (!meta) return '';
+  const chips = [];
+  if (meta.provider) chips.push(`<span class="meta-chip">${esc(meta.provider)}</span>`);
+  if (meta.cost) chips.push(`<span class="meta-chip mono">${esc(meta.cost)}</span>`);
+  if (meta.renewal_date) {
+    const days = Math.ceil((new Date(meta.renewal_date + 'T00:00:00') - new Date()) / 86400000);
+    const dueCls = days <= 5 ? 'due' : '';
+    const lbl = days < 0 ? 'Expired' : (days === 0 ? 'Due today' : (days <= 14 ? `Due ${days}d` : meta.renewal_date));
+    chips.push(`<span class="meta-chip ${dueCls} mono" title="Renewal: ${esc(meta.renewal_date)}">${esc(lbl)}</span>`);
+  }
+  return chips.join('');
+}
+
 function renderServers() {
   const el = document.getElementById('serversGrid');
   const q = (document.getElementById('serverSearch')?.value || '').trim().toLowerCase();
+  const isServerIssue = (n) => {
+    if (n.status !== 'online') return true;
+    const m = n.metrics || {};
+    if (parsePct(m.cpu) >= 85 || parsePct(m.ram_pct) >= 85 || parsePct(m.disk_pct) >= 85) return true;
+    return (n.tunnels || []).some(t => t.state !== 'Connected' || ((t.probes || 0) >= 2 && (t.ping_ms === null || (t.loss_pct || 0) >= 20)));
+  };
+  const sfAll = document.getElementById('sfCountAll');
+  const sfKh = document.getElementById('sfCountKh');
+  const sfIr = document.getElementById('sfCountIr');
+  const sfBad = document.getElementById('sfCountBad');
+  const badSrvCnt = (state.nodes || []).filter(isServerIssue).length;
+  if (sfAll) sfAll.textContent = state.nodes.length;
+  if (sfKh) sfKh.textContent = state.nodes.filter(n => n.role === 'kharej').length;
+  if (sfIr) sfIr.textContent = state.nodes.filter(n => n.role === 'iran').length;
+  if (sfBad) { sfBad.textContent = badSrvCnt; sfBad.classList.toggle('warn', badSrvCnt > 0); }
+
   const filtered = state.nodes.filter(n => {
-    if (roleFilter !== 'all' && n.role !== roleFilter) return false;
+    if (roleFilter === 'issues') { if (!isServerIssue(n)) return false; }
+    else if (roleFilter !== 'all' && n.role !== roleFilter) return false;
     if (q && !(n.name || '').toLowerCase().includes(q) && !(n.public_ip || '').toLowerCase().includes(q)) return false;
     return true;
   });
@@ -4386,6 +5182,9 @@ function renderServers() {
                       <span class="dot ${on ? 'dot-up' : 'dot-down'}"></span>
                       <strong>${esc(n.name)}</strong>
                       <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+                      ${_slaBadge((state.uptime_24h?.nodes || {})[n.id])}
+                      ${_nodeOutdatedBadge(n)}
+                      ${_nodeMetaBadges(n.id)}
                     </div>
                     <div class="ip-copy mono" onclick="event.stopPropagation(); copyText('${esc(n.public_ip || '')}','IP copied')" title="Click to copy IP">
                       ${esc(n.public_ip || 'No IP')} &bull; ${esc(m.uptime || '-')}
@@ -4439,6 +5238,9 @@ function renderServers() {
               <span class="dot ${on ? 'dot-up' : 'dot-down'}"></span>
               <span class="card-title">${esc(n.name)}</span>
               <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
+              ${_slaBadge((state.uptime_24h?.nodes || {})[n.id])}
+              ${_nodeOutdatedBadge(n)}
+              ${_nodeMetaBadges(n.id)}
             </div>
             <div class="ip-copy mono" onclick="event.stopPropagation(); copyText('${esc(n.public_ip || '')}','IP copied')" title="Click to copy IP">
               ${esc(n.public_ip || 'No IP')} &bull; Up ${esc(m.uptime || '-')}
@@ -4510,27 +5312,39 @@ function renderDrawerContent(nodeId) {
   const tunnelsBlock = srvTunnels.length ? `
     <div>
       <div class="action-group-title">Server Tunnels (${srvTunnels.length})</div>
-      <div class="mini-tunnels">
+      <div class="srv-tun-list">
         ${srvTunnels.map(t => {
           const up = t.state === 'Connected';
           const numVal = String(t.num);
           const lbl = t.name ? esc(t.name) : esc(t.dev || ('#' + numVal));
+          const dotCls = getHealthDotClass(up, t.ping_ms ?? null, t.loss_pct ?? null, Number(t.probes || 0));
+          const cardState = dotCls === 'dot-down' ? 'down' : (dotCls === 'dot-warn' ? 'warn' : '');
+          const remIp = esc(t.remote || '-');
           return `
-            <div class="mini-t-row">
-              <div class="mini-t-info">
-                <div class="mini-t-top">
-                  <span class="dot ${getHealthDotClass(up, t.ping_ms ?? null, t.loss_pct ?? null, Number(t.probes || 0))}"></span>
-                  <span>${lbl}</span>
+            <div class="srv-tun-card ${cardState}">
+              <div class="srv-tun-head">
+                <div class="srv-tun-title">
+                  <span class="dot ${dotCls}"></span>
+                  <span class="tn-lbl">${lbl}</span>
                   <span class="pill pill-proto">${esc(t.mode || 'GRE')}</span>
+                </div>
+                <div class="srv-tun-ping">
                   ${renderPingCompact(up, t.ping_ms ?? null, t.loss_pct ?? null, Number(t.probes || 0))}
                 </div>
-                <div class="mini-t-sub mono">${esc(t.local_in || '-')} &harr; ${esc(t.peer_in || '-')} &bull; ${esc(t.remote || '-')}</div>
               </div>
-              <div class="btn-row">
-                <button class="btn btn-xs" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${lbl}')">Ping</button>
-                <button class="btn btn-xs" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${lbl}')">Restart</button>
-                <button class="btn btn-xs" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','${up ? 'down' : 'start'}','${up ? 'Stop' : 'Start'} ${lbl}')">${up ? 'Stop' : 'Start'}</button>
-                <button class="btn btn-xs" ${dis} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">Ports</button>
+              <div class="srv-tun-route mono">
+                <div class="srv-tun-ips">
+                  <span>${esc(t.local_in || '-')}</span>
+                  <span class="route-beam ${up ? 'live' : 'down'}" style="width:22px;"></span>
+                  <span>${esc(t.peer_in || '-')}</span>
+                </div>
+                <span class="srv-tun-remote" title="Click to copy peer IP" onclick="copyText('${remIp}','Peer IP copied')">${remIp}</span>
+              </div>
+              <div class="srv-tun-actions">
+                <button class="ctrl-btn restart" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','test','Ping ${lbl}')">${_tIcon('ping')}Ping</button>
+                <button class="ctrl-btn reapply" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','restart','Restart ${lbl}')">${_tIcon('restart')}Restart</button>
+                <button class="ctrl-btn ${up ? 'stop' : 'start'}" ${dis} onclick="nodeTunnelAct('${n.id}','${esc(numVal)}','${up ? 'down' : 'start'}','${up ? 'Stop' : 'Start'} ${lbl}')">${_tIcon(up ? 'stop' : 'play')}${up ? 'Stop' : 'Start'}</button>
+                <button class="ctrl-btn ports" ${dis} onclick="openNodePortsModal('${n.id}','${esc(n.name)}','${esc(n.public_ip || '')}','${esc(numVal)}')">${_tIcon('ports')}Ports</button>
               </div>
             </div>
           `;
@@ -4538,6 +5352,8 @@ function renderDrawerContent(nodeId) {
       </div>
     </div>
   ` : '';
+
+  const targetRole = n.role === 'iran' ? 'Kharej' : 'Iran';
 
   document.getElementById('drawerBody').innerHTML = `
     <div>
@@ -4559,14 +5375,6 @@ function renderDrawerContent(nodeId) {
           <span class="t-ico amber">${_tIcon('key')}</span>
           <span class="t-txt"><strong>Change Password</strong><span>Update root SSH password</span></span>
         </button>
-      </div>
-    </div>
-
-    ${tunnelsBlock}
-
-    <div>
-      <div class="action-group-title">Maintenance &amp; Updates</div>
-      <div class="action-grid">
         <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','doctor','Run Doctor — ${esc(n.name)}')">
           <span class="t-ico green">${_tIcon('shield')}</span>
           <span class="t-txt"><strong>Run Doctor</strong><span>Kernel &amp; tunnel check</span></span>
@@ -4575,16 +5383,20 @@ function renderDrawerContent(nodeId) {
           <span class="t-ico slate">${_tIcon('clean')}</span>
           <span class="t-txt"><strong>Clean Disk</strong><span>Vacuum logs &amp; APT cache</span></span>
         </button>
-        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','update_script','Update Script — ${esc(n.name)}')">
-          <span class="t-ico cyan">${_tIcon('restart')}</span>
-          <span class="t-txt"><strong>Update Script</strong><span>Pull gre-tunnel.sh</span></span>
-        </button>
-        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','update_agent','Update Agent — ${esc(n.name)}')">
-          <span class="t-ico violet">${_tIcon('reapply')}</span>
-          <span class="t-txt"><strong>Update Agent</strong><span>Pull gre-agent.py</span></span>
-        </button>
       </div>
+      <button type="button" class="more-tools-btn" style="margin-top:8px; border-style:solid; border-color:rgba(34,197,94,0.32);" ${dis} onclick="provisionFreshVps('${n.id}','${esc(n.name)}')">
+        <span class="more-tools-left">
+          <span class="t-ico green">${_tIcon('reapply')}</span>
+          <span class="t-txt">
+            <strong>Fresh VPS Provision (5-in-1)</strong>
+            <span>OS Update &rarr; Optimize &rarr; BBR &rarr; Auto Swap &rarr; Doctor</span>
+          </span>
+        </span>
+        <span class="more-tools-chev">&#9656;</span>
+      </button>
     </div>
+
+    ${tunnelsBlock}
 
     <div>
       <button type="button" class="more-tools-btn" ${dis} onclick="openServerToolsModal('${n.id}')">
@@ -4602,18 +5414,40 @@ function renderDrawerContent(nodeId) {
     <div id="srvChartSlot"></div>
 
     <div>
-      <div class="action-group-title">Server Identity</div>
-      <div class="btn-row">
-        <button class="btn btn-sm" onclick="renameNodePrompt('${n.id}','${esc(n.name)}')">Rename Server</button>
-        <button class="btn btn-sm" onclick="toggleNodeRole('${n.id}')">Switch Role &rarr; ${n.role === 'iran' ? 'Kharej' : 'Iran'}</button>
+      <div class="action-group-title">Server Identity &amp; Billing</div>
+      <div class="action-grid">
+        <button class="action-tile t-tile id-tile rename" onclick="renameNodePrompt('${n.id}','${esc(n.name)}')">
+          <span class="t-ico cyan">${_tIcon('edit')}</span>
+          <span class="t-txt"><strong>Rename Server</strong><span>${esc(n.name)}</span></span>
+        </button>
+        <button class="action-tile t-tile id-tile role" onclick="toggleNodeRole('${n.id}')">
+          <span class="t-ico violet">${_tIcon('swap')}</span>
+          <span class="t-txt"><strong>Switch Role</strong><span>${n.role === 'iran' ? 'Iran' : 'Kharej'} &rarr; ${targetRole}</span></span>
+        </button>
       </div>
+      <button type="button" class="action-tile t-tile" style="width:100%; margin-top:8px;" onclick="openNodeMetaModal('${n.id}','${esc(n.name)}')">
+        <span class="t-ico amber">${_tIcon('logs')}</span>
+        <span class="t-txt">
+          <strong>Provider, Cost &amp; Renewal Date</strong>
+          <span>${(() => { const mm = (state.node_meta || {})[n.id]; return (mm && (mm.provider || mm.cost || mm.renewal_date)) ? esc([mm.provider, mm.cost, mm.renewal_date].filter(Boolean).join(' • ')) : 'Add provider, billing date &amp; notes'; })()}</span>
+        </span>
+      </button>
     </div>
 
     <div class="danger-zone">
-      <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
-      <div class="btn-row">
-        <button class="btn btn-danger btn-sm" ${dis} onclick="if(confirm('Safe reboot ${esc(n.name)}?')) nodeAct('${n.id}','reboot','Reboot — ${esc(n.name)}')">Safe Reboot</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteNode('${n.id}','${esc(n.name)}')">Remove from Panel</button>
+      <div class="dz-head">
+        <span class="dz-dot"></span>
+        <div class="action-group-title" style="color:#fda4af; margin-bottom:0;">Danger Zone</div>
+      </div>
+      <div class="action-grid">
+        <button class="action-tile t-tile dz-tile reboot" ${dis} onclick="safeRebootNode('${n.id}','${esc(n.name)}')">
+          <span class="t-ico amber">${_tIcon('power')}</span>
+          <span class="t-txt"><strong>Safe Reboot</strong><span>Graceful restart</span></span>
+        </button>
+        <button class="action-tile t-tile dz-tile remove" onclick="deleteNode('${n.id}','${esc(n.name)}')">
+          <span class="t-ico rose">${_tIcon('trash')}</span>
+          <span class="t-txt"><strong>Remove Server</strong><span>Unlink from panel</span></span>
+        </button>
       </div>
     </div>
   `;
@@ -4699,6 +5533,7 @@ function renderTunnels() {
                   <div class="card-title-row" style="gap:8px;">
                     <span class="dot ${dotCls}"></span>
                     <strong style="font-size:0.89rem;">${tTitle}</strong>
+                    ${_slaBadge((state.uptime_24h?.tunnels || {})[String(t.id)])}
                   </div>
                   <div style="font-size:0.72rem; color:var(--muted); padding-left:15px; margin-top:2px;">${esc(t.profile)}</div>
                 </td>
@@ -4713,7 +5548,11 @@ function renderTunnels() {
                 <td>${renderPingCell(tr.up, tr.pingMs, tr.lossPct, tr.probes)}</td>
                 <td>${renderTrafficCell(tr.rxMbps, tr.txMbps, tr.totalBytes, tr.hasStats)}</td>
                 <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
-                  <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
+                  <div class="row-quick-acts">
+                    <button type="button" class="row-ico-btn" title="Ping both ends" onclick="tunnelAct(${t.id},'ping_both','Ping Both #${t.peer_number}')">${_tIcon('ping')}</button>
+                    <button type="button" class="row-ico-btn" title="Restart both ends" onclick="tunnelAct(${t.id},'restart','Restart Both #${t.peer_number}')">${_tIcon('restart')}</button>
+                    <button class="btn btn-primary btn-xs" onclick="openPairedTunnelDrawer(${t.id})">Manage</button>
+                  </div>
                 </td>
               </tr>`;
             }).join('')}
@@ -5046,8 +5885,14 @@ function renderTunnelDrawer() {
       </div>
 
       <div class="danger-zone">
-        <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
-        <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">${_tIcon('trash')}Delete Tunnel on Both Servers</button>
+        <div class="dz-head">
+          <span class="dz-dot"></span>
+          <div class="action-group-title" style="color:#fda4af; margin-bottom:0;">Danger Zone</div>
+        </div>
+        <button class="action-tile t-tile dz-tile remove" style="width:100%;" onclick="closeTunnelDrawer(); deleteTunnel(${t.id}, ${t.peer_number})">
+          <span class="t-ico rose">${_tIcon('trash')}</span>
+          <span class="t-txt"><strong>Delete Tunnel on Both Servers</strong><span>Removes interface &amp; service from Kharej and Iran</span></span>
+        </button>
       </div>
     `;
     if (_lastTunChartHtml && document.getElementById('tunChartSlot')) document.getElementById('tunChartSlot').innerHTML = _lastTunChartHtml;
@@ -5170,8 +6015,14 @@ function renderTunnelDrawer() {
     </div>
 
     <div class="danger-zone">
-      <div class="action-group-title" style="color:#fda4af;">Danger Zone</div>
-      <button class="btn btn-danger btn-sm" style="width:100%;" onclick="closeTunnelDrawer(); deleteNodeTunnel('${n.id}','${esc(n.name)}','${esc(numVal)}','${esc(label)}')">${_tIcon('trash')}Delete Tunnel from ${esc(n.name)}</button>
+      <div class="dz-head">
+        <span class="dz-dot"></span>
+        <div class="action-group-title" style="color:#fda4af; margin-bottom:0;">Danger Zone</div>
+      </div>
+      <button class="action-tile t-tile dz-tile remove" style="width:100%;" onclick="closeTunnelDrawer(); deleteNodeTunnel('${n.id}','${esc(n.name)}','${esc(numVal)}','${esc(label)}')">
+        <span class="t-ico rose">${_tIcon('trash')}</span>
+        <span class="t-txt"><strong>Delete Tunnel from ${esc(n.name)}</strong><span>Removes interface &amp; systemd unit</span></span>
+      </button>
     </div>
   `;
 }
@@ -5204,15 +6055,17 @@ function renderLogs() {
     tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:28px;">No matching activity entries.</td></tr>`;
     return;
   }
-  tbody.innerHTML = rows.map(l => `
+  tbody.innerHTML = rows.map(l => {
+    const fullDt = new Date(l.ts * 1000).toLocaleString();
+    return `
     <tr>
-      <td class="mono" style="color:var(--muted);white-space:nowrap;">${new Date(l.ts * 1000).toLocaleTimeString()}</td>
+      <td class="mono" style="color:var(--muted);white-space:nowrap;" title="${esc(fullDt)}">${_relTime(l.ts)}</td>
       <td><span class="pill ${l.source === 'telegram' ? 'pill-kharej' : (l.source === 'agent' ? 'pill-neutral' : 'pill-iran')}">${esc(l.source)}</span></td>
       <td class="mono">${esc(l.action)}</td>
-      <td style="color:var(--text-soft);">${esc(l.detail)}</td>
+      <td class="log-detail-cell" style="color:var(--text-soft);" title="Click to expand/collapse" onclick="this.classList.toggle('expanded')">${esc(l.detail)}</td>
       <td><span class="pill ${l.ok ? 'pill-online' : 'pill-offline'}">${l.ok ? 'OK' : 'Failed'}</span></td>
-    </tr>
-  `).join('');
+    </tr>`;
+  }).join('');
 }
 
 /* Actions */
@@ -5234,8 +6087,13 @@ function applyNodeDns(id, name) {
   nodeAct(id, act, `DNS: ${lbl} — ${name}`);
 }
 
-function customSwapPrompt(id, name) {
-  const mb = prompt('Enter custom swap size in MB (e.g. 2048 for 2 GB):', '2048');
+async function safeRebootNode(id, name) {
+  if (!(await uiConfirm(`Safe reboot '${name}' now? Active connections will briefly drop.`, 'Safe Reboot', true, 'Reboot Server'))) return;
+  nodeAct(id, 'reboot', `Reboot — ${name}`);
+}
+
+async function customSwapPrompt(id, name) {
+  const mb = await uiPrompt('Enter custom swap size in MB (e.g. 2048 for 2 GB):', '2048', `Custom Swap — ${name}`, 'Create Swap');
   if (!mb || !mb.trim()) return;
   nodeAct(id, 'swap_custom', `Custom Swap (${mb.trim()} MB) — ${name}`, mb.trim());
 }
@@ -5284,7 +6142,7 @@ async function submitTrafficLimit(op) {
     toast('Enter a valid GiB limit');
     return;
   }
-  if (op === 'remove' && !confirm('Remove traffic limit on this tunnel?')) return;
+  if (op === 'remove' && !(await uiConfirm('Remove the traffic limit on this tunnel?', 'Remove Traffic Limit', true, 'Remove'))) return;
   try {
     const res = await api(`/api/nodes/${_tlCtx.nodeId}/traffic-limit`, {
       method: 'POST',
@@ -5302,7 +6160,7 @@ async function submitTrafficLimit(op) {
 }
 
 async function renameNodePrompt(id, cur) {
-  const n = prompt('New server name:', cur);
+  const n = await uiPrompt('Enter a new display name for this server:', cur, 'Rename Server', 'Rename');
   if (!n || n.trim() === cur) return;
   try {
     await api(`/api/nodes/${id}/rename`, { method: 'POST', body: JSON.stringify({ name: n.trim() }) });
@@ -5320,7 +6178,7 @@ async function toggleNodeRole(id) {
 }
 
 async function deleteNode(id, name) {
-  if (!confirm(`Remove '${name}' from the panel? (Tunnels on the server stay untouched)`)) return;
+  if (!(await uiConfirm(`Remove '${name}' from the panel?\nTunnels running on the server stay untouched.`, 'Remove Server', true, 'Remove'))) return;
   await api(`/api/nodes/${id}`, { method: 'DELETE' });
   closeDrawer();
   toast('Server removed');
@@ -5349,7 +6207,7 @@ async function tunnelAct(tid, action, title) {
 }
 
 async function renameTunnelPrompt(tid, cur) {
-  const n = prompt('New tunnel name:', cur || '');
+  const n = await uiPrompt('Enter a new display name for this tunnel:', cur || '', 'Rename Tunnel', 'Rename');
   if (!n || n.trim() === cur) return;
   try {
     await api(`/api/tunnels/${tid}/rename`, { method: 'POST', body: JSON.stringify({ name: n.trim() }) });
@@ -5358,17 +6216,9 @@ async function renameTunnelPrompt(tid, cur) {
   } catch (e) { toast(e.message); }
 }
 
-async function syncAllTunnelNames() {
-  try {
-    const res = await api('/api/tunnels/sync-names', { method: 'POST' });
-    toast(`Synced ${res.updated ?? 0} tunnel name(s)`);
-    await refreshAll();
-  } catch (e) { toast(e.message); }
-}
-
 async function switchTunnelMode(tid) {
   const mode = document.getElementById(`sw-${tid}`).value;
-  if (!confirm(`Switch BOTH Kharej and Iran ends to ${mode.toUpperCase()}?`)) return;
+  if (!(await uiConfirm(`Switch BOTH Kharej and Iran ends to ${mode.toUpperCase()}?`, 'Switch Protocol', false, `Switch to ${mode.toUpperCase()}`))) return;
   showOutputLoading(`Switch Mode → ${mode.toUpperCase()}`, 'Updating both servers...', 'switch_mode');
   try {
     const res = await api(`/api/tunnels/${tid}/switch-mode`, { method: 'POST', body: JSON.stringify({ mode }) });
@@ -5378,7 +6228,7 @@ async function switchTunnelMode(tid) {
 }
 
 async function deleteTunnel(tid, pn) {
-  if (!confirm(`Delete paired tunnel #${pn} from BOTH Kharej and Iran?`)) return;
+  if (!(await uiConfirm(`Delete paired tunnel #${pn} from BOTH Kharej and Iran?`, 'Delete Tunnel', true, 'Delete Both'))) return;
   showOutputLoading(`Delete Tunnel #${pn}`, 'Removing from both servers...', 'delete');
   try {
     const res = await api(`/api/tunnels/${tid}`, { method: 'DELETE' });
@@ -5423,7 +6273,7 @@ async function switchNodeTunnelMode(nid, peerNumber, selId, label) {
 }
 
 async function deleteNodeTunnel(nid, nodeName, peerNumber, label) {
-  if (!confirm(`Delete tunnel ${label} from ${nodeName}?`)) return;
+  if (!(await uiConfirm(`Delete tunnel ${label} from ${nodeName}?`, 'Delete Tunnel', true, 'Delete'))) return;
   await nodeTunnelAct(nid, peerNumber, 'delete', `Delete ${label} on ${nodeName}`);
 }
 
@@ -5595,6 +6445,7 @@ async function loadPortsModal() {
   }
   document.getElementById('portsTitle').textContent = `Port Forwarding — #${pn} (${sname})`;
   loadPortProfiles();
+  _populateClonePortsSelect();
   document.getElementById('portsBody').textContent = 'Loading...';
   document.getElementById('portsTableWrap').innerHTML = '<div style="padding:12px; color:var(--muted); font-size:0.8rem;">Loading rules...</div>';
   try {
@@ -5762,6 +6613,8 @@ async function loadSettings() {
     }
     document.getElementById('setDailyRep').checked = !!s.daily_report_enabled;
     document.getElementById('setDailyHour').value = s.daily_report_hour ?? 9;
+    if (document.getElementById('setAutoStHours')) document.getElementById('setAutoStHours').value = String(s.auto_speedtest_hours ?? 0);
+    _renderTotpState(!!s.totp_enabled);
     const errBox = document.getElementById('tgErrorBox');
     if (state.tg_error) {
       errBox.textContent = `Telegram API Error: ${state.tg_error}`;
@@ -5793,6 +6646,7 @@ document.getElementById('settingsForm').addEventListener('submit', async (e) => 
         auto_heal_failover_proto: document.getElementById('setHealFailover').value || '',
         daily_report_enabled: document.getElementById('setDailyRep').checked,
         daily_report_hour: parseInt(document.getElementById('setDailyHour').value || '9', 10),
+        auto_speedtest_hours: parseInt(document.getElementById('setAutoStHours')?.value || '0', 10),
       }),
     });
     toast('Settings saved');
@@ -5801,7 +6655,7 @@ document.getElementById('settingsForm').addEventListener('submit', async (e) => 
 });
 
 async function regenJoinToken() {
-  if (!confirm('Regenerate join token? Existing connected servers stay online; only new auto-connect commands will use the new token.')) return;
+  if (!(await uiConfirm('Regenerate join token?\nExisting connected servers stay online; only new auto-connect commands will use the new token.', 'Regenerate Join Token', true, 'Regenerate'))) return;
   const res = await api('/api/settings', { method: 'POST', body: JSON.stringify({ regenerate_join_token: true }) });
   state.join_token = res.join_token;
   document.getElementById('settingsJoinToken').textContent = res.join_token;
@@ -6009,12 +6863,38 @@ async function runBulkAction(action, title) {
 }
 
 /* Command Palette (Ctrl+K) */
+let _cmdItems = [];
+let _cmdSelIdx = 0;
+
 function openCmdPalette() {
   document.getElementById('cmdInput').value = '';
+  _cmdSelIdx = 0;
   document.getElementById('cmdModal').classList.remove('hidden');
   renderCmdPalette();
   setTimeout(() => document.getElementById('cmdInput').focus(), 20);
 }
+
+function _highlightCmdItem() {
+  const btns = document.querySelectorAll('#cmdList .cmd-item');
+  btns.forEach((b, i) => b.classList.toggle('selected', i === _cmdSelIdx));
+  if (btns[_cmdSelIdx]) btns[_cmdSelIdx].scrollIntoView({ block: 'nearest' });
+}
+
+document.getElementById('cmdInput').addEventListener('keydown', (e) => {
+  if (!_cmdItems.length) return;
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    _cmdSelIdx = (_cmdSelIdx + 1) % _cmdItems.length;
+    _highlightCmdItem();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    _cmdSelIdx = (_cmdSelIdx - 1 + _cmdItems.length) % _cmdItems.length;
+    _highlightCmdItem();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (_cmdItems[_cmdSelIdx]) _cmdItems[_cmdSelIdx].fn();
+  }
+});
 
 function renderCmdPalette() {
   const q = (document.getElementById('cmdInput').value || '').trim().toLowerCase();
@@ -6034,12 +6914,15 @@ function renderCmdPalette() {
     ...(state.tunnels || []).map(t => ({ label: `Tunnel #${t.peer_number}: ${t.name || (t.kharej_name + ' - ' + t.iran_name)}`, tag: t.protocol.toUpperCase(), fn: () => { closeModal('cmdModal'); openPairedTunnelDrawer(t.id); } })),
   ].filter(x => !q || x.label.toLowerCase().includes(q) || x.tag.toLowerCase().includes(q));
 
+  _cmdItems = items.slice(0, 14);
+  _cmdSelIdx = 0;
   const list = document.getElementById('cmdList');
   list.innerHTML = '';
-  items.slice(0, 14).forEach(it => {
+  _cmdItems.forEach((it, idx) => {
     const b = document.createElement('button');
-    b.className = 'cmd-item';
+    b.className = 'cmd-item' + (idx === 0 ? ' selected' : '');
     b.innerHTML = `<span>${esc(it.label)}</span><span class="pill pill-neutral">${esc(it.tag)}</span>`;
+    b.onmouseenter = () => { _cmdSelIdx = idx; _highlightCmdItem(); };
     b.onclick = it.fn;
     list.appendChild(b);
   });
@@ -6056,6 +6939,78 @@ let _lastSrvChartHtml = '';
 let _lastTunChartHtml = '';
 let _lastStHistHtml = '';
 
+let _topoScale = 1;
+let _topoPanX = 0;
+let _topoPanY = 0;
+let _topoPanning = false;
+let _topoPanStart = null;
+let _topoConnectMode = false;
+let _topoPickKharej = null;
+
+function topoZoom(delta) {
+  _topoScale = Math.max(0.6, Math.min(2.2, Number((_topoScale + delta).toFixed(2))));
+  const lbl = document.getElementById('topoZoomLbl');
+  if (lbl) lbl.textContent = `${Math.round(_topoScale * 100)}%`;
+  _applyTopoTransform();
+}
+
+function topoResetView() {
+  _topoScale = 1; _topoPanX = 0; _topoPanY = 0;
+  const lbl = document.getElementById('topoZoomLbl');
+  if (lbl) lbl.textContent = '100%';
+  _applyTopoTransform();
+}
+
+function _applyTopoTransform() {
+  const g = document.getElementById('topoViewport');
+  if (g) g.setAttribute('transform', `translate(${_topoPanX},${_topoPanY}) scale(${_topoScale})`);
+}
+
+function toggleTopoConnectMode(forceState) {
+  _topoConnectMode = typeof forceState === 'boolean' ? forceState : !_topoConnectMode;
+  _topoPickKharej = null;
+  const btn = document.getElementById('topoConnectBtn');
+  const ban = document.getElementById('topoConnectBanner');
+  if (btn) btn.classList.toggle('btn-primary', _topoConnectMode);
+  if (ban) ban.classList.toggle('hidden', !_topoConnectMode);
+  const hint = document.getElementById('topoConnectHint');
+  if (hint) hint.textContent = 'Step 1: Click a Kharej server (left column) to start a new tunnel.';
+  renderTopology();
+}
+
+function onTopoNodeClick(nodeId, role) {
+  if (!_topoConnectMode) {
+    openDrawer(nodeId);
+    return;
+  }
+  if (!_topoPickKharej) {
+    if (role === 'iran') { toast('Pick a Kharej server first (left column)'); return; }
+    _topoPickKharej = nodeId;
+    const n = (state.nodes || []).find(x => x.id === nodeId);
+    const hint = document.getElementById('topoConnectHint');
+    if (hint) hint.textContent = `Step 2: Selected Kharej "${n?.name || nodeId}" — now click an Iran server (right column).`;
+    renderTopology();
+  } else {
+    if (role !== 'iran') {
+      _topoPickKharej = nodeId;
+      const n = (state.nodes || []).find(x => x.id === nodeId);
+      const hint = document.getElementById('topoConnectHint');
+      if (hint) hint.textContent = `Step 2: Selected Kharej "${n?.name || nodeId}" — now click an Iran server (right column).`;
+      renderTopology();
+      return;
+    }
+    const khId = _topoPickKharej;
+    toggleTopoConnectMode(false);
+    openCreateTunnelModal();
+    setTimeout(() => {
+      const khSel = document.getElementById('ctKharej');
+      const irSel = document.getElementById('ctIran');
+      if (khSel) khSel.value = khId;
+      if (irSel) irSel.value = nodeId;
+    }, 20);
+  }
+}
+
 function renderTopology() {
   const wrap = document.getElementById('topologyCanvas');
   if (!wrap) return;
@@ -6066,8 +7021,8 @@ function renderTopology() {
     return;
   }
   const rows = Math.max(khNodes.length, irNodes.length, 1);
-  const rowH = 92;
-  const H = Math.max(360, rows * rowH + 70);
+  const rowH = 96;
+  const H = Math.max(380, rows * rowH + 80);
   const W = 900;
   const leftX = 34, rightX = 636, boxW = 230, boxH = 64;
   const posMap = {};
@@ -6081,31 +7036,73 @@ function renderTopology() {
     posMap[n.id] = { x: rightX, y, cx: rightX, cy: y + boxH / 2, node: n };
   });
 
-  const linksSvg = (state.tunnels || []).map((t, idx) => {
+  const pairTotals = {};
+  const pairIdx = {};
+  const pairedKeys = new Set();
+  (state.tunnels || []).forEach(t => {
+    const pk = `${t.kharej_node_id}->${t.iran_node_id}`;
+    pairTotals[pk] = (pairTotals[pk] || 0) + 1;
+    pairedKeys.add(`${t.kharej_node_id}:${t.kharej_peer_number || t.peer_number}`);
+    pairedKeys.add(`${t.iran_node_id}:${t.iran_peer_number || t.peer_number}`);
+  });
+
+  const linksSvg = (state.tunnels || []).map((t) => {
     const a = posMap[t.kharej_node_id], b = posMap[t.iran_node_id];
     if (!a || !b) return '';
+    const pk = `${t.kharej_node_id}->${t.iran_node_id}`;
+    const slot = pairIdx[pk] || 0;
+    pairIdx[pk] = slot + 1;
+    const total = pairTotals[pk] || 1;
     const tr = getPairedTraffic(t);
     const stroke = !tr.up ? '#f43f5e' : (tr.pingMs === null || (tr.lossPct || 0) >= 20 ? '#f43f5e' : ((tr.lossPct || 0) > 0 || tr.pingMs >= 140 ? '#f59e0b' : '#22c55e'));
     const width = Math.max(2, Math.min(6, 2 + Math.log10(tr.totalMbps + 1) * 1.4));
-    const offset = ((idx % 3) - 1) * 16;
+    const spread = total > 1 ? (slot - (total - 1) / 2) * 34 : 0;
     const midX = (a.cx + b.cx) / 2;
-    const midY = (a.cy + b.cy) / 2 + offset;
-    const d = `M ${a.cx} ${a.cy} C ${midX - 60} ${a.cy + offset}, ${midX + 60} ${b.cy + offset}, ${b.cx} ${b.cy}`;
+    const midY = (a.cy + b.cy) / 2 + spread;
+    const d = `M ${a.cx} ${a.cy} C ${midX - 60} ${a.cy + spread}, ${midX + 60} ${b.cy + spread}, ${b.cx} ${b.cy}`;
     const lbl = `#${t.peer_number} ${t.protocol.toUpperCase()} • ${tr.pingMs !== null ? tr.pingMs.toFixed(0)+'ms' : 'Down'}${tr.totalMbps >= 0.5 ? ' • '+tr.totalMbps.toFixed(0)+'M' : ''}`;
+    const tip = `#${t.peer_number} ${t.name || ''} (${t.protocol.toUpperCase()}) | ${t.kharej_name} -> ${t.iran_name} | Ping: ${tr.pingMs !== null ? tr.pingMs.toFixed(1)+'ms' : 'Down'} | Loss: ${tr.lossPct ?? '-'}% | DL: ${tr.rxMbps.toFixed(1)} Mbps / UL: ${tr.txMbps.toFixed(1)} Mbps`;
     return `
       <g onclick="openPairedTunnelDrawer(${t.id})" style="cursor:pointer;">
+        <title>${esc(tip)}</title>
         <path class="topo-link" d="${d}" stroke="${stroke}" stroke-width="${width}" opacity="0.55" />
         ${tr.up ? `<path class="topo-link-flow" d="${d}" stroke="${stroke}" stroke-width="${Math.max(1.5, width - 0.8)}" opacity="0.95" />` : ''}
-        <rect x="${midX - 72}" y="${midY - 11}" width="144" height="22" rx="11" fill="#0b1222" stroke="${stroke}" stroke-opacity="0.5" stroke-width="1"/>
+        <rect x="${midX - 76}" y="${midY - 11}" width="152" height="22" rx="11" fill="#0b1222" stroke="${stroke}" stroke-opacity="0.55" stroke-width="1"/>
         <text x="${midX}" y="${midY + 4}" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-family="ui-monospace, monospace" font-weight="600">${esc(lbl)}</text>
       </g>`;
   }).join('');
 
+  // Standalone (unpaired) tunnels shown as dashed stub links
+  const standaloneSvg = [];
+  for (const n of (state.nodes || [])) {
+    const p = posMap[n.id];
+    if (!p) continue;
+    let sIdx = 0;
+    for (const t of (n.tunnels || [])) {
+      if (pairedKeys.has(`${n.id}:${t.num}`)) continue;
+      const isLeft = n.role !== 'iran';
+      const x1 = p.cx;
+      const y1 = p.cy + (sIdx * 18) - 10;
+      const x2 = isLeft ? x1 + 115 : x1 - 115;
+      const stroke = t.state === 'Connected' ? '#38bdf8' : '#f43f5e';
+      const lbl = `${t.dev || '#' + t.num} (${t.remote || '?'})`;
+      standaloneSvg.push(`
+        <g onclick="openNodeTunnelDrawer('${n.id}','${esc(String(t.num))}')" style="cursor:pointer;">
+          <title>Standalone: ${esc(lbl)}</title>
+          <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y1}" stroke="${stroke}" stroke-width="1.8" stroke-dasharray="5 4" opacity="0.75"/>
+          <circle cx="${x2}" cy="${y1}" r="3.5" fill="${stroke}"/>
+          <text x="${isLeft ? x2 + 6 : x2 - 6}" y="${y1 + 3}" text-anchor="${isLeft ? 'start' : 'end'}" fill="#94a3b8" font-size="9.5" font-family="ui-monospace, monospace">${esc(lbl.slice(0, 24))}</text>
+        </g>`);
+      sIdx++;
+    }
+  }
+
   const drawNode = (p) => {
     const n = p.node, on = n.status === 'online', m = n.metrics || {};
     const stroke = on ? (n.role === 'iran' ? 'rgba(167,139,250,0.5)' : 'rgba(56,189,248,0.5)') : 'rgba(244,63,94,0.55)';
+    const picked = _topoConnectMode && _topoPickKharej === n.id;
     return `
-      <g class="topo-node" onclick="openDrawer('${n.id}')">
+      <g class="topo-node ${picked ? 'connect-pick' : ''}" onclick="onTopoNodeClick('${n.id}','${n.role}')">
         <rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="12" fill="#111a2e" stroke="${stroke}" stroke-width="1.2"/>
         <circle cx="${p.x + 16}" cy="${p.y + 22}" r="4.5" fill="${on ? '#22c55e' : '#f43f5e'}"/>
         <text x="${p.x + 28}" y="${p.y + 26}" fill="#f1f5f9" font-size="13" font-weight="700">${esc((n.name || '').slice(0, 20))}</text>
@@ -6115,11 +7112,33 @@ function renderTopology() {
 
   wrap.innerHTML = `
     <svg class="topo-svg" viewBox="0 0 ${W} ${H}">
-      <text x="${leftX}" y="22" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="1">KHAREJ NODES (${khNodes.length})</text>
-      <text x="${rightX}" y="22" fill="#a78bfa" font-size="11" font-weight="700" letter-spacing="1">IRAN NODES (${irNodes.length})</text>
-      ${linksSvg}
-      ${Object.values(posMap).map(drawNode).join('')}
+      <g id="topoViewport" transform="translate(${_topoPanX},${_topoPanY}) scale(${_topoScale})">
+        <text x="${leftX}" y="22" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="1">KHAREJ NODES (${khNodes.length})</text>
+        <text x="${rightX}" y="22" fill="#a78bfa" font-size="11" font-weight="700" letter-spacing="1">IRAN NODES (${irNodes.length})</text>
+        ${linksSvg}
+        ${standaloneSvg.join('')}
+        ${Object.values(posMap).map(drawNode).join('')}
+      </g>
     </svg>`;
+
+  if (!wrap._panBound) {
+    wrap._panBound = true;
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.topo-node') || e.target.closest('g[onclick]')) return;
+      _topoPanning = true;
+      _topoPanStart = { x: e.clientX - _topoPanX, y: e.clientY - _topoPanY };
+      wrap.classList.add('panning');
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!_topoPanning || !_topoPanStart) return;
+      _topoPanX = e.clientX - _topoPanStart.x;
+      _topoPanY = e.clientY - _topoPanStart.y;
+      _applyTopoTransform();
+    });
+    window.addEventListener('mouseup', () => {
+      if (_topoPanning) { _topoPanning = false; wrap.classList.remove('panning'); }
+    });
+  }
 }
 
 function toggleWallboard(show) {
@@ -6134,7 +7153,13 @@ function renderWallboard() {
   const wbStats = document.getElementById('wbStats');
   if (wbStats) wbStats.innerHTML = document.getElementById('statsRow').innerHTML;
 
-  document.getElementById('wbTunnels').innerHTML = (state.tunnels || []).map(t => {
+  const wbTuns = [...(state.tunnels || [])].sort((a, b) => {
+    const ta = getPairedTraffic(a), tb = getPairedTraffic(b);
+    const ba = (!ta.up || (ta.probes > 0 && (ta.pingMs === null || (ta.lossPct || 0) >= 20))) ? 0 : 1;
+    const bb = (!tb.up || (tb.probes > 0 && (tb.pingMs === null || (tb.lossPct || 0) >= 20))) ? 0 : 1;
+    return ba - bb;
+  });
+  document.getElementById('wbTunnels').innerHTML = wbTuns.map(t => {
     const tr = getPairedTraffic(t);
     const bad = !tr.up || (tr.probes > 0 && (tr.pingMs === null || (tr.lossPct || 0) >= 20));
     return `
@@ -6151,7 +7176,8 @@ function renderWallboard() {
       </div>`;
   }).join('') || '<div class="empty">No paired tunnels.</div>';
 
-  document.getElementById('wbServers').innerHTML = (state.nodes || []).map(n => {
+  const wbSrvs = [...(state.nodes || [])].sort((a, b) => (a.status === 'online' ? 1 : 0) - (b.status === 'online' ? 1 : 0));
+  document.getElementById('wbServers').innerHTML = wbSrvs.map(n => {
     const on = n.status === 'online', m = n.metrics || {};
     return `
       <div class="wb-tile ${!on ? 'bad' : ''}" onclick="toggleWallboard(false); openDrawer('${n.id}')">
@@ -6166,44 +7192,76 @@ function renderWallboard() {
 }
 
 /* SVG Area Chart Builder */
+function _smoothPath(coords) {
+  if (coords.length < 2) return '';
+  let d = `M${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+  for (let i = 1; i < coords.length; i++) {
+    const [x0, y0] = coords[i - 1];
+    const [x1, y1] = coords[i];
+    const cx = ((x0 + x1) / 2).toFixed(1);
+    d += ` C${cx},${y0.toFixed(1)} ${cx},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+  }
+  return d;
+}
+
 function _buildAreaChartSvg(points, seriesDefs, ySuffix = '') {
   if (!points || points.length < 2) {
-    return '<div style="font-size:0.75rem; color:var(--muted); padding:18px 0; text-align:center;">Collecting history samples (updates every 30s)...</div>';
+    return '<div style="font-size:0.75rem; color:var(--muted); padding:20px 0; text-align:center;">Collecting history samples (updates every 30s)...</div>';
   }
-  const W = 380, H = 90, padT = 8, padB = 14;
-  let maxV = 1;
+  const W = 380, H = 112, padT = 18, padB = 18, padR = 6;
+  let maxRaw = 1;
   for (const s of seriesDefs) {
     for (const p of points) {
       const v = Number(p[s.key] ?? 0);
-      if (!isNaN(v) && v > maxV) maxV = v;
+      if (!isNaN(v) && v > maxRaw) maxRaw = v;
     }
   }
+  const maxV = ySuffix === '%' ? Math.min(100, Math.max(25, Math.ceil(maxRaw / 10) * 10 + 10)) : (maxRaw * 1.15);
+  const midV = maxV / 2;
+  const usableW = W - padR;
   const usableH = H - padT - padB;
-  const xOf = (i) => (i / Math.max(1, points.length - 1)) * W;
-  const yOf = (v) => padT + usableH - (Math.max(0, v) / maxV) * usableH;
+  const xOf = (i) => (i / Math.max(1, points.length - 1)) * usableW;
+  const yOf = (v) => padT + usableH - (Math.max(0, Math.min(maxV, v)) / maxV) * usableH;
 
   const paths = seriesDefs.map((s, si) => {
     const coords = points.map((p, i) => [xOf(i), yOf(Number(p[s.key] ?? 0) || 0)]);
-    const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ');
-    const areaD = `${lineD} L${W},${padT + usableH} L0,${padT + usableH} Z`;
+    const lineD = _smoothPath(coords);
+    const last = coords[coords.length - 1];
+    const areaD = `${lineD} L${last[0].toFixed(1)},${(padT + usableH).toFixed(1)} L0,${(padT + usableH).toFixed(1)} Z`;
     const gid = `cg_${s.key}_${si}_${Math.floor(Math.random()*9999)}`;
     return `
-      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${s.color}" stop-opacity="0.34"/><stop offset="100%" stop-color="${s.color}" stop-opacity="0.02"/></linearGradient></defs>
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${s.color}" stop-opacity="0.32"/><stop offset="100%" stop-color="${s.color}" stop-opacity="0.01"/></linearGradient></defs>
       <path d="${areaD}" fill="url(#${gid})"/>
-      <path d="${lineD}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+      <path d="${lineD}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle class="chart-beacon-ring" cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="4" fill="${s.color}" opacity="0.4"/>
+      <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.6" fill="#fff" stroke="${s.color}" stroke-width="1.6"/>`;
   }).join('');
 
   const tStart = new Date(points[0].ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const tMid = new Date(points[Math.floor(points.length / 2)].ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const tEnd = new Date(points[points.length - 1].ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const fmtY = (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)}${ySuffix}`;
+  const midY = padT + usableH / 2;
+
+  const cid = 'ch_' + Math.random().toString(36).slice(2, 9);
+  window._chartStore = window._chartStore || {};
+  window._chartStore[cid] = { points, seriesDefs, ySuffix, W, H, padT, usableH, usableW };
   return `
-    <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-      <line x1="0" y1="${padT}" x2="${W}" y2="${padT}" stroke="rgba(148,163,184,0.1)" stroke-dasharray="3 3"/>
-      <line x1="0" y1="${padT + usableH}" x2="${W}" y2="${padT + usableH}" stroke="rgba(148,163,184,0.14)"/>
-      ${paths}
-      <text x="2" y="${padT + 9}" fill="#8494ad" font-size="9" font-family="ui-monospace, monospace">${maxV.toFixed(maxV < 10 ? 1 : 0)}${ySuffix}</text>
-      <text x="2" y="${H - 2}" fill="#64748b" font-size="8.5" font-family="ui-monospace, monospace">${tStart}</text>
-      <text x="${W - 2}" y="${H - 2}" text-anchor="end" fill="#64748b" font-size="8.5" font-family="ui-monospace, monospace">${tEnd}</text>
-    </svg>`;
+    <div class="chart-wrap" onmousemove="_onChartHover(event,'${cid}')" onmouseleave="_onChartLeave('${cid}')">
+      <svg class="chart-svg" id="${cid}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <line x1="0" y1="${padT}" x2="${W}" y2="${padT}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3"/>
+        <line x1="0" y1="${midY}" x2="${W}" y2="${midY}" stroke="rgba(148,163,184,0.08)" stroke-dasharray="3 3"/>
+        <line x1="0" y1="${padT + usableH}" x2="${W}" y2="${padT + usableH}" stroke="rgba(148,163,184,0.16)"/>
+        ${paths}
+        <line id="${cid}_xh" x1="0" y1="${padT}" x2="0" y2="${padT + usableH}" stroke="rgba(56,189,248,0.65)" stroke-width="1.2" stroke-dasharray="2 2" style="display:none;"/>
+        <text x="0" y="${padT - 5}" fill="#8494ad" font-size="8.5" font-family="ui-monospace, monospace">${fmtY(maxV)}</text>
+        <text x="0" y="${midY - 3}" fill="#64748b" font-size="8" font-family="ui-monospace, monospace">${fmtY(midV)}</text>
+        <text x="0" y="${H - 3}" fill="#64748b" font-size="8.5" font-family="ui-monospace, monospace">${tStart}</text>
+        <text x="${W / 2}" y="${H - 3}" text-anchor="middle" fill="#64748b" font-size="8.5" font-family="ui-monospace, monospace">${tMid}</text>
+        <text x="${W - 2}" y="${H - 3}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-family="ui-monospace, monospace">${tEnd}</text>
+      </svg>
+      <div class="chart-tip mono hidden" id="${cid}_tip"></div>
+    </div>`;
 }
 
 async function loadNodeChart(nodeId, hours = 6) {
@@ -6213,12 +7271,38 @@ async function loadNodeChart(nodeId, hours = 6) {
   try {
     const res = await api(`/api/history/node/${nodeId}?hours=${hours}`);
     const pts = res.points || [];
-    const btns = [0.25, 1, 6, 24].map(h => `<button type="button" class="seg-btn ${hours === h ? 'active' : ''}" style="padding:2px 7px; font-size:0.7rem;" onclick="loadNodeChart('${nodeId}',${h})">${h < 1 ? '15m' : h + 'h'}</button>`).join('');
+    const node = (state.nodes || []).find(x => x.id === nodeId);
+    const m = node?.metrics || {};
+    const cpuVals = pts.map(p => Number(p.cpu ?? 0)).filter(v => !isNaN(v));
+    const ramVals = pts.map(p => Number(p.ram ?? 0)).filter(v => !isNaN(v));
+    const curCpu = m.cpu || (cpuVals.length ? `${cpuVals[cpuVals.length - 1].toFixed(1)}%` : '-');
+    const peakCpu = cpuVals.length ? `${Math.max(...cpuVals).toFixed(0)}%` : '-';
+    const curRam = m.ram_pct || (ramVals.length ? `${ramVals[ramVals.length - 1].toFixed(0)}%` : '-');
+    const peakRam = ramVals.length ? `${Math.max(...ramVals).toFixed(0)}%` : '-';
+    const curDisk = m.disk_pct || '-';
+    const btns = [0.25, 1, 6, 24].map(h => `<button type="button" class="seg-btn ${hours === h ? 'active' : ''}" style="padding:3px 8px; font-size:0.71rem;" onclick="loadNodeChart('${nodeId}',${h})">${h < 1 ? '15m' : h + 'h'}</button>`).join('');
     _lastSrvChartHtml = `
       <div class="chart-box">
         <div class="chart-head">
-          <div class="chart-legend"><span><i style="background:#38bdf8"></i>CPU %</span><span><i style="background:#a78bfa"></i>RAM %</span></div>
-          <div class="segmented">${btns}</div>
+          <div class="action-group-title" style="margin:0;">Resource History</div>
+          <div class="segmented" style="padding:2px;">${btns}</div>
+        </div>
+        <div class="chart-stats-row mono">
+          <div class="chart-stat-pill">
+            <span class="chart-stat-top"><span><i style="background:#38bdf8"></i>CPU</span></span>
+            <span class="chart-stat-val">${esc(curCpu)}</span>
+            <span class="chart-stat-sub">Peak ${esc(peakCpu)}</span>
+          </div>
+          <div class="chart-stat-pill">
+            <span class="chart-stat-top"><span><i style="background:#a78bfa"></i>RAM</span></span>
+            <span class="chart-stat-val">${esc(curRam)}</span>
+            <span class="chart-stat-sub">Peak ${esc(peakRam)}</span>
+          </div>
+          <div class="chart-stat-pill">
+            <span class="chart-stat-top"><span><i style="background:#4ade80"></i>Disk</span></span>
+            <span class="chart-stat-val">${esc(curDisk)}</span>
+            <span class="chart-stat-sub">Up ${esc(m.uptime || '-')}</span>
+          </div>
         </div>
         ${_buildAreaChartSvg(pts, [{ key: 'cpu', color: '#38bdf8' }, { key: 'ram', color: '#a78bfa' }], '%')}
       </div>`;
@@ -6233,12 +7317,36 @@ async function loadTunnelChart(tid, hours = 6) {
   try {
     const res = await api(`/api/history/tunnel/${tid}?hours=${hours}`);
     const pts = res.points || [];
-    const btns = [0.25, 1, 6, 24].map(h => `<button type="button" class="seg-btn ${hours === h ? 'active' : ''}" style="padding:2px 7px; font-size:0.7rem;" onclick="loadTunnelChart(${tid},${h})">${h < 1 ? '15m' : h + 'h'}</button>`).join('');
+    const pVals = pts.map(p => Number(p.ping_ms)).filter(v => !isNaN(v) && v > 0);
+    const rxVals = pts.map(p => Number(p.rx ?? 0)).filter(v => !isNaN(v));
+    const txVals = pts.map(p => Number(p.tx ?? 0)).filter(v => !isNaN(v));
+    const avgP = pVals.length ? `${(pVals.reduce((a, b) => a + b, 0) / pVals.length).toFixed(1)} ms` : '-';
+    const rangeP = pVals.length ? `${Math.min(...pVals).toFixed(0)}–${Math.max(...pVals).toFixed(0)} ms` : 'no samples';
+    const peakRx = rxVals.length ? `${Math.max(...rxVals).toFixed(1)} M` : '-';
+    const peakTx = txVals.length ? `${Math.max(...txVals).toFixed(1)} M` : '-';
+    const btns = [0.25, 1, 6, 24].map(h => `<button type="button" class="seg-btn ${hours === h ? 'active' : ''}" style="padding:3px 8px; font-size:0.71rem;" onclick="loadTunnelChart(${tid},${h})">${h < 1 ? '15m' : h + 'h'}</button>`).join('');
     _lastTunChartHtml = `
       <div class="chart-box">
         <div class="chart-head">
-          <div class="chart-legend"><span><i style="background:#4ade80"></i>Ping ms</span><span><i style="background:#38bdf8"></i>DL Mbps</span><span><i style="background:#a78bfa"></i>UL Mbps</span></div>
-          <div class="segmented">${btns}</div>
+          <div class="action-group-title" style="margin:0;">Tunnel History</div>
+          <div class="segmented" style="padding:2px;">${btns}</div>
+        </div>
+        <div class="chart-stats-row mono">
+          <div class="chart-stat-pill">
+            <span class="chart-stat-top"><span><i style="background:#4ade80"></i>Avg Ping</span></span>
+            <span class="chart-stat-val">${avgP}</span>
+            <span class="chart-stat-sub">${rangeP}</span>
+          </div>
+          <div class="chart-stat-pill">
+            <span class="chart-stat-top"><span><i style="background:#38bdf8"></i>Peak DL</span></span>
+            <span class="chart-stat-val bw-rx">${peakRx}</span>
+            <span class="chart-stat-sub">Mbps</span>
+          </div>
+          <div class="chart-stat-pill">
+            <span class="chart-stat-top"><span><i style="background:#a78bfa"></i>Peak UL</span></span>
+            <span class="chart-stat-val bw-tx">${peakTx}</span>
+            <span class="chart-stat-sub">Mbps</span>
+          </div>
         </div>
         ${_buildAreaChartSvg(pts, [{ key: 'ping_ms', color: '#4ade80' }], 'ms')}
         ${_buildAreaChartSvg(pts, [{ key: 'rx', color: '#38bdf8' }, { key: 'tx', color: '#a78bfa' }], 'M')}
@@ -6284,7 +7392,7 @@ async function openBenchProtocolsModal(tid) {
   const t = (state.tunnels || []).find(x => x.id === tid);
   if (!t) return;
   const defProtos = ['gre', 'xgre', 'ipip', 'fou-gre', 'vxlan'];
-  if (!confirm(`Benchmark protocols (${defProtos.join(', ').toUpperCase()}) on Tunnel #${t.peer_number}?\nThis briefly switches the tunnel between protocols (~30-45s) and restores ${t.protocol.toUpperCase()} afterward.`)) return;
+  if (!(await uiConfirm(`Benchmark protocols (${defProtos.join(', ').toUpperCase()}) on Tunnel #${t.peer_number}?\nThis briefly switches the tunnel (~30-45s) and restores ${t.protocol.toUpperCase()} afterward.`, 'Protocol Auto-Benchmark', false, 'Start Benchmark'))) return;
 
   document.getElementById('benchTitle').textContent = `Protocol Auto-Benchmark — #${t.peer_number}`;
   document.getElementById('benchBody').innerHTML = `
@@ -6375,15 +7483,18 @@ function renderBulkTunnelBar() {
       <button class="btn btn-xs" onclick="runBulkTunnels('speedtest','Speed Test Selected Tunnels')">Speed Test</button>
       <select id="bulkTunProto" style="width:auto; padding:4px 8px; font-size:0.75rem;">${protoOpts}</select>
       <button class="btn btn-primary btn-xs" onclick="runBulkTunnels('switch_mode','Batch Switch Protocol')">Switch Proto</button>
+      <select id="bulkPortProf" style="width:auto; max-width:165px; padding:4px 8px; font-size:0.75rem;"><option value="">Port profile...</option></select>
+      <button class="btn btn-success btn-xs" onclick="applyBulkPortProfile()">Apply Ports</button>
       <button class="btn btn-ghost btn-xs" onclick="toggleAllTunnelsSel(false)">Clear</button>
     </div>`;
+  _populateBulkPortProfiles();
 }
 
 async function runBulkTunnels(action, title) {
   const ids = Array.from(selectedTunnelIds);
   if (!ids.length) return;
   const proto = action === 'switch_mode' ? document.getElementById('bulkTunProto')?.value : '';
-  if (action === 'switch_mode' && !confirm(`Switch ${ids.length} selected tunnel(s) to ${proto.toUpperCase()}?`)) return;
+  if (action === 'switch_mode' && !(await uiConfirm(`Switch ${ids.length} selected tunnel(s) to ${proto.toUpperCase()}?`, 'Batch Switch Protocol', false, `Switch ${ids.length}`))) return;
 
   document.getElementById('bulkTitle').textContent = title;
   document.getElementById('bulkPickView').classList.add('hidden');
@@ -6443,7 +7554,7 @@ async function saveCurrentPortProfile() {
   const proto = document.getElementById('pfProto').value;
   const peer_port = document.getElementById('pfPeerPort').value.trim();
   if (!ports) { toast('Enter port(s) first'); return; }
-  const name = prompt('Profile name:', `${proto.toUpperCase()} ${ports}`);
+  const name = await uiPrompt('Enter a name for this port profile:', `${proto.toUpperCase()} ${ports}`, 'Save Port Profile', 'Save');
   if (!name || !name.trim()) return;
   try {
     await api('/api/port-profiles', { method: 'POST', body: JSON.stringify({ name: name.trim(), proto, ports, peer_port }) });
@@ -6453,7 +7564,7 @@ async function saveCurrentPortProfile() {
 }
 
 async function deletePortProfile(pid) {
-  if (!confirm('Delete this saved port profile?')) return;
+  if (!(await uiConfirm('Delete this saved port profile?', 'Delete Port Profile', true, 'Delete'))) return;
   try {
     await api(`/api/port-profiles/${pid}`, { method: 'DELETE' });
     await loadPortProfiles();
@@ -6484,10 +7595,10 @@ function openServerToolsModal(nodeId) {
   document.getElementById('stModalTitle').textContent = `More Tools — ${n.name}`;
   document.getElementById('stModalSub').textContent = `${n.public_ip || 'No IP'} • ${n.role === 'iran' ? 'Iran' : 'Kharej'}`;
 
-  const tile = (act, title, desc) => `
-    <button class="action-tile" ${dis} onclick="closeModal('serverToolsModal'); nodeAct('${n.id}','${act}','${esc(title)} — ${esc(n.name)}')">
-      <strong>${title}</strong>
-      <span>${desc}</span>
+  const tile = (act, title, desc, ico = 'tune', color = 'cyan') => `
+    <button class="action-tile t-tile" ${dis} onclick="closeModal('serverToolsModal'); nodeAct('${n.id}','${act}','${esc(title)} — ${esc(n.name)}')">
+      <span class="t-ico ${color}">${_tIcon(ico)}</span>
+      <span class="t-txt"><strong>${title}</strong><span>${desc}</span></span>
     </button>
   `;
 
@@ -6502,7 +7613,7 @@ function openServerToolsModal(nodeId) {
           <button type="button" class="preset-chip" ${dis} onclick="closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}','dmesg -T | tail -n 20')">dmesg</button>
         </div>
         <div class="console-row">
-          <input id="execInput-${n.id}" ${dis} placeholder="Run bash command on ${esc(n.name)}..." onkeydown="if(event.key==='Enter'){event.preventDefault(); const v=this.value; closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}',v);}">
+          <input id="execInput-${n.id}" ${dis} placeholder="Run bash command (↑/↓ history)..." onkeydown="_onExecKey(event, this, '${n.id}', '${esc(n.name)}')">
           <button type="button" class="btn btn-primary btn-sm" ${dis} onclick="const inp=document.getElementById('execInput-${n.id}'); const v=inp?inp.value:''; closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}',v);">Run</button>
         </div>
       </div>
@@ -6525,24 +7636,24 @@ function openServerToolsModal(nodeId) {
     <div>
       <div class="action-group-title">Benchmarks &amp; Diagnostics</div>
       <div class="action-grid">
-        ${tile('benchmark', 'Bench.sh', 'CPU, Disk I/O & network speed')}
-        ${tile('media_ip_check', 'Media IP Check', 'Streaming & region unlock test')}
-        ${tile('automtu', 'Auto-MTU', 'Probe & apply optimal MTU')}
-        ${tile('fixip', 'Fix IP Change', 'Update stale local IPs')}
-        ${tile('telegram_report', 'Telegram Checkup', 'Send checkup report now')}
-        ${tile('update_script_github', 'Update Script (GitHub)', 'Pull latest from GitHub')}
+        ${tile('benchmark', 'Bench.sh', 'CPU, Disk I/O & speed', 'speed', 'cyan')}
+        ${tile('media_ip_check', 'Media IP Check', 'Streaming & AI unlocks', 'shield', 'violet')}
+        ${tile('automtu', 'Auto-MTU', 'Probe & apply best MTU', 'mtu', 'amber')}
+        ${tile('fixip', 'Fix IP Change', 'Update stale local IPs', 'restart', 'green')}
+        ${tile('telegram_report', 'Telegram Checkup', 'Send checkup report now', 'logs', 'cyan')}
+        ${tile('update_script_github', 'Update Script (GitHub)', 'Pull latest from GitHub', 'update', 'slate')}
       </div>
     </div>
 
     <div>
       <div class="action-group-title">Advanced Network Tuning</div>
       <div class="action-grid">
-        ${tile('forwarding_enable', 'Enable Forwarding', 'Turn on IPv4 & IPv6 forward')}
-        ${tile('socket_buffers', 'Socket Buffers', '256 MiB TCP & NIC tune')}
-        ${tile('tcp_cleanup', 'TCP Cleanup', 'Fast socket & conntrack')}
-        ${tile('file_limit', 'File Limits', 'Set ulimit to 1,048,576')}
-        ${tile('ipv6_on', 'Enable IPv6', 'Turn IPv6 on')}
-        ${tile('ipv6_off', 'Disable IPv6', 'Turn IPv6 off')}
+        ${tile('forwarding_enable', 'Enable Forwarding', 'IPv4 & IPv6 forwarding', 'swap', 'green')}
+        ${tile('socket_buffers', 'Socket Buffers', '256 MiB TCP & NIC tune', 'bw', 'cyan')}
+        ${tile('tcp_cleanup', 'TCP Cleanup', 'Fast socket & conntrack', 'clean', 'violet')}
+        ${tile('file_limit', 'File Limits', 'Set ulimit to 1,048,576', 'tune', 'amber')}
+        ${tile('ipv6_on', 'Enable IPv6', 'Turn IPv6 on', 'play', 'green')}
+        ${tile('ipv6_off', 'Disable IPv6', 'Turn IPv6 off', 'stop', 'rose')}
       </div>
     </div>
 
@@ -6620,15 +7731,353 @@ async function submitChangePass() {
   }
 }
 
+/* Interactive SVG Chart Hover Tooltip */
+function _onChartHover(ev, cid) {
+  const store = (window._chartStore || {})[cid];
+  const svg = document.getElementById(cid);
+  const tip = document.getElementById(cid + '_tip');
+  const xh = document.getElementById(cid + '_xh');
+  if (!store || !svg || !tip || !store.points.length) return;
+  const rect = svg.getBoundingClientRect();
+  const relX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+  const idx = Math.round(relX * (store.points.length - 1));
+  const pt = store.points[idx];
+  if (!pt) return;
+  const vx = (idx / Math.max(1, store.points.length - 1)) * store.usableW;
+  if (xh) { xh.setAttribute('x1', vx.toFixed(1)); xh.setAttribute('x2', vx.toFixed(1)); xh.style.display = 'block'; }
+  const tStr = new Date(pt.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const rows = store.seriesDefs.map(s => {
+    const val = pt[s.key];
+    const disp = (val === null || val === undefined) ? '—' : `${Number(val).toFixed(store.ySuffix === '%' ? 1 : 1)}${store.ySuffix}`;
+    return `<div class="chart-tip-row"><i style="background:${s.color}"></i><span>${esc(s.key.toUpperCase())}: ${disp}</span></div>`;
+  }).join('');
+  tip.innerHTML = `<div class="chart-tip-t">${tStr}</div>${rows}`;
+  tip.style.left = `${Math.max(16, Math.min(84, relX * 100))}%`;
+  tip.classList.remove('hidden');
+}
+
+function _onChartLeave(cid) {
+  const tip = document.getElementById(cid + '_tip');
+  const xh = document.getElementById(cid + '_xh');
+  if (tip) tip.classList.add('hidden');
+  if (xh) xh.style.display = 'none';
+}
+
+/* Console Command History (Up/Down Arrows) */
+let _execHist = JSON.parse(localStorage.getItem('gre_exec_hist') || '[]');
+let _execHistIdx = -1;
+
+function _saveExecHist(cmd) {
+  const c = (cmd || '').trim();
+  if (!c) return;
+  _execHist = [c, ..._execHist.filter(x => x !== c)].slice(0, 30);
+  _execHistIdx = -1;
+  localStorage.setItem('gre_exec_hist', JSON.stringify(_execHist));
+}
+
+function _onExecKey(ev, inp, nid, nodeName) {
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    const v = inp.value;
+    _saveExecHist(v);
+    closeModal('serverToolsModal');
+    runNodeExec(nid, nodeName, v);
+  } else if (ev.key === 'ArrowUp') {
+    if (!_execHist.length) return;
+    ev.preventDefault();
+    _execHistIdx = Math.min(_execHist.length - 1, _execHistIdx + 1);
+    inp.value = _execHist[_execHistIdx] || '';
+  } else if (ev.key === 'ArrowDown') {
+    if (!_execHist.length) return;
+    ev.preventDefault();
+    _execHistIdx = Math.max(-1, _execHistIdx - 1);
+    inp.value = _execHistIdx >= 0 ? (_execHist[_execHistIdx] || '') : '';
+  }
+}
+
+/* One-Click Fresh VPS Provision (5-Step Staged Workflow) */
+async function provisionFreshVps(nodeId, nodeName) {
+  if (!(await uiConfirm(`Run full 5-step Fresh VPS Provision on '${nodeName}'?\n1. OS Update\n2. Optimize Server\n3. Enable BBR\n4. Auto Swap\n5. Run Doctor`, 'Fresh VPS Provision', false, 'Start Provision'))) return;
+  const steps = [
+    { act: 'osupdate', name: '1. OS Update (apt-get upgrade)', status: 'wait', msg: 'Queued' },
+    { act: 'optimize', name: '2. Optimize Server (7-step sysctl)', status: 'wait', msg: 'Queued' },
+    { act: 'bbr', name: '3. Enable TCP BBR + fq', status: 'wait', msg: 'Queued' },
+    { act: 'swap_auto', name: '4. Configure Auto Swap', status: 'wait', msg: 'Queued' },
+    { act: 'doctor', name: '5. Run Doctor Health Check', status: 'wait', msg: 'Queued' },
+  ];
+  document.getElementById('bulkTitle').textContent = `Fresh VPS Provision — ${nodeName}`;
+  document.getElementById('bulkPickView').classList.add('hidden');
+  document.getElementById('bulkRunView').classList.remove('hidden');
+  document.getElementById('bulkModal').classList.remove('hidden');
+  const doneBtn = document.getElementById('bulkDoneBtn');
+  doneBtn.disabled = true;
+
+  const renderSteps = () => {
+    const okC = steps.filter(s => s.status === 'ok').length;
+    const errC = steps.filter(s => s.status === 'err').length;
+    document.getElementById('bulkProgressMeta').textContent = `Progress: ${okC + errC}/${steps.length} steps (${okC} OK, ${errC} failed)`;
+    document.getElementById('bulkList').innerHTML = steps.map(s => `
+      <div class="bulk-row">
+        <div class="bulk-left"><span class="chk-ico ${s.status}">${s.status === 'ok' ? '✓' : (s.status === 'err' ? '!' : '')}</span><strong>${esc(s.name)}</strong></div>
+        <span class="mono" style="font-size:0.73rem; color:${s.status==='err'?'var(--red)':'var(--muted)'}; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(s.msg)}">${esc(s.msg)}</span>
+      </div>`).join('');
+  };
+  renderSteps();
+
+  for (const st of steps) {
+    st.status = 'spin'; st.msg = 'Running...'; renderSteps();
+    try {
+      const res = await api(`/api/nodes/${nodeId}/action`, { method: 'POST', body: JSON.stringify({ action: st.act }) });
+      st.status = res.ok ? 'ok' : 'err';
+      const lines = (res.output || '').split('\n').filter(Boolean);
+      st.msg = (lines[lines.length - 1] || (res.ok ? 'Done' : 'Failed')).slice(0, 80);
+    } catch (e) {
+      st.status = 'err'; st.msg = e.message;
+    }
+    renderSteps();
+  }
+  doneBtn.disabled = false;
+  toast(`Provision finished on ${nodeName}`);
+  refreshAll();
+}
+
+/* Server Metadata Modal (Provider, Cost, Renewal, Notes) */
+let _nmNodeId = null;
+
+function openNodeMetaModal(nodeId, nodeName) {
+  _nmNodeId = nodeId;
+  const meta = (state.node_meta || {})[nodeId] || {};
+  document.getElementById('nmTitle').textContent = `Server Details — ${nodeName}`;
+  document.getElementById('nmProvider').value = meta.provider || '';
+  document.getElementById('nmCost').value = meta.cost || '';
+  document.getElementById('nmRenewal').value = meta.renewal_date || '';
+  document.getElementById('nmNotes').value = meta.notes || '';
+  document.getElementById('nodeMetaModal').classList.remove('hidden');
+}
+
+async function submitNodeMeta() {
+  if (!_nmNodeId) return;
+  try {
+    await api(`/api/nodes/${_nmNodeId}/meta`, {
+      method: 'POST',
+      body: JSON.stringify({
+        provider: document.getElementById('nmProvider').value.trim(),
+        cost: document.getElementById('nmCost').value.trim(),
+        renewal_date: document.getElementById('nmRenewal').value.trim(),
+        notes: document.getElementById('nmNotes').value.trim(),
+      }),
+    });
+    closeModal('nodeMetaModal');
+    toast('Server details saved');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+/* Clone Port Rules & Bulk Port Profile Apply */
+function _populateClonePortsSelect() {
+  const sel = document.getElementById('pfCloneSrc');
+  if (!sel) return;
+  const opts = ['<option value="">Clone rules from another tunnel...</option>'];
+  for (const t of (state.tunnels || [])) {
+    if (_pfTid && t.id === _pfTid) continue;
+    const nid = _pfSide === 'kharej' ? t.kharej_node_id : t.iran_node_id;
+    const pn = _pfSide === 'kharej' ? (t.kharej_peer_number || t.peer_number) : (t.iran_peer_number || t.peer_number);
+    opts.push(`<option value="${nid}|${pn}">#${t.peer_number} ${esc(t.name || t.kharej_name + ' - ' + t.iran_name)}</option>`);
+  }
+  sel.innerHTML = opts.join('');
+}
+
+async function clonePortsFromSelected() {
+  const val = document.getElementById('pfCloneSrc')?.value || '';
+  if (!val) { toast('Select a source tunnel first'); return; }
+  const [srcNid, srcPn] = val.split('|');
+  try {
+    const res = await api(`/api/nodes/${srcNid}/ports/${srcPn}`);
+    const rules = parsePortRules(res.output || '');
+    if (!rules.length) { toast('Source tunnel has no active port rules'); return; }
+    if (!(await uiConfirm(`Clone ${rules.length} port rule(s) into this tunnel?`, 'Clone Port Rules', false, `Clone ${rules.length}`))) return;
+    let dstNid, dstIp, dstPn;
+    if (_pfNode) {
+      dstNid = _pfNode.id; dstIp = _pfNode.ip; dstPn = _pfNode.peer_number;
+    } else {
+      const t = state.tunnels.find(x => x.id === _pfTid);
+      if (!t) return;
+      dstNid = _pfSide === 'iran' ? t.iran_node_id : t.kharej_node_id;
+      dstIp = _pfSide === 'iran' ? t.iran_ip : t.kharej_ip;
+      dstPn = String(_pfSide === 'iran' ? (t.iran_peer_number || t.peer_number) : (t.kharej_peer_number || t.peer_number));
+    }
+    let okC = 0;
+    for (const r of rules) {
+      const r2 = await api(`/api/nodes/${dstNid}/ports/add`, {
+        method: 'POST',
+        body: JSON.stringify({ peer_number: dstPn, proto: r.proto, listen_ip: dstIp, ports: r.ports, peer_port: '' }),
+      });
+      if (r2.ok) okC++;
+    }
+    toast(`Cloned ${okC}/${rules.length} port rule(s)`);
+    await loadPortsModal();
+  } catch (e) { toast(e.message); }
+}
+
+let _cachedPortProfiles = [];
+async function _populateBulkPortProfiles() {
+  const sel = document.getElementById('bulkPortProf');
+  if (!sel) return;
+  try {
+    const res = await api('/api/port-profiles');
+    _cachedPortProfiles = res.profiles || [];
+    sel.innerHTML = '<option value="">Port profile...</option>' +
+      _cachedPortProfiles.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  } catch {}
+}
+
+async function applyBulkPortProfile() {
+  const pid = parseInt(document.getElementById('bulkPortProf')?.value || '0', 10);
+  const prof = _cachedPortProfiles.find(p => p.id === pid);
+  const ids = Array.from(selectedTunnelIds);
+  if (!prof || !ids.length) { toast('Select a saved port profile first'); return; }
+  if (!(await uiConfirm(`Apply "${prof.name}" (${prof.proto.toUpperCase()} ${prof.ports}) to ${ids.length} selected tunnel(s) on their Iran side?`, 'Bulk Apply Port Profile', false, 'Apply'))) return;
+
+  document.getElementById('bulkTitle').textContent = `Apply Port Profile: ${prof.name}`;
+  document.getElementById('bulkPickView').classList.add('hidden');
+  document.getElementById('bulkRunView').classList.remove('hidden');
+  document.getElementById('bulkModal').classList.remove('hidden');
+  const doneBtn = document.getElementById('bulkDoneBtn');
+  doneBtn.disabled = true;
+
+  const tMap = Object.fromEntries((state.tunnels || []).map(t => [t.id, t]));
+  const items = ids.map(id => ({ id, t: tMap[id], name: `#${tMap[id]?.peer_number || id} ${tMap[id]?.name || ''}`.trim(), status: 'wait', msg: 'Queued' }));
+  const renderList = () => {
+    const okC = items.filter(x => x.status === 'ok').length;
+    const errC = items.filter(x => x.status === 'err').length;
+    document.getElementById('bulkProgressMeta').textContent = `Completed ${okC + errC}/${items.length} (${okC} OK, ${errC} failed)`;
+    document.getElementById('bulkList').innerHTML = items.map(x => `
+      <div class="bulk-row">
+        <div class="bulk-left"><span class="chk-ico ${x.status}">${x.status === 'ok' ? '✓' : (x.status === 'err' ? '!' : '')}</span><strong>${esc(x.name)}</strong></div>
+        <span class="mono" style="font-size:0.73rem; color:${x.status==='err'?'var(--red)':'var(--muted)'};">${esc(x.msg)}</span>
+      </div>`).join('');
+  };
+  renderList();
+
+  for (const cur of items) {
+    if (!cur.t) continue;
+    cur.status = 'spin'; cur.msg = 'Applying...'; renderList();
+    try {
+      const pn = String(cur.t.iran_peer_number || cur.t.peer_number);
+      const res = await api(`/api/nodes/${cur.t.iran_node_id}/ports/add`, {
+        method: 'POST',
+        body: JSON.stringify({ peer_number: pn, proto: prof.proto, listen_ip: cur.t.iran_ip, ports: prof.ports, peer_port: prof.peer_port || '' }),
+      });
+      cur.status = res.ok ? 'ok' : 'err';
+      cur.msg = res.ok ? 'Applied' : (res.output || 'Failed').slice(0, 70);
+    } catch (e) {
+      cur.status = 'err'; cur.msg = e.message;
+    }
+    renderList();
+  }
+  doneBtn.disabled = false;
+}
+
+/* 2FA (TOTP), Sign Out All Devices & One-Click Backup Restore */
+function _renderTotpState(enabled) {
+  const pill = document.getElementById('totpStatusPill');
+  const setupBtn = document.getElementById('totpSetupBtn');
+  const disBtn = document.getElementById('totpDisableBtn');
+  const box = document.getElementById('totpSetupBox');
+  if (pill) {
+    pill.textContent = enabled ? '2FA Active' : '2FA Off';
+    pill.className = `pill ${enabled ? 'pill-online' : 'pill-neutral'}`;
+  }
+  if (setupBtn) setupBtn.classList.toggle('hidden', enabled);
+  if (disBtn) disBtn.classList.toggle('hidden', !enabled);
+  if (box && enabled) box.classList.add('hidden');
+}
+
+async function startTotpSetup() {
+  try {
+    const res = await api('/api/auth/totp/setup', { method: 'POST' });
+    window._totpUri = res.uri || '';
+    document.getElementById('totpSecretBox').textContent = res.secret || '';
+    document.getElementById('totpVerifyCode').value = '';
+    document.getElementById('totpSetupBox').classList.remove('hidden');
+    document.getElementById('totpVerifyCode').focus();
+  } catch (e) { toast(e.message); }
+}
+
+async function enableTotp() {
+  const code = (document.getElementById('totpVerifyCode')?.value || '').trim();
+  if (code.length !== 6) { toast('Enter the 6-digit code from your authenticator app'); return; }
+  try {
+    await api('/api/auth/totp/enable', { method: 'POST', body: JSON.stringify({ code }) });
+    toast('2FA (TOTP) enabled!');
+    _renderTotpState(true);
+  } catch (e) { toast(e.message); }
+}
+
+async function disableTotp() {
+  if (!(await uiConfirm('Disable 2FA TOTP authentication for this panel?', 'Disable 2FA', true, 'Disable'))) return;
+  try {
+    await api('/api/auth/totp/disable', { method: 'POST' });
+    toast('2FA disabled');
+    _renderTotpState(false);
+  } catch (e) { toast(e.message); }
+}
+
+async function logoutAllDevices() {
+  if (!(await uiConfirm('Sign out all logged-in browsers and rotate the session secret?', 'Sign Out All Devices', true, 'Sign Out All'))) return;
+  try {
+    await api('/api/auth/logout-all', { method: 'POST' });
+    if (_uiWs) { try { _uiWs.close(); } catch {} }
+    showLogin();
+    toast('Signed out all devices');
+  } catch (e) { toast(e.message); }
+}
+
+async function uploadRestoreDb(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (!(await uiConfirm(`Restore panel database from "${file.name}"?\nThe current panel.db will be backed up automatically before replacing.`, 'Restore Database', true, 'Restore Now'))) return;
+  try {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 8192) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    const b64_data = btoa(bin);
+    const res = await api('/api/backup/restore', { method: 'POST', body: JSON.stringify({ b64_data }) });
+    toast(res.message || 'Database restored');
+    await refreshAll();
+  } catch (e) {
+    showOutputResult('Restore Failed', e.message, false, 'restore');
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     openCmdPalette();
   } else if (e.key === 'Escape') {
+    if (!document.getElementById('uiDialogModal').classList.contains('hidden')) { _resolveUiDialog(null); return; }
     toggleWallboard(false);
     closeDrawer();
     closeTunnelDrawer();
-    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal', 'trafficLimitModal', 'benchModal', 'changePassModal', 'serverToolsModal'].forEach(closeModal);
+    ['addServerModal', 'createTunnelModal', 'portsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal', 'trafficLimitModal', 'benchModal', 'changePassModal', 'serverToolsModal', 'nodeMetaModal'].forEach(closeModal);
+  } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    const tag = (document.activeElement?.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (document.getElementById('appView').classList.contains('hidden')) return;
+    const anyModal = document.querySelector('.modal-backdrop:not(.hidden)');
+    if (anyModal) return;
+    const k = e.key.toLowerCase();
+    if (k === '1') switchTab('servers');
+    else if (k === '2') switchTab('tunnels');
+    else if (k === '3') switchTab('topology');
+    else if (k === '4') switchTab('logs');
+    else if (k === '5') switchTab('settings');
+    else if (k === 'r') refreshAll(true);
+    else if (k === 'w') toggleWallboard(document.getElementById('wallboardOverlay').classList.contains('hidden'));
   }
 });
 
