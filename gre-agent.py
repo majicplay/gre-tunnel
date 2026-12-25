@@ -958,7 +958,7 @@ def run_gre_cmd(args: List[str], timeout: int = 60) -> Tuple[bool, str]:
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"},
+            env={**os.environ, "TERM": "xterm", "NO_COLOR": "1", "LC_ALL": "C"},
         )
         out = ((res.stdout or "") + ("\n" + res.stderr if res.stderr else "")).strip()
         return res.returncode == 0, out
@@ -981,7 +981,7 @@ def exec_shell_cmd(command: str, timeout: int = 25) -> Tuple[bool, str]:
             capture_output=True,
             text=True,
             timeout=max(3, min(int(timeout), 30)),
-            env={**os.environ, "NO_COLOR": "1", "LC_ALL": "C"},
+            env={**os.environ, "TERM": "xterm", "NO_COLOR": "1", "LC_ALL": "C"},
         )
         out = ((res.stdout or "") + ("\n" + res.stderr if res.stderr else "")).strip()
         if len(out) > 16000:
@@ -989,6 +989,146 @@ def exec_shell_cmd(command: str, timeout: int = 25) -> Tuple[bool, str]:
         return res.returncode == 0, out or ("Done (no output)." if res.returncode == 0 else f"Exited with code {res.returncode}")
     except subprocess.TimeoutExpired:
         return False, f"Command timed out after {timeout}s."
+    except Exception as e:
+        return False, str(e)
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\r")
+
+
+def _clean_script_out(text: str) -> str:
+    return _ANSI_RE.sub("", text or "")
+
+
+def run_media_ip_check(region_choice: str = "6") -> Tuple[bool, str]:
+    """Run lmc999 RegionRestrictionCheck non-interactively (IPv4, English, auto-send choice 6)."""
+    url = "https://raw.githubusercontent.com/lmc999/RegionRestrictionCheck/b6d4a6f9a87fc6eae6d3e62d0092ececcec8e844/check.sh"
+    digest = "9c0ec7f81a39743c91df9636924f7b308b96fbc038b84b95040d6eb48f8da8cd"
+    work = Path(f"/var/tmp/gre-media-{secrets.token_hex(4)}")
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        script = work / "check.sh"
+        data = _http_get_bytes(url, timeout=30)
+        if hashlib.sha256(data).hexdigest() != digest:
+            return False, "Media IP Check script checksum mismatch."
+        script.write_bytes(data)
+        os.chmod(script, 0o755)
+        env = {**os.environ, "TERM": "xterm", "LC_ALL": "C", "LANG": "C", "NO_COLOR": "1"}
+        res = subprocess.run(
+            ["bash", str(script), "-E", "en", "-M", "4"],
+            input=f"{region_choice}\n\n",
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=str(work),
+            env=env,
+        )
+        raw = _clean_script_out((res.stdout or "") + "\n" + (res.stderr or ""))
+        lines: List[str] = []
+        skip_pats = (
+            "TERM environment variable",
+            "Supporting OS",
+            "Github Repository",
+            "Telegram Discussion",
+            "Please enter",
+            "Choosing:",
+            "Check finished",
+            "** Checking",
+            "Media Unlock Test",
+        )
+        for ln in raw.splitlines():
+            s = ln.strip()
+            if not s or set(s) <= {"=", "-", "*", " "}:
+                continue
+            if any(p in s for p in skip_pats):
+                continue
+            if re.match(r"^\[\d+\]\s", s):
+                continue
+            lines.append(s)
+        cleaned = "\n".join(lines).strip() or raw.strip()
+        ok = bool(cleaned) and ("Yes" in cleaned or "No" in cleaned or ":" in cleaned)
+        return ok, cleaned[:14000]
+    except subprocess.TimeoutExpired:
+        return False, "Media IP Check timed out after 120s."
+    except Exception as e:
+        return False, f"Media IP Check error: {e}"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def run_fast_benchmark() -> Tuple[bool, str]:
+    """Run Bench.sh (System Info + Disk I/O + ONLY the first nearest Speedtest result)."""
+    url = "https://bench.sh/"
+    digest = "fbc7d7ec27f59939ba798f456ed3d31931c6d3d4604a63e6d563b19a4974ae04"
+    work = Path(f"/var/tmp/gre-bench-{secrets.token_hex(4)}")
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        script = work / "bench.sh"
+        data = _http_get_bytes(url, timeout=30)
+        if hashlib.sha256(data).hexdigest() != digest:
+            # Allow updated upstream bench.sh as long as it looks like a valid bash script
+            if b"speed_test" not in data or b"io_test" not in data:
+                return False, "Downloaded bench.sh looks invalid."
+        txt = data.decode("utf-8", errors="replace")
+        # Keep ONLY the first speed_test (nearest Speedtest.net server); drop all extra remote nodes
+        patched_lines: List[str] = []
+        for ln in txt.splitlines():
+            if re.match(r"^\s*speed_test\s+['\"]\d+['\"]", ln):
+                continue
+            patched_lines.append(ln)
+        script.write_text("\n".join(patched_lines) + "\n", encoding="utf-8")
+        os.chmod(script, 0o755)
+        env = {**os.environ, "TERM": "xterm", "LC_ALL": "C", "LANG": "C", "NO_COLOR": "1"}
+        res = subprocess.run(
+            ["bash", str(script)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=str(work),
+            env=env,
+        )
+        raw = _clean_script_out((res.stdout or "") + "\n" + (res.stderr or ""))
+        lines: List[str] = []
+        for ln in raw.splitlines():
+            s = ln.rstrip()
+            if not s.strip() or set(s.strip()) <= {"-", "="}:
+                continue
+            if "A Bench.sh Script By Teddysun" in s or "Usage:" in s or "TERM environment variable" in s:
+                continue
+            lines.append(s.strip())
+        cleaned = "\n".join(lines).strip() or raw.strip()
+        ok = (res.returncode == 0) and bool(cleaned)
+        return ok, cleaned[:14000]
+    except subprocess.TimeoutExpired:
+        return False, "Bench.sh timed out after 120s."
+    except Exception as e:
+        return False, f"Bench.sh error: {e}"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def change_system_password(username: str, new_password: str) -> Tuple[bool, str]:
+    user = (username or "root").strip()
+    pw = new_password or ""
+    if not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", user):
+        return False, "Invalid Linux username."
+    if len(pw) < 6 or len(pw) > 128 or "\n" in pw or "\r" in pw:
+        return False, "Password must be 6-128 characters with no line breaks."
+    if not shutil.which("chpasswd"):
+        return False, "chpasswd utility is not available on this server."
+    try:
+        res = subprocess.run(
+            ["chpasswd"],
+            input=f"{user}:{pw}\n",
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0:
+            return True, f"Password updated successfully for user '{user}'."
+        err = (res.stderr or res.stdout or "chpasswd failed").strip()
+        return False, err[:240]
     except Exception as e:
         return False, str(e)
 
@@ -1046,6 +1186,10 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
         }
         if act == "update_script":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, sync_script_from_panel)
+        elif act == "media_ip_check":
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_media_ip_check, "6")
+        elif act == "benchmark":
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_fast_benchmark)
         elif act == "update_script_github":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, sync_script_from_github)
         elif act == "update_agent":
@@ -1145,6 +1289,10 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
         cmd = str(params.get("command", ""))
         tmo = int(params.get("timeout", 25) or 25)
         ok, out = await asyncio.get_running_loop().run_in_executor(None, exec_shell_cmd, cmd, tmo)
+    elif action == "change_password":
+        uname = str(params.get("username", "root"))
+        pw = str(params.get("password", ""))
+        ok, out = await asyncio.get_running_loop().run_in_executor(None, change_system_password, uname, pw)
     else:
         out = f"Unknown RPC action: {action}"
 
