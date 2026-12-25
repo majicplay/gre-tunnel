@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import struct
 import csv
 import io
 import hashlib
@@ -202,6 +204,14 @@ def _init_extra_tables() -> None:
                 ports TEXT NOT NULL,
                 peer_port TEXT DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS node_meta (
+                node_id TEXT PRIMARY KEY,
+                provider TEXT DEFAULT '',
+                cost TEXT DEFAULT '',
+                renewal_date TEXT DEFAULT '',
+                notes TEXT DEFAULT ''
+            );
             """
         )
         # Seed helpful default profiles only if empty
@@ -347,6 +357,205 @@ def _get_setting_int(key: str, default: int, lo: int, hi: int) -> int:
         return max(lo, min(hi, v))
     except Exception:
         return default
+
+
+
+def _get_all_node_meta() -> Dict[str, Dict[str, str]]:
+    _init_extra_tables()
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return {}
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute("SELECT node_id, provider, cost, renewal_date, notes FROM node_meta").fetchall()
+        return {
+            r["node_id"]: {
+                "provider": r["provider"] or "",
+                "cost": r["cost"] or "",
+                "renewal_date": r["renewal_date"] or "",
+                "notes": r["notes"] or "",
+            }
+            for r in rows
+        }
+    finally:
+        conn.close()
+
+
+def _set_node_meta(node_id: str, provider: str, cost: str, renewal_date: str, notes: str) -> None:
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO node_meta(node_id, provider, cost, renewal_date, notes) VALUES(?,?,?,?,?)",
+            (node_id, provider[:60], cost[:40], renewal_date[:20], notes[:400]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _compute_uptime_24h() -> Dict[str, Dict[str, float]]:
+    """Compute 24h SLA uptime % for nodes (based on sample density over observed span) and tunnels (non-100% loss samples)."""
+    _init_extra_tables()
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return {"nodes": {}, "tunnels": {}}
+    now = int(time.time())
+    since = now - 86400
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        node_up: Dict[str, float] = {}
+        for r in conn.execute(
+            "SELECT node_id, COUNT(*) AS cnt, MIN(ts) AS min_ts FROM node_history WHERE ts >= ? GROUP BY node_id",
+            (since,),
+        ).fetchall():
+            span = max(30, now - int(r["min_ts"] or now))
+            expected = max(1.0, span / 30.0)
+            pct = min(100.0, round((int(r["cnt"]) / expected) * 100.0, 1))
+            node_up[r["node_id"]] = pct
+
+        tun_up: Dict[str, float] = {}
+        for r in conn.execute(
+            """
+            SELECT tunnel_id,
+                   COUNT(*) AS tot,
+                   SUM(CASE WHEN ping_ms IS NOT NULL AND COALESCE(loss_pct, 0) < 50 THEN 1 ELSE 0 END) AS ok_cnt
+            FROM tunnel_history
+            WHERE ts >= ?
+            GROUP BY tunnel_id
+            """,
+            (since,),
+        ).fetchall():
+            tot = int(r["tot"] or 0)
+            if tot > 0:
+                tun_up[str(r["tunnel_id"])] = round((int(r["ok_cnt"] or 0) / tot) * 100.0, 1)
+        return {"nodes": node_up, "tunnels": tun_up}
+    finally:
+        conn.close()
+
+
+# Pure-Python RFC 6238 TOTP (zero external deps)
+def _totp_gen_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def _totp_code(secret_b32: str, counter: int) -> str:
+    pad = "=" * ((8 - len(secret_b32) % 8) % 8)
+    key = base64.b32decode(secret_b32.upper() + pad, casefold=True)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    off = digest[-1] & 0x0F
+    code_int = (struct.unpack(">I", digest[off : off + 4])[0] & 0x7FFFFFFF) % 1000000
+    return f"{code_int:06d}"
+
+
+def _totp_verify(secret_b32: str, code: str, window: int = 1) -> bool:
+    clean = re.sub(r"\s+", "", str(code or ""))
+    if not clean.isdigit() or len(clean) != 6 or not secret_b32:
+        return False
+    now_step = int(time.time() // 30)
+    for delta in range(-window, window + 1):
+        try:
+            if hmac.compare_digest(_totp_code(secret_b32, now_step + delta), clean):
+                return True
+        except Exception:
+            return False
+    return False
+
+
+# Per-IP login rate limiting (5 fails -> 5-minute lockout)
+_login_fails: Dict[str, List[float]] = {}
+_login_locked_until: Dict[str, float] = {}
+
+
+def _check_login_rate_limit(ip: str) -> Optional[int]:
+    now = time.time()
+    until = _login_locked_until.get(ip, 0.0)
+    if until > now:
+        return int(until - now)
+    return None
+
+
+def _record_login_fail(ip: str) -> Tuple[int, bool]:
+    now = time.time()
+    hist = [t for t in _login_fails.get(ip, []) if now - t < 600]
+    hist.append(now)
+    _login_fails[ip] = hist
+    locked = False
+    if len(hist) >= 5:
+        _login_locked_until[ip] = now + 300
+        _login_fails[ip] = []
+        locked = True
+    return len(hist), locked
+
+
+def _clear_login_fails(ip: str) -> None:
+    _login_fails.pop(ip, None)
+    _login_locked_until.pop(ip, None)
+
+
+# Live Browser WebSocket Hub (debounced overview pushes)
+_ui_sockets: set = set()
+_ui_broadcast_pending = False
+
+
+def _build_overview_payload(base_url: str = "") -> Dict[str, Any]:
+    nodes = db.list_nodes()
+    for n in nodes:
+        n.pop("node_token", None)
+    tunnels = db.list_paired_tunnels()
+    panel_url = db.get_setting("panel_url") or base_url.rstrip("/")
+    join_token = db.get_setting("join_token")
+    return {
+        "nodes": nodes,
+        "tunnels": tunnels,
+        "logs": db.list_logs(100),
+        "panel_url": panel_url,
+        "join_token": join_token,
+        "protocols": list(VALID_MODES),
+        "tg_configured": bool(db.get_setting("tg_bot_token") and db.get_setting("tg_chat_id")),
+        "tg_error": getattr(tg_bot, "last_error", ""),
+        "panel_versions": {
+            "agent_sha": _file_meta(AGENT_PY).get("sha256", ""),
+            "script_sha": _file_meta(GRE_TUNNEL_SH).get("sha256", ""),
+        },
+        "node_meta": _get_all_node_meta(),
+        "uptime_24h": _compute_uptime_24h(),
+        "totp_enabled": db.get_setting("totp_enabled", "0") == "1",
+    }
+
+
+async def _broadcast_ui_debounced():
+    global _ui_broadcast_pending
+    if _ui_broadcast_pending or not _ui_sockets:
+        return
+    _ui_broadcast_pending = True
+    try:
+        await asyncio.sleep(1.5)
+        if not _ui_sockets:
+            return
+        payload = {"type": "overview", "data": _build_overview_payload()}
+        dead = []
+        for ws in list(_ui_sockets):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            _ui_sockets.discard(ws)
+    finally:
+        _ui_broadcast_pending = False
+
+
+def schedule_ui_broadcast():
+    if not _ui_sockets or _ui_broadcast_pending:
+        return
+    try:
+        asyncio.get_running_loop().create_task(_broadcast_ui_debounced())
+    except RuntimeError:
+        pass
 
 
 class PanelManager:
@@ -851,7 +1060,9 @@ async def _watchdog_loop():
     bad_tunnel_since: Dict[int, float] = {}
     heal_stage: Dict[int, int] = {}
     last_hist_ts = 0.0
+    last_speedtest_ts = 0.0
     last_report_day = ""
+    last_renewal_day = ""
 
     def _can_alert(key: str, cooldown_sec: float) -> bool:
         now_t = time.time()
@@ -973,6 +1184,45 @@ async def _watchdog_loop():
                         l_str = f"{kt.get('loss_pct', 0)}%"
                         msg_lines.append(f"• <b>#{t['peer_number']} {html_esc(t.get('name') or '')}</b> ({t['protocol'].upper()}): {p_str}, {l_str} loss")
                     await tg_bot.send_alert("\n".join(msg_lines))
+
+            # 5. Scheduled Auto Speed Tests on Paired Tunnels
+            st_hours = _get_setting_int("auto_speedtest_hours", 0, 0, 168)
+            if st_hours > 0 and tunnels and (now - last_speedtest_ts >= st_hours * 3600):
+                last_speedtest_ts = now
+                for t in tunnels:
+                    try:
+                        await manager.run_paired_tunnel_action(int(t["id"]), "speedtest", source="scheduler")
+                        await asyncio.sleep(2.0)
+                    except Exception:
+                        pass
+
+            # 6. VPS Renewal Date Reminders (within 3 days)
+            today_str_r = time.strftime("%Y-%m-%d")
+            if last_renewal_day != today_str_r:
+                last_renewal_day = today_str_r
+                try:
+                    import datetime as _dt
+                    today_d = _dt.date.today()
+                    meta_map = _get_all_node_meta()
+                    exp_lines = []
+                    for n in nodes:
+                        rd = (meta_map.get(n["id"]) or {}).get("renewal_date", "").strip()
+                        if not rd:
+                            continue
+                        try:
+                            due = _dt.date.fromisoformat(rd)
+                            days_left = (due - today_d).days
+                            if days_left <= 3:
+                                prov = (meta_map.get(n["id"]) or {}).get("provider", "")
+                                cost = (meta_map.get(n["id"]) or {}).get("cost", "")
+                                status_txt = "EXPIRED" if days_left < 0 else (f"due today" if days_left == 0 else f"in {days_left}d")
+                                exp_lines.append(f"• <b>{html_esc(n['name'])}</b> {f'({html_esc(prov)}) ' if prov else ''}{f'[{html_esc(cost)}] ' if cost else ''}— <b>{status_txt}</b> ({rd})")
+                        except Exception:
+                            pass
+                    if exp_lines:
+                        await tg_bot.send_alert("💳 <b>VPS Renewal Reminder</b>\n" + "\n".join(exp_lines))
+                except Exception:
+                    pass
         except asyncio.CancelledError:
             break
         except Exception:
@@ -1031,6 +1281,22 @@ def require_auth(request: Request) -> str:
 class LoginReq(BaseModel):
     username: str
     password: str
+    totp_code: str = ""
+
+
+class TotpVerifyReq(BaseModel):
+    code: str
+
+
+class NodeMetaReq(BaseModel):
+    provider: str = ""
+    cost: str = ""
+    renewal_date: str = ""
+    notes: str = ""
+
+
+class RestoreDbReq(BaseModel):
+    b64_data: str
 
 
 class RegisterNodeReq(BaseModel):
@@ -1154,6 +1420,7 @@ class SettingsReq(BaseModel):
     auto_heal_failover_proto: Optional[str] = None
     daily_report_enabled: Optional[bool] = None
     daily_report_hour: Optional[int] = None
+    auto_speedtest_hours: Optional[int] = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1185,11 +1452,31 @@ async def dl_gre_tunnel():
 
 
 @app.post("/api/auth/login")
-async def login(req: LoginReq, response: Response):
+async def login(req: LoginReq, request: Request, response: Response):
+    client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "unknown")
+    wait_sec = _check_login_rate_limit(client_ip)
+    if wait_sec is not None:
+        raise HTTPException(429, f"Too many failed attempts. Try again in {wait_sec}s.")
+
     u = db.get_setting("admin_user", "ata")
     pw_hash = db.get_setting("admin_pass_hash", "")
     if req.username != u or not verify_password(req.password, pw_hash):
+        cnt, locked = _record_login_fail(client_ip)
+        db.add_log("web", "login_failed", f"IP {client_ip} (user={req.username}) — attempt {cnt}{' [LOCKED 5m]' if locked else ''}", False)
+        if locked:
+            await tg_bot.send_alert(f"🚨 <b>Login Lockout (5 min)</b>\nIP <code>{html_esc(client_ip)}</code> failed 5 login attempts.")
         raise HTTPException(401, "Invalid username or password")
+
+    if db.get_setting("totp_enabled", "0") == "1":
+        secret = db.get_setting("totp_secret", "")
+        if not req.totp_code.strip():
+            return {"ok": False, "totp_required": True}
+        if not _totp_verify(secret, req.totp_code):
+            cnt, locked = _record_login_fail(client_ip)
+            db.add_log("web", "login_2fa_failed", f"IP {client_ip} invalid 2FA code", False)
+            raise HTTPException(401, "Invalid 2FA verification code")
+
+    _clear_login_fails(client_ip)
     response.set_cookie(
         key=SESSION_COOKIE,
         value=_sign_session(u),
@@ -1198,6 +1485,46 @@ async def login(req: LoginReq, response: Response):
         max_age=SESSION_TTL,
     )
     return {"ok": True, "username": u}
+
+
+@app.post("/api/auth/logout-all")
+async def logout_all(response: Response, _user: str = Depends(require_auth)):
+    db.set_setting("session_secret", secrets.token_hex(32))
+    response.delete_cookie(SESSION_COOKIE)
+    db.add_log("web", "logout_all", "Rotated session secret — signed out all devices", True)
+    return {"ok": True}
+
+
+@app.post("/api/auth/totp/setup")
+async def totp_setup(_user: str = Depends(require_auth)):
+    secret = db.get_setting("totp_pending_secret", "") or _totp_gen_secret()
+    db.set_setting("totp_pending_secret", secret)
+    u = db.get_setting("admin_user", "ata")
+    uri = f"otpauth://totp/GRE-Panel:{u}?secret={secret}&issuer=GRE-Panel"
+    return {"ok": True, "secret": secret, "uri": uri}
+
+
+@app.post("/api/auth/totp/enable")
+async def totp_enable(req: TotpVerifyReq, _user: str = Depends(require_auth)):
+    secret = db.get_setting("totp_pending_secret", "")
+    if not secret:
+        raise HTTPException(400, "Start 2FA setup first.")
+    if not _totp_verify(secret, req.code):
+        raise HTTPException(400, "Invalid 6-digit code. Check your authenticator app.")
+    db.set_setting("totp_secret", secret)
+    db.set_setting("totp_enabled", "1")
+    db.set_setting("totp_pending_secret", "")
+    db.add_log("web", "totp_enable", "Enabled TOTP 2FA", True)
+    return {"ok": True}
+
+
+@app.post("/api/auth/totp/disable")
+async def totp_disable(_user: str = Depends(require_auth)):
+    db.set_setting("totp_enabled", "0")
+    db.set_setting("totp_secret", "")
+    db.set_setting("totp_pending_secret", "")
+    db.add_log("web", "totp_disable", "Disabled TOTP 2FA", True)
+    return {"ok": True}
 
 
 @app.post("/api/auth/logout")
@@ -1248,6 +1575,7 @@ async def ws_agent(ws: WebSocket):
                     if manager._creating_tunnels == 0: db.auto_pair_discovered_tunnels()
                 except Exception:
                     pass
+                schedule_ui_broadcast()
             elif mtype == "rpc_result":
                 req_id = msg.get("id", "")
                 if req_id:
@@ -1260,28 +1588,35 @@ async def ws_agent(ws: WebSocket):
         await manager.detach(node_id, ws)
 
 
+@app.websocket("/ws/ui")
+async def ws_ui(ws: WebSocket):
+    user = _verify_session(ws.cookies.get(SESSION_COOKIE))
+    if not user:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    _ui_sockets.add(ws)
+    try:
+        await ws.send_json({"type": "overview", "data": _build_overview_payload()})
+        while True:
+            txt = await ws.receive_text()
+            if txt == "ping":
+                await ws.send_text("pong")
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        _ui_sockets.discard(ws)
+
+
 @app.get("/api/overview")
 async def api_overview(request: Request, _user: str = Depends(require_auth)):
     try:
         if manager._creating_tunnels == 0: db.auto_pair_discovered_tunnels()
     except Exception:
         pass
-    nodes = db.list_nodes()
-    for n in nodes:
-        n.pop("node_token", None)
-    tunnels = db.list_paired_tunnels()
-    panel_url = db.get_setting("panel_url") or str(request.base_url).rstrip("/")
-    join_token = db.get_setting("join_token")
-    return {
-        "nodes": nodes,
-        "tunnels": tunnels,
-        "logs": db.list_logs(100),
-        "panel_url": panel_url,
-        "join_token": join_token,
-        "protocols": list(VALID_MODES),
-        "tg_configured": bool(db.get_setting("tg_bot_token") and db.get_setting("tg_chat_id")),
-        "tg_error": getattr(tg_bot, "last_error", ""),
-    }
+    return _build_overview_payload(str(request.base_url))
 
 
 @app.post("/api/nodes/ssh-add")
@@ -1568,6 +1903,8 @@ async def api_get_settings(_user: str = Depends(require_auth)):
         "auto_heal_failover_proto": db.get_setting("auto_heal_failover_proto", ""),
         "daily_report_enabled": db.get_setting("daily_report_enabled", "0") == "1",
         "daily_report_hour": _get_setting_int("daily_report_hour", 9, 0, 23),
+        "auto_speedtest_hours": _get_setting_int("auto_speedtest_hours", 0, 0, 168),
+        "totp_enabled": db.get_setting("totp_enabled", "0") == "1",
     }
 
 
@@ -1606,8 +1943,42 @@ async def api_save_settings(req: SettingsReq, _user: str = Depends(require_auth)
         db.set_setting("daily_report_enabled", "1" if req.daily_report_enabled else "0")
     if req.daily_report_hour is not None:
         db.set_setting("daily_report_hour", str(max(0, min(23, req.daily_report_hour))))
+    if req.auto_speedtest_hours is not None:
+        db.set_setting("auto_speedtest_hours", str(max(0, min(168, req.auto_speedtest_hours))))
     db.add_log("web", "update_settings", "Settings saved", True)
     return {"ok": True, "join_token": db.get_setting("join_token")}
+
+
+@app.post("/api/settings/test-telegram")
+async def api_test_telegram(_user: str = Depends(require_auth)):
+    token = (db.get_setting("tg_bot_token", "") or "").strip()
+    chat_id = (db.get_setting("tg_chat_id", "") or "").strip()
+    if not token or not chat_id:
+        raise HTTPException(400, "Save both Telegram Bot Token and Admin Chat ID first.")
+    import urllib.request as _ureq
+    payload = json.dumps({
+        "chat_id": chat_id,
+        "text": "✅ <b>GRE Panel</b>\nTest alert received successfully!",
+        "parse_mode": "HTML",
+    }).encode("utf-8")
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+
+    def _send():
+        req = _ureq.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with _ureq.urlopen(req, timeout=12) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        res = await asyncio.get_running_loop().run_in_executor(None, _send)
+        if not res.get("ok"):
+            raise HTTPException(502, res.get("description") or "Telegram API rejected the message.")
+        db.add_log("web", "test_telegram", f"Sent test message to {chat_id}", True)
+        return {"ok": True, "message": "Test message sent to Telegram."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        db.add_log("web", "test_telegram", str(exc)[:180], False)
+        raise HTTPException(502, f"Telegram send failed: {exc}")
 
 
 @app.get("/api/history/node/{node_id}")
@@ -1726,6 +2097,68 @@ async def api_node_exec(node_id: str, req: ExecShellReq, _user: str = Depends(re
     n = db.get_node(node_id) or {"name": node_id}
     db.add_log("web", "node:exec", f"{n['name']}: {cmd[:90]}", ok)
     return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/meta")
+async def api_node_meta(node_id: str, req: NodeMetaReq, _user: str = Depends(require_auth)):
+    n = db.get_node(node_id)
+    if not n:
+        raise HTTPException(404, "Server not found.")
+    _set_node_meta(node_id, req.provider.strip(), req.cost.strip(), req.renewal_date.strip(), req.notes.strip())
+    db.add_log("web", "node_meta", f"Updated metadata for {n['name']}", True)
+    schedule_ui_broadcast()
+    return {"ok": True}
+
+
+@app.post("/api/backup/restore")
+async def api_backup_restore(req: RestoreDbReq, _user: str = Depends(require_auth)):
+    try:
+        raw = base64.b64decode(req.b64_data, validate=True)
+    except Exception:
+        raise HTTPException(400, "Invalid base64 database payload.")
+    if len(raw) < 4096 or len(raw) > 50 * 1024 * 1024 or not raw.startswith(b"SQLite format 3\x00"):
+        raise HTTPException(400, "Uploaded file is not a valid SQLite 3 database.")
+
+    with tempfile.NamedTemporaryFile(prefix="gre-restore-", suffix=".db", delete=False) as tf:
+        tf.write(raw)
+        tmp_path = tf.name
+    try:
+        chk = sqlite3.connect(tmp_path, timeout=10)
+        try:
+            integ = chk.execute("PRAGMA integrity_check").fetchone()
+            if not integ or str(integ[0]).lower() != "ok":
+                raise HTTPException(400, "SQLite integrity check failed.")
+            tbls = {r[0] for r in chk.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if not {"nodes", "settings", "paired_tunnels"}.issubset(tbls):
+                raise HTTPException(400, "Database is missing required GRE Panel tables.")
+        finally:
+            chk.close()
+
+        db_path = _get_db_path()
+        if os.path.isfile(db_path):
+            bak_path = f"{db_path}.pre-restore.{int(time.time())}.bak"
+            try:
+                Path(bak_path).write_bytes(Path(db_path).read_bytes())
+            except Exception:
+                pass
+        os.replace(tmp_path, db_path)
+        _init_extra_tables()
+        _dedupe_paired_tunnels()
+        db.add_log("web", "backup_restore", "Restored panel.db from uploaded backup", True)
+        schedule_ui_broadcast()
+        return {"ok": True, "message": "Database restored cleanly. Previous copy backed up on server."}
+    except HTTPException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    except Exception as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise HTTPException(500, f"Restore failed: {e}")
 
 
 @app.post("/api/nodes/{node_id}/change-password")
