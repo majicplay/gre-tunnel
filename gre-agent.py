@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import py_compile
+import random
 import re
 import secrets
 from collections import deque
@@ -150,13 +151,21 @@ def get_public_ip() -> str:
     return ""
 
 
+_file_sha_cache: Dict[str, Tuple[int, int, str]] = {}
+
+
 def _file_sha12(path: Path) -> str:
     try:
-        if path.is_file():
-            return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        st = path.stat()
+        key = str(path)
+        cached = _file_sha_cache.get(key)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        _file_sha_cache[key] = (st.st_mtime_ns, st.st_size, digest)
+        return digest
     except Exception:
-        pass
-    return ""
+        return ""
 
 
 def read_cpu_sample() -> Tuple[int, int]:
@@ -272,7 +281,40 @@ def collect_metrics(
     )
 
 
+_unit_parse_cache: Dict[str, Tuple[int, int, Optional[Dict[str, Any]]]] = {}
+_name_file_cache: Dict[str, Tuple[int, int, str]] = {}
+
+
+def _read_tunnel_name(dev: str) -> str:
+    nf = Path(f"/etc/gre-tunnel/names/{dev}.name")
+    try:
+        st = nf.stat()
+        key = str(nf)
+        cached = _name_file_cache.get(key)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+        val = nf.read_text(encoding="utf-8").strip()
+        _name_file_cache[key] = (st.st_mtime_ns, st.st_size, val)
+        return val
+    except Exception:
+        return ""
+
+
 def _parse_unit(path: str) -> Optional[Dict[str, Any]]:
+    try:
+        st = os.stat(path)
+        cached = _unit_parse_cache.get(path)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return cached[2]
+    except Exception:
+        _unit_parse_cache.pop(path, None)
+        return None
+    parsed = _parse_unit_uncached(path)
+    _unit_parse_cache[path] = (st.st_mtime_ns, st.st_size, parsed)
+    return parsed
+
+
+def _parse_unit_uncached(path: str) -> Optional[Dict[str, Any]]:
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
         if not lines or lines[0].strip() != "# Installed by gre-tunnel.sh":
@@ -356,13 +398,7 @@ def list_tunnels() -> List[Dict[str, Any]]:
             continue
         state = "Connected" if (live and live["up"]) else "Disconnected"
         raw_mode = live["mode"] if live else saved["type"]
-        t_name = ""
-        name_file = Path(f"/etc/gre-tunnel/names/{dev}.name")
-        if name_file.is_file():
-            try:
-                t_name = name_file.read_text(encoding="utf-8").strip()
-            except Exception:
-                pass
+        t_name = _read_tunnel_name(dev)
         rx_b, tx_b, rx_m, tx_m = read_iface_stats(dev)
         pinfo = _ping_latest.get(dev) or {}
         out.append({
@@ -1287,6 +1323,179 @@ def get_port_stats() -> Tuple[bool, str, Dict[str, Any]]:
     return True, f"Collected stats for {len(stats)} port(s).", {"stats": stats}
 
 
+
+def run_tunnel_perf_pack() -> Tuple[bool, str]:
+    """
+    Zero-downtime Linux Tunnel Performance Pack:
+    - Live sysctl tuning + persistence (/etc/sysctl.d/99-gre-perf.conf):
+      BBR+fq, NAPI backlog/budget, tcp_mtu_probing=1, loose rp_filter=2,
+      16 MiB balanced TCP buffers, conntrack max & timeouts.
+    - Multi-core RPS / RFS packet steering on physical NIC & tunnel interfaces.
+    - Atomic tc qdisc replace (fq on outer NIC, cake or fq_codel on tunnels).
+    - Isolated additive nftables table (inet gre_perf_mss) for TCP SYN MSS clamping.
+    Never restarts tunnels, never flushes existing firewall rules.
+    """
+    results: List[str] = []
+    ok_steps = 0
+    total_steps = 0
+
+    def _default_nic() -> str:
+        try:
+            out = subprocess.check_output(["ip", "-4", "route", "show", "default"], text=True, timeout=3)
+            m = re.search(r"\bdev\s+(\S+)", out)
+            if m:
+                return m.group(1)
+        except Exception:
+            pass
+        return ""
+
+    # 1. Sysctl live tuning & persistence
+    total_steps += 1
+    try:
+        subprocess.run(["modprobe", "tcp_bbr"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+    except Exception:
+        pass
+    avail_cc = ""
+    try:
+        avail_cc = Path("/proc/sys/net/ipv4/tcp_available_congestion_control").read_text(encoding="utf-8")
+    except Exception:
+        pass
+
+    sysctls: List[Tuple[str, str]] = [
+        ("net.core.default_qdisc", "fq"),
+        ("net.core.netdev_max_backlog", "16384"),
+        ("net.core.netdev_budget", "600"),
+        ("net.core.netdev_budget_usecs", "8000"),
+        ("net.ipv4.tcp_mtu_probing", "1"),
+        ("net.ipv4.conf.all.rp_filter", "2"),
+        ("net.ipv4.conf.default.rp_filter", "2"),
+        ("net.core.rmem_max", "16777216"),
+        ("net.core.wmem_max", "16777216"),
+        ("net.ipv4.tcp_rmem", "4096 87380 16777216"),
+        ("net.ipv4.tcp_wmem", "4096 65536 16777216"),
+    ]
+    if "bbr" in avail_cc.split():
+        sysctls.append(("net.ipv4.tcp_congestion_control", "bbr"))
+
+    # Conntrack tuning (only if conntrack is loaded on this kernel)
+    ct_max_p = Path("/proc/sys/net/netfilter/nf_conntrack_max")
+    if ct_max_p.is_file():
+        cur_max = 0
+        try:
+            cur_max = int(ct_max_p.read_text(encoding="utf-8").strip())
+        except Exception:
+            pass
+        target_max = max(262144, cur_max)
+        sysctls.extend([
+            ("net.netfilter.nf_conntrack_max", str(target_max)),
+            ("net.netfilter.nf_conntrack_tcp_timeout_time_wait", "30"),
+            ("net.netfilter.nf_conntrack_udp_timeout", "30"),
+            ("net.netfilter.nf_conntrack_udp_timeout_stream", "90"),
+        ])
+
+    applied_sc = 0
+    conf_lines = ["# Managed by GRE Panel — Zero-Downtime Tunnel Performance Pack"]
+    for k, v in sysctls:
+        proc_p = Path("/proc/sys/" + k.replace(".", "/"))
+        if not proc_p.is_file():
+            continue
+        r = subprocess.run(["sysctl", "-w", f"{k}={v}"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=4)
+        if r.returncode == 0:
+            applied_sc += 1
+            conf_lines.append(f"{k} = {v}")
+    try:
+        Path("/etc/sysctl.d").mkdir(parents=True, exist_ok=True)
+        Path("/etc/sysctl.d/99-gre-perf.conf").write_text("\n".join(conf_lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+    if applied_sc > 0:
+        ok_steps += 1
+    results.append(f"Kernel Sysctl & Conntrack : Applied {applied_sc}/{len(sysctls)} params (saved to 99-gre-perf.conf)")
+
+    # 2. Multi-core RPS / RFS packet steering
+    total_steps += 1
+    cpus = os.cpu_count() or 1
+    nic = _default_nic()
+    tun_devs = [t["dev"] for t in list_tunnels() if t.get("state") == "Connected"]
+    if cpus > 1:
+        mask_val = (1 << min(cpus, 64)) - 1
+        mask_hex = f"{mask_val:x}"
+        try:
+            subprocess.run(["sysctl", "-w", "net.core.rps_sock_flow_entries=32768"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+        except Exception:
+            pass
+        steered = 0
+        target_ifaces = ([nic] if nic else []) + tun_devs
+        for iface in target_ifaces:
+            q_paths = glob.glob(f"/sys/class/net/{iface}/queues/rx-*/rps_cpus")
+            if not q_paths:
+                continue
+            per_q = max(2048, 32768 // max(1, len(q_paths)))
+            for qp in q_paths:
+                try:
+                    Path(qp).write_text(mask_hex + "\n", encoding="utf-8")
+                    fc = Path(qp).with_name("rps_flow_cnt")
+                    if fc.is_file():
+                        fc.write_text(f"{per_q}\n", encoding="utf-8")
+                    steered += 1
+                except Exception:
+                    pass
+        if steered > 0:
+            ok_steps += 1
+            results.append(f"Multi-Core RPS / RFS      : Enabled across {cpus} vCPUs ({steered} RX queue(s), mask 0x{mask_hex})")
+        else:
+            results.append(f"Multi-Core RPS / RFS      : Skipped (no writable RX queues found)")
+    else:
+        ok_steps += 1
+        results.append("Multi-Core RPS / RFS      : Single-vCPU server (not needed)")
+
+    # 3. Atomic tc qdisc replace (fq on outer NIC, cake/fq_codel on tunnels)
+    total_steps += 1
+    if shutil.which("tc"):
+        q_notes = []
+        if nic:
+            r_nic = subprocess.run(["tc", "qdisc", "replace", "dev", nic, "root", "fq"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            q_notes.append(f"{nic}=fq" if r_nic.returncode == 0 else f"{nic}=keep")
+        tun_q_ok = 0
+        tun_q_kind = "fq_codel"
+        for td in tun_devs:
+            r_ck = subprocess.run(["tc", "qdisc", "replace", "dev", td, "root", "cake", "besteffort", "diffserv4", "nat"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            if r_ck.returncode == 0:
+                tun_q_ok += 1
+                tun_q_kind = "cake"
+            else:
+                r_fc = subprocess.run(["tc", "qdisc", "replace", "dev", td, "root", "fq_codel"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+                if r_fc.returncode == 0:
+                    tun_q_ok += 1
+        if tun_devs:
+            q_notes.append(f"{tun_q_ok}/{len(tun_devs)} tunnels={tun_q_kind}")
+        ok_steps += 1
+        results.append("Queueing (Zero-Downtime)  : " + (", ".join(q_notes) or "OK"))
+    else:
+        results.append("Queueing (Zero-Downtime)  : Skipped (tc not installed)")
+
+    # 4. Isolated additive TCP SYN MSS clamping (no flush, never touches existing firewall)
+    total_steps += 1
+    if shutil.which("nft"):
+        nft_script = (
+            "add table inet gre_perf_mss\n"
+            "add chain inet gre_perf_mss forward { type filter hook forward priority mangle; policy accept; }\n"
+            "flush chain inet gre_perf_mss forward\n"
+            "add rule inet gre_perf_mss forward tcp flags syn / syn,rst tcp option maxseg size set rt mtu\n"
+        )
+        r_nft = subprocess.run(["nft", "-f", "-"], input=nft_script, capture_output=True, text=True, timeout=6)
+        if r_nft.returncode == 0:
+            ok_steps += 1
+            results.append("TCP MSS Clamping (SYN)    : Active via isolated nft table (inet gre_perf_mss)")
+        else:
+            results.append(f"TCP MSS Clamping (SYN)    : Skipped ({(r_nft.stderr or '').strip()[:80]})")
+    else:
+        results.append("TCP MSS Clamping (SYN)    : Skipped (nft not installed)")
+
+    results.append(f"Zero-Downtime Tunnel Performance Pack complete ({ok_steps}/{total_steps} steps active).")
+    return ok_steps >= 2, "\n".join(results)
+
+
 def run_firewall_audit() -> Tuple[bool, str, Dict[str, Any]]:
     """Inspect public listening sockets, active firewall (ufw/nft), and recent failed SSH logins."""
     listening: List[Dict[str, str]] = []
@@ -1434,6 +1643,8 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
             ok, out = await asyncio.get_running_loop().run_in_executor(None, run_fast_benchmark)
         elif act == "osupdate":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, run_os_update)
+        elif act == "tunnel_perf_pack":
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_tunnel_perf_pack)
         elif act == "update_script_github":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, sync_script_from_github)
         elif act == "update_agent":
@@ -1682,6 +1893,7 @@ class StdlibWS:
 async def agent_main() -> None:
     prev_cpu: Optional[Tuple[int, int]] = None
     prev_net: Optional[Tuple[int, int, float]] = None
+    reconnect_delay = 2.0
 
     while True:
         cfg = load_conf()
@@ -1702,6 +1914,7 @@ async def agent_main() -> None:
         ws: Optional[StdlibWS] = None
         try:
             ws = await StdlibWS.connect(ws_url, timeout=15.0)
+            reconnect_delay = 2.0
 
             async def sender() -> None:
                 nonlocal prev_cpu, prev_net
@@ -1718,7 +1931,7 @@ async def agent_main() -> None:
                     tick += 1
                     if tick % 4 == 0:
                         await ws.ping()
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(5.0 + random.uniform(-0.4, 0.4))
 
             async def _run_and_reply(rpc_msg: Dict[str, Any]) -> None:
                 try:
@@ -1818,7 +2031,7 @@ async def agent_main() -> None:
                         await probe_connected_tunnels()
                     except Exception:
                         pass
-                    await asyncio.sleep(8)
+                    await asyncio.sleep(8.0 + random.uniform(-0.6, 0.6))
 
             tasks = [asyncio.create_task(sender()), asyncio.create_task(receiver()), asyncio.create_task(prober())]
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -1833,7 +2046,9 @@ async def agent_main() -> None:
         finally:
             if ws is not None:
                 await ws.close()
-        await asyncio.sleep(4)
+        sleep_s = min(30.0, reconnect_delay) + random.uniform(0.0, 1.0)
+        reconnect_delay = min(30.0, reconnect_delay * 1.8)
+        await asyncio.sleep(sleep_s)
 
 
 if __name__ == "__main__":
