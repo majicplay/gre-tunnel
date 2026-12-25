@@ -103,9 +103,9 @@
   }
   .sidebar {
     width: var(--sidebar-w);
-    background: rgba(15, 21, 36, 0.94);
-    border-right: 1px solid var(--border);
-    padding: 20px 14px;
+    background: linear-gradient(180deg, rgba(14, 20, 35, 0.98), rgba(10, 15, 27, 0.98));
+    border-right: 1px solid rgba(148, 163, 184, 0.12);
+    padding: 18px 14px;
     display: flex;
     flex-direction: column;
     position: fixed;
@@ -115,16 +115,20 @@
     z-index: 40;
     transition: transform 0.22s ease;
   }
-  .sidebar-brand { padding: 4px 8px 20px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .sidebar-brand {
+    padding: 4px 6px 18px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+    margin-bottom: 18px;
+  }
   .nav-group-label {
-    font-size: 0.69rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-size: 0.67rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--muted);
+    color: #64748b;
     padding: 0 10px 8px;
   }
-  .nav-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 20px; }
+  .nav-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 22px; }
   .nav-item {
     display: flex;
     align-items: center;
@@ -135,35 +139,76 @@
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-soft);
-    font-size: 0.89rem;
+    font-size: 0.87rem;
     font-weight: 500;
     cursor: pointer;
     text-align: left;
-    transition: all 0.15s ease;
+    transition: all 0.16s ease;
     width: 100%;
   }
   .nav-item-left { display: flex; align-items: center; gap: 10px; }
-  .nav-item svg { width: 17px; height: 17px; opacity: 0.78; flex-shrink: 0; }
-  .nav-item:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+  .nav-item svg { width: 16px; height: 16px; opacity: 0.72; flex-shrink: 0; }
+  .nav-item:hover { background: rgba(255, 255, 255, 0.045); color: var(--text); }
+  .nav-item:hover svg { opacity: 0.95; }
   .nav-item.active {
-    background: var(--accent-bg);
-    color: var(--accent);
-    border-color: rgba(56, 189, 248, 0.24);
-  }
-  .nav-item.active svg { opacity: 1; }
-  .nav-count {
-    font-size: 0.73rem;
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.16), rgba(56, 189, 248, 0.06));
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.26);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 4px 14px rgba(2, 132, 199, 0.12);
     font-weight: 600;
+  }
+  .nav-item.active svg { opacity: 1; color: #38bdf8; }
+  .nav-count {
+    font-size: 0.71rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    min-width: 24px;
+    text-align: center;
     padding: 1px 7px;
     border-radius: 99px;
-    background: rgba(148, 163, 184, 0.12);
+    background: rgba(148, 163, 184, 0.1);
+    border: 1px solid rgba(148, 163, 184, 0.12);
     color: var(--muted);
   }
   .nav-item.active .nav-count {
-    background: rgba(56, 189, 248, 0.2);
-    color: var(--accent);
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.3);
+    color: #7dd3fc;
   }
-  .sidebar-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  .sidebar-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+  .quick-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 11px;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    background: linear-gradient(180deg, rgba(22, 32, 53, 0.92), rgba(15, 22, 38, 0.95));
+    color: var(--text);
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, background 0.16s ease, box-shadow 0.18s ease;
+  }
+  .quick-btn:hover { transform: translateY(-1px); }
+  .quick-btn:active { transform: scale(0.98); }
+  .quick-ico {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .quick-ico svg { width: 14px; height: 14px; }
+  .quick-btn.srv { border-color: rgba(56, 189, 248, 0.24); }
+  .quick-btn.srv .quick-ico { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); }
+  .quick-btn.srv:hover { border-color: rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.1); box-shadow: 0 6px 18px rgba(14, 165, 233, 0.16); }
+  .quick-btn.tun { border-color: rgba(34, 197, 94, 0.24); }
+  .quick-btn.tun .quick-ico { background: rgba(34, 197, 94, 0.14); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3); }
+  .quick-btn.tun:hover { border-color: rgba(34, 197, 94, 0.5); background: rgba(34, 197, 94, 0.1); box-shadow: 0 6px 18px rgba(34, 197, 94, 0.15); }
   .sidebar-footer {
     margin-top: auto;
     padding-top: 14px;
@@ -838,35 +883,105 @@
   .strip-item strong { color: var(--text); font-weight: 700; font-size: 0.88rem; }
   .strip-div { width: 1px; height: 16px; background: var(--border-strong); }
 
-  /* Passive Needs Attention Banner */
+  /* Sleek Attention Banner */
   .attention-bar {
     display: flex;
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
-    background: rgba(245, 158, 11, 0.07);
-    border: 1px solid rgba(245, 158, 11, 0.25);
-    border-radius: 11px;
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.11), rgba(18, 26, 43, 0.92) 48%);
+    border: 1px solid rgba(245, 158, 11, 0.28);
+    border-left: 3px solid var(--amber);
+    border-radius: 12px;
     padding: 9px 14px;
     margin-bottom: 14px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
   }
-  .att-label { font-size: 0.78rem; font-weight: 600; color: var(--amber); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .attention-bar.has-crit {
+    background: linear-gradient(90deg, rgba(244, 63, 94, 0.12), rgba(18, 26, 43, 0.92) 48%);
+    border-color: rgba(244, 63, 94, 0.3);
+    border-left-color: var(--red);
+  }
+  .att-label {
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #fbbf24;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    padding-right: 4px;
+  }
+  .attention-bar.has-crit .att-label { color: #fda4af; }
+  .att-label svg { width: 15px; height: 15px; flex-shrink: 0; }
   .att-chip {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 10px;
-    border-radius: 99px;
+    padding: 4px 10px;
+    border-radius: 8px;
     font-size: 0.75rem;
     font-weight: 500;
-    background: rgba(15, 21, 36, 0.85);
-    border: 1px solid var(--border-strong);
+    background: rgba(11, 17, 30, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.18);
     color: var(--text-soft);
     cursor: pointer;
-    transition: border-color 0.14s, color 0.14s;
+    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
   }
-  .att-chip:hover { border-color: var(--accent); color: var(--text); }
-  .att-chip.crit { border-color: rgba(244, 63, 94, 0.45); color: #fda4af; }
+  .att-chip:hover { border-color: rgba(56, 189, 248, 0.45); background: rgba(20, 30, 50, 0.96); color: var(--text); }
+  .att-chip.crit { border-color: rgba(244, 63, 94, 0.38); }
+  .att-chip strong { color: var(--text); font-weight: 600; }
+  .att-chip .att-val {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(245, 158, 11, 0.14);
+    color: #fcd34d;
+  }
+  .att-chip.crit .att-val { background: rgba(244, 63, 94, 0.16); color: #fda4af; }
+
+  /* Sleek Control Bar for Tunnels / Servers Toolbar */
+  .toolbar-bar {
+    background: linear-gradient(180deg, rgba(18, 26, 43, 0.88), rgba(13, 19, 34, 0.92));
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    border-radius: 13px;
+    padding: 9px 12px;
+    margin-bottom: 14px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  }
+  .toolbar-bar .search-input {
+    background: rgba(7, 11, 20, 0.78);
+    border-color: rgba(148, 163, 184, 0.16);
+    height: 34px;
+  }
+  .toolbar-bar .segmented {
+    background: rgba(7, 11, 20, 0.78);
+    border-color: rgba(148, 163, 184, 0.16);
+    padding: 2px;
+    border-radius: 9px;
+  }
+  .toolbar-bar .seg-btn {
+    padding: 5px 11px;
+    font-size: 0.78rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .toolbar-bar .seg-btn svg { width: 13px; height: 13px; opacity: 0.8; }
+  .seg-badge {
+    font-size: 0.68rem;
+    font-family: ui-monospace, monospace;
+    font-weight: 700;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--muted);
+  }
+  .seg-btn.active .seg-badge { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+  .seg-badge.warn { background: rgba(244, 63, 94, 0.18); color: #fda4af; }
 
   /* Sortable Table Headers & Clickable Rows */
   th.sortable { cursor: pointer; user-select: none; white-space: nowrap; transition: color 0.14s; }
@@ -1514,22 +1629,8 @@
   .brand:hover .brand-badge { transform: scale(1.07) rotate(-3deg); }
 
   /* Sidebar navigation micro-interactions */
-  .nav-item { position: relative; overflow: hidden; }
-  .nav-item::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 22%;
-    bottom: 22%;
-    width: 3px;
-    border-radius: 0 4px 4px 0;
-    background: var(--accent);
-    transform: scaleY(0);
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .nav-item.active::before { transform: scaleY(1); }
   .nav-item svg { transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s; }
-  .nav-item:hover svg { transform: translateX(2px); }
+  .nav-item:hover svg { transform: translateX(1.5px); }
   .nav-item:active { transform: scale(0.985); }
 
   /* Tactile buttons & primary sheen */
@@ -1633,26 +1734,94 @@
   .stagger-enter .srv-card:nth-child(n+7), .stagger-enter tbody tr:nth-child(n+7) { animation-delay: 0.2s; }
 
   /* ================================================================
-     ANIMATED DL/UP TRAFFIC WIDGET & ICONIC TUNNEL MANAGEMENT DRAWER
+     ANIMATED DL/UP TRAFFIC WIDGET, CLEAN ROUTE CHAIN & ICONIC DRAWER
      ================================================================ */
-  @keyframes dlArrowBob {
-    0%, 100% { transform: translateY(-1px); opacity: 0.78; }
-    50% { transform: translateY(2px); opacity: 1; }
+  @keyframes dlArrowPulse {
+    0%, 100% { transform: translateY(-1.5px); opacity: 0.65; }
+    50% { transform: translateY(2px); opacity: 1; text-shadow: 0 0 8px rgba(56, 189, 248, 0.85); }
   }
-  @keyframes ulArrowBob {
-    0%, 100% { transform: translateY(1px); opacity: 0.78; }
-    50% { transform: translateY(-2px); opacity: 1; }
+  @keyframes ulArrowPulse {
+    0%, 100% { transform: translateY(1.5px); opacity: 0.65; }
+    50% { transform: translateY(-2px); opacity: 1; text-shadow: 0 0 8px rgba(167, 139, 250, 0.85); }
   }
-  @keyframes trafficGlide {
-    0% { transform: translateX(-120%); }
-    100% { transform: translateX(280%); }
+  @keyframes trafficBeam {
+    0% { transform: translateX(-140%); opacity: 0; }
+    20% { opacity: 0.95; }
+    80% { opacity: 0.95; }
+    100% { transform: translateX(320%); opacity: 0; }
+  }
+  @keyframes routePacket {
+    0% { left: -12%; opacity: 0; }
+    18% { opacity: 1; }
+    82% { opacity: 1; }
+    100% { left: 108%; opacity: 0; }
+  }
+  @keyframes hotPillGlow {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.16); }
+    50% { box-shadow: 0 0 14px 1px rgba(56, 189, 248, 0.3); }
+  }
+
+  /* Clean, Un-Busy Route Chain in Tunnels Table */
+  .route-chain {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+  }
+  .route-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    white-space: nowrap;
+    transition: border-color 0.16s ease, background 0.16s ease;
+  }
+  .route-chip .rc-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .route-chip.kh .rc-dot { background: #38bdf8; box-shadow: 0 0 6px rgba(56, 189, 248, 0.7); }
+  .route-chip.ir .rc-dot { background: #a78bfa; box-shadow: 0 0 6px rgba(167, 139, 250, 0.7); }
+  tr.click-row:hover .route-chip.kh { border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.07); }
+  tr.click-row:hover .route-chip.ir { border-color: rgba(167, 139, 250, 0.35); background: rgba(167, 139, 250, 0.07); }
+
+  .route-beam {
+    position: relative;
+    width: 28px;
+    height: 2px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.35), rgba(167, 139, 250, 0.45));
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .route-beam.live::after {
+    content: "";
+    position: absolute;
+    top: -1px;
+    width: 10px;
+    height: 4px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, transparent, #7dd3fc, #fff, transparent);
+    box-shadow: 0 0 8px #38bdf8;
+    animation: routePacket 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  .route-beam.down {
+    background: rgba(244, 63, 94, 0.38);
   }
 
   .tf-cell {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    min-width: 176px;
+    gap: 6px;
+    min-width: 192px;
   }
   .tf-rates {
     display: flex;
@@ -1663,47 +1832,48 @@
   .tf-pill {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    padding: 2px 7px;
-    border-radius: 7px;
+    padding: 3px 8px;
+    border-radius: 8px;
     font-size: 0.76rem;
     font-weight: 700;
     letter-spacing: -0.01em;
     border: 1px solid transparent;
-    transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
   }
   .tf-pill.dl {
-    background: rgba(56, 189, 248, 0.08);
-    border-color: rgba(56, 189, 248, 0.16);
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.13), rgba(2, 132, 199, 0.08));
+    border-color: rgba(56, 189, 248, 0.22);
     color: #7dd3fc;
   }
   .tf-pill.ul {
-    background: rgba(167, 139, 250, 0.09);
-    border-color: rgba(167, 139, 250, 0.18);
+    background: linear-gradient(180deg, rgba(167, 139, 250, 0.11), rgba(124, 58, 237, 0.06));
+    border-color: rgba(167, 139, 250, 0.2);
     color: #c4b5fd;
   }
   .tf-pill.dl.hot {
-    background: rgba(56, 189, 248, 0.16);
-    border-color: rgba(56, 189, 248, 0.36);
-    color: #bae6fd;
-    box-shadow: 0 0 12px rgba(56, 189, 248, 0.16);
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.22), rgba(2, 132, 199, 0.14));
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #e0f2fe;
+    animation: hotPillGlow 2.4s ease-in-out infinite;
   }
   .tf-pill.ul.hot {
-    background: rgba(167, 139, 250, 0.18);
-    border-color: rgba(167, 139, 250, 0.4);
-    color: #ddd6fe;
-    box-shadow: 0 0 12px rgba(167, 139, 250, 0.18);
+    background: linear-gradient(180deg, rgba(167, 139, 250, 0.2), rgba(124, 58, 237, 0.12));
+    border-color: rgba(167, 139, 250, 0.42);
+    color: #ede9fe;
+    box-shadow: 0 0 12px rgba(167, 139, 250, 0.2);
   }
   .tf-arr {
     display: inline-block;
     font-size: 0.74rem;
     line-height: 1;
   }
-  .tf-pill.dl.active .tf-arr { animation: dlArrowBob 1.4s ease-in-out infinite; }
-  .tf-pill.dl.hot .tf-arr { animation: dlArrowBob 0.75s ease-in-out infinite; }
-  .tf-pill.ul.active .tf-arr { animation: ulArrowBob 1.4s ease-in-out infinite; }
-  .tf-pill.ul.hot .tf-arr { animation: ulArrowBob 0.75s ease-in-out infinite; }
-  .tf-unit { font-size: 0.65rem; font-weight: 500; opacity: 0.72; }
+  .tf-pill.dl.active .tf-arr { animation: dlArrowPulse 1.5s ease-in-out infinite; }
+  .tf-pill.dl.hot .tf-arr { animation: dlArrowPulse 0.85s ease-in-out infinite; }
+  .tf-pill.ul.active .tf-arr { animation: ulArrowPulse 1.5s ease-in-out infinite; }
+  .tf-pill.ul.hot .tf-arr { animation: ulArrowPulse 0.85s ease-in-out infinite; }
+  .tf-unit { font-size: 0.65rem; font-weight: 600; opacity: 0.72; margin-left: 1px; }
 
   .tf-foot {
     display: flex;
@@ -1712,28 +1882,29 @@
   }
   .tf-bar {
     flex: 1;
-    height: 4px;
+    height: 5px;
     border-radius: 99px;
-    background: rgba(148, 163, 184, 0.12);
+    background: rgba(148, 163, 184, 0.11);
     overflow: hidden;
     display: flex;
-    gap: 1.5px;
+    gap: 2px;
     position: relative;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
   }
   .tf-seg {
     height: 100%;
     border-radius: 99px;
-    transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: width 0.7s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .tf-seg.dl { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+  .tf-seg.dl { background: linear-gradient(90deg, #0284c7, #38bdf8, #7dd3fc); box-shadow: 0 0 8px rgba(56, 189, 248, 0.45); }
   .tf-seg.ul { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
   .tf-bar.flowing::after {
     content: "";
     position: absolute;
     inset: 0;
-    width: 38%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
-    animation: trafficGlide 1.9s ease-in-out infinite;
+    width: 34%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+    animation: trafficBeam 2.0s cubic-bezier(0.4, 0, 0.2, 1) infinite;
     pointer-events: none;
   }
   .tf-bar.hot::after { animation-duration: 1.05s; }
@@ -1741,6 +1912,41 @@
     font-size: 0.69rem;
     color: var(--muted);
     white-space: nowrap;
+  }
+
+  .more-tools-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px dashed rgba(148, 163, 184, 0.28);
+    background: linear-gradient(180deg, rgba(18, 27, 45, 0.72), rgba(12, 18, 32, 0.85));
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+    transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.18s ease;
+  }
+  .more-tools-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    border-style: solid;
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.08);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+  }
+  .more-tools-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .more-tools-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .more-tools-chev { color: var(--muted); font-size: 0.9rem; transition: transform 0.16s ease, color 0.16s ease; flex-shrink: 0; }
+  .more-tools-btn:hover:not(:disabled) .more-tools-chev { transform: translateX(3px); color: var(--accent); }
+  .tools-modal-body {
+    max-height: 72vh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding-right: 4px;
   }
 
   /* Iconic Tunnel Drawer Action Tiles & Control Bars */
@@ -1799,8 +2005,8 @@
   .ctrl-btn.reapply:hover:not(:disabled) { border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.14); color: #fde68a; box-shadow: 0 4px 14px rgba(245, 158, 11, 0.16); }
 
   .kpi-bw .tf-arr { font-size: 0.8rem; }
-  .kpi-bw .bw-rx.active .tf-arr { animation: dlArrowBob 1.3s ease-in-out infinite; }
-  .kpi-bw .bw-tx.active .tf-arr { animation: ulArrowBob 1.3s ease-in-out infinite; }
+  .kpi-bw .bw-rx.active .tf-arr { animation: dlArrowPulse 1.3s ease-in-out infinite; }
+  .kpi-bw .bw-tx.active .tf-arr { animation: ulArrowPulse 1.3s ease-in-out infinite; }
 
   /* ================================================================
      TOPOLOGY MAP, WALLBOARD, CHARTS, BENCHMARK, BULK TUNNELS & CONSOLE
@@ -1987,7 +2193,7 @@
       </button>
       <button class="nav-item" data-tab="tunnels" onclick="switchTab('tunnels')">
         <span class="nav-item-left">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16"/><circle cx="6" cy="12" r="2"/><circle cx="18" cy="12" r="2"/><path d="M12 5v14"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8l4 4-4 4"/><path d="M7 16l-4-4 4-4"/><line x1="3" y1="12" x2="21" y2="12"/></svg>
           Tunnels
         </span>
         <span class="nav-count" id="navCountTunnels">0</span>
@@ -2014,13 +2220,13 @@
 
     <div class="nav-group-label">Quick Deploy</div>
     <div class="sidebar-actions">
-      <button class="btn btn-primary" onclick="openAddServerModal(); toggleSidebar(false);">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Add Server
+      <button class="quick-btn srv" onclick="openAddServerModal(); toggleSidebar(false);">
+        <span class="quick-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
+        <span>Add Server</span>
       </button>
-      <button class="btn btn-success" onclick="openCreateTunnelModal(); toggleSidebar(false);">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
-        New Paired Tunnel
+      <button class="quick-btn tun" onclick="openCreateTunnelModal(); toggleSidebar(false);">
+        <span class="quick-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></span>
+        <span>New Paired Tunnel</span>
       </button>
     </div>
 
@@ -2069,7 +2275,7 @@
 
       <!-- SERVERS TAB -->
       <section id="tab-servers">
-        <div class="toolbar">
+        <div class="toolbar toolbar-bar">
           <div class="segmented" id="roleFilter">
             <button class="seg-btn active" data-role="all" onclick="setRoleFilter('all')">All Servers</button>
             <button class="seg-btn" data-role="kharej" onclick="setRoleFilter('kharej')">Kharej</button>
@@ -2093,19 +2299,33 @@
 
       <!-- TUNNELS TAB -->
       <section id="tab-tunnels" class="hidden">
-        <div class="toolbar">
-          <div class="sub-title" style="margin:0;">Paired Tunnels <span class="pill pill-kharej">Synced</span></div>
+        <div class="toolbar toolbar-bar">
+          <div class="btn-row" style="gap:10px;">
+            <div class="segmented" id="tunnelHealthFilter">
+              <button class="seg-btn active" data-hf="all" onclick="setTunnelHealthFilter('all')">All <span class="seg-badge" id="tfCountAll">0</span></button>
+              <button class="seg-btn" data-hf="healthy" onclick="setTunnelHealthFilter('healthy')">Healthy <span class="seg-badge" id="tfCountOk">0</span></button>
+              <button class="seg-btn" data-hf="issues" onclick="setTunnelHealthFilter('issues')">Issues <span class="seg-badge" id="tfCountBad">0</span></button>
+            </div>
+          </div>
           <div class="toolbar-right">
             <div class="search-wrap">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               <input id="tunnelSearch" class="search-input" placeholder="Search tunnel, server, or IP..." oninput="renderTunnels()">
             </div>
             <div class="segmented" id="tunnelViewSwitch">
-              <button class="seg-btn active" data-view="list" onclick="setTunnelView('list')" title="Compact table view">List</button>
-              <button class="seg-btn" data-view="cards" onclick="setTunnelView('cards')" title="Card view">Cards</button>
+              <button class="seg-btn active" data-view="list" onclick="setTunnelView('list')" title="Compact table view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                List
+              </button>
+              <button class="seg-btn" data-view="cards" onclick="setTunnelView('cards')" title="Card view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                Cards
+              </button>
             </div>
-            <button class="btn btn-sm" onclick="syncAllTunnelNames()" title="Sync all tunnel names to current server names">Sync Names</button>
-            <button class="btn btn-success btn-sm" onclick="openCreateTunnelModal()">+ New Tunnel</button>
+            <button class="btn btn-success btn-sm" style="height:34px; padding:0 13px;" onclick="openCreateTunnelModal()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              New Tunnel
+            </button>
           </div>
         </div>
         <div id="bulkTunnelBar" class="bulk-bar hidden"></div>
@@ -2697,6 +2917,55 @@
   </div>
 </div>
 
+<!-- MORE SERVER TOOLS MODAL -->
+<div id="serverToolsModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('serverToolsModal')">
+  <div class="modal" style="max-width: 600px;">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="stModalTitle">More Server Tools</div>
+        <div class="mono" id="stModalSub" style="font-size:0.74rem; color:var(--muted); margin-top:2px;"></div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('serverToolsModal')">Close</button>
+    </div>
+    <div id="stModalBody" class="tools-modal-body"></div>
+  </div>
+</div>
+
+<!-- CHANGE SERVER PASSWORD MODAL -->
+<div id="changePassModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal('changePassModal')">
+  <div class="modal" style="max-width: 460px;">
+    <div class="modal-head">
+      <div class="modal-title" id="cpTitle">Change Server Password</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeModal('changePassModal')">Close</button>
+    </div>
+    <form id="changePassForm" onsubmit="event.preventDefault(); submitChangePass();">
+      <div class="form-group">
+        <label>Linux Username</label>
+        <input id="cpUser" value="root" required autocomplete="off">
+      </div>
+      <div class="form-group">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+          <label style="margin:0;">New Password (min 6 chars)</label>
+          <div class="btn-row">
+            <button type="button" class="btn btn-ghost btn-xs" onclick="genRandomPass()">Generate</button>
+            <button type="button" class="btn btn-ghost btn-xs" onclick="toggleChangePassMask()">Show/Hide</button>
+            <button type="button" class="btn btn-ghost btn-xs" onclick="copyText(document.getElementById('cpPass').value, 'Password copied')">Copy</button>
+          </div>
+        </div>
+        <input id="cpPass" type="password" placeholder="Enter new SSH password" required autocomplete="new-password">
+      </div>
+      <div class="form-group">
+        <label>Confirm Password</label>
+        <input id="cpPass2" type="password" placeholder="Re-enter new password" required autocomplete="new-password">
+      </div>
+      <div class="btn-row" style="justify-content:flex-end; margin-top:6px;">
+        <button type="button" class="btn btn-sm" onclick="closeModal('changePassModal')">Cancel</button>
+        <button type="submit" id="cpSubmitBtn" class="btn btn-primary btn-sm">Update Password</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- NOC WALLBOARD OVERLAY -->
 <div id="wallboardOverlay" class="wallboard hidden">
   <div class="wb-head">
@@ -2741,6 +3010,7 @@
 let state = { nodes: [], tunnels: [], logs: [], panel_url: '', join_token: '', protocols: [], tg_configured: false, tg_error: '' };
 let currentTab = 'servers';
 let roleFilter = 'all';
+let tunnelHealthFilter = 'all';
 let serverView = localStorage.getItem('gre_server_view') || 'list';
 let tunnelView = localStorage.getItem('gre_tunnel_view') || 'list';
 let serverSort = { key: 'name', dir: 1 };
@@ -2812,12 +3082,15 @@ function getPairedTraffic(t) {
   const iNum = String(t.iran_peer_number || t.peer_number);
   const kTun = (kNode?.tunnels || []).find(x => String(x.num) === kNum);
   const iTun = (iNode?.tunnels || []).find(x => String(x.num) === iNum);
-  const ref = kTun || iTun || {};
-  const rxMbps = parseFloat(ref.rx_mbps || '0') || 0;
-  const txMbps = parseFloat(ref.tx_mbps || '0') || 0;
-  const rxBytes = Number(ref.rx_bytes || 0);
-  const txBytes = Number(ref.tx_bytes || 0);
-  const hasStats = ('rx_bytes' in ref) || ('rx_mbps' in ref);
+  // User Download (↓) = Iran RX (or Kharej TX); User Upload (↑) = Iran TX (or Kharej RX)
+  const iHas = !!(iTun && (('rx_bytes' in iTun) || ('rx_mbps' in iTun)));
+  const kHas = !!(kTun && (('rx_bytes' in kTun) || ('rx_mbps' in kTun)));
+  const hasStats = iHas || kHas;
+  const rxMbps = iHas ? (parseFloat(iTun.rx_mbps || '0') || 0) : (kHas ? (parseFloat(kTun.tx_mbps || '0') || 0) : 0);
+  const txMbps = iHas ? (parseFloat(iTun.tx_mbps || '0') || 0) : (kHas ? (parseFloat(kTun.rx_mbps || '0') || 0) : 0);
+  const rxBytes = iHas ? Number(iTun.rx_bytes || 0) : (kHas ? Number(kTun.tx_bytes || 0) : 0);
+  const txBytes = iHas ? Number(iTun.tx_bytes || 0) : (kHas ? Number(kTun.rx_bytes || 0) : 0);
+  const ref = iTun || kTun || {};
 
   const kUp = !!(kNode?.status === 'online' && kTun?.state === 'Connected');
   const iUp = !!(iNode?.status === 'online' && iTun?.state === 'Connected');
@@ -2898,7 +3171,7 @@ function renderTrafficCell(rxMbps, txMbps, totalBytes = null, hasStats = true) {
     <div class="tf-cell mono">
       <div class="tf-rates">
         <span class="tf-pill dl ${dlCls}" title="Download: ${rx.toFixed(2)} Mbps">
-          <span class="tf-arr">&darr;</span>${rxFmt.v}<span class="tf-unit">${rxFmt.u === 'Gbps' ? 'G' : ''}</span>
+          <span class="tf-arr">&darr;</span>${rxFmt.v}<span class="tf-unit">${rxFmt.u === 'Gbps' ? 'G' : 'M'}</span>
         </span>
         <span class="tf-pill ul ${ulCls}" title="Upload: ${tx.toFixed(2)} Mbps">
           <span class="tf-arr">&uarr;</span>${txFmt.v}<span class="tf-unit">${txFmt.u === 'Gbps' ? 'G' : 'M'}</span>
@@ -2932,6 +3205,10 @@ function _tIcon(name) {
     logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
     swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+    key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>',
+    update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    clean: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
   };
   return icons[name] || '';
 }
@@ -3029,8 +3306,8 @@ function showOutputLoading(title, subtitle = 'Executing on server...', kind = 'g
     automtu: 'Probing and applying optimal MTU on both servers...',
     bandwidth: 'Reading live interface bandwidth & traffic counters...',
     logs_iran: 'Fetching recent systemd logs from Iran server...',
-    benchmark: 'Running Bench.sh (CPU, Disk I/O & Global Network — ~60-120s)...',
-    media_ip_check: 'Testing streaming & media IP unlock regions (~30-60s)...',
+    benchmark: 'Running Bench.sh (System, Disk I/O & nearest Speedtest — ~20s)...',
+    media_ip_check: 'Running Media IP Check (IPv4, Region #6 — ~20s)...',
     dns_quad9: 'Applying Quad9 DNS (9.9.9.9 / 149.112.112.112)...',
     dns_cloudflare: 'Applying Cloudflare DNS (1.1.1.1 / 1.0.0.1)...',
     dns_google: 'Applying Google DNS (8.8.8.8 / 8.8.4.4)...',
@@ -3628,6 +3905,46 @@ function _renderDualSideVisual(raw, ok) {
   return { html };
 }
 
+function _renderMediaVisual(raw, ok) {
+  const rows = [];
+  for (const l of raw.split(/\r?\n/)) {
+    const s = l.trim();
+    if (!s) continue;
+    const kv = s.match(/^([^:]{2,34})\s*:\s*(.+)$/);
+    if (kv) rows.push({ k: kv[1].trim(), v: kv[2].trim() });
+  }
+  if (!rows.length) return null;
+  const yesCnt = rows.filter(r => /^yes\b/i.test(r.v)).length;
+  const cls = yesCnt > 0 ? 'ok' : (ok ? 'warn' : 'err');
+  const pillFor = (v) => {
+    if (/^yes\b/i.test(v)) return `<span class="pill pill-online">${esc(v)}</span>`;
+    if (/^no\b|failed|banned|blocked|not\s+available/i.test(v)) return `<span class="pill pill-offline">${esc(v)}</span>`;
+    return `<span class="mono" style="font-size:0.78rem; color:var(--text);">${esc(v)}</span>`;
+  };
+  return {
+    html: `
+      <div class="res-stage">
+        <div class="res-banner">
+          <div class="res-banner-left">
+            <div class="res-badge-ico ${cls}">${_svgIcon(cls)}</div>
+            <div>
+              <div class="res-headline">Media IP Unlock Check (Region #6)</div>
+              <div class="res-meta">${yesCnt} unlocked out of ${rows.length} services checked</div>
+            </div>
+          </div>
+          <span class="pill ${yesCnt > 0 ? 'pill-online' : 'pill-proto'}">${yesCnt}/${rows.length} Unlocked</span>
+        </div>
+        <div class="res-list" style="max-height:360px;">
+          ${rows.map((r, i) => `
+            <div class="res-row" style="animation-delay:${Math.min(i * 0.025, 0.35)}s">
+              <span class="res-row-k" style="color:var(--text-soft);">${esc(r.k)}</span>
+              <span class="res-row-v">${pillFor(r.v)}</span>
+            </div>`).join('')}
+        </div>
+      </div>`,
+  };
+}
+
 function _renderGenericVisual(raw, ok) {
   const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const headline = lines.length ? lines[lines.length - 1] : (ok ? 'Operation completed successfully.' : 'Operation failed.');
@@ -3706,6 +4023,9 @@ function showOutputResult(title, rawBody, ok = true, kind = 'auto') {
   }
   if (!rendered && (kind === 'optimize' || /Optimization summary/i.test(clean))) {
     rendered = _renderOptimizeVisual(clean, ok);
+  }
+  if (!rendered && kind === 'media_ip_check') {
+    rendered = _renderMediaVisual(clean, ok);
   }
   if (!rendered && (kind === 'logs' || kind === 'logs_iran')) {
     rendered = _renderLogsVisual(clean);
@@ -3787,6 +4107,15 @@ function setServerView(view) {
   });
   renderServers();
   _triggerAnim(document.getElementById('serversGrid'), 'stagger-enter', 420);
+}
+
+function setTunnelHealthFilter(val) {
+  tunnelHealthFilter = val;
+  document.querySelectorAll('#tunnelHealthFilter .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.hf === val);
+  });
+  renderTunnels();
+  _triggerAnim(document.getElementById('tunnelsGrid'), 'stagger-enter', 420);
 }
 
 function setTunnelView(view) {
@@ -3969,31 +4298,34 @@ function renderAttention() {
   for (const n of state.nodes) {
     const m = n.metrics || {};
     if (n.status !== 'online') {
-      issues.push({ crit: true, label: `${n.name}: Offline`, nodeId: n.id });
+      issues.push({ crit: true, name: n.name, val: 'Offline', nodeId: n.id });
       continue;
     }
     const cpu = parsePct(m.cpu), ram = parsePct(m.ram_pct), disk = parsePct(m.disk_pct);
-    if (cpu >= 85) issues.push({ crit: false, label: `${n.name}: CPU ${Math.round(cpu)}%`, nodeId: n.id });
-    if (ram >= 85) issues.push({ crit: false, label: `${n.name}: RAM ${Math.round(ram)}%`, nodeId: n.id });
-    if (disk >= 85) issues.push({ crit: false, label: `${n.name}: Disk ${Math.round(disk)}%`, nodeId: n.id });
+    if (cpu >= 85) issues.push({ crit: cpu >= 95, name: n.name, val: `CPU ${Math.round(cpu)}%`, nodeId: n.id });
+    if (ram >= 85) issues.push({ crit: ram >= 95, name: n.name, val: `RAM ${Math.round(ram)}%`, nodeId: n.id });
+    if (disk >= 85) issues.push({ crit: disk >= 95, name: n.name, val: `Disk ${Math.round(disk)}%`, nodeId: n.id });
     const downT = (n.tunnels || []).filter(t => t.state !== 'Connected');
     if (downT.length) {
-      issues.push({ crit: true, label: `${n.name}: ${downT.length} tunnel${downT.length > 1 ? 's' : ''} down`, nodeId: n.id });
+      issues.push({ crit: true, name: n.name, val: `${downT.length} down`, nodeId: n.id });
     }
     const lossyT = (n.tunnels || []).filter(t => t.state === 'Connected' && (t.probes || 0) >= 2 && (t.ping_ms === null || (t.loss_pct || 0) >= 20));
     if (lossyT.length) {
       const worst = Math.max(...lossyT.map(t => Number(t.loss_pct ?? 100)));
-      issues.push({ crit: worst >= 50, label: `${n.name}: ${lossyT.length} tunnel${lossyT.length > 1 ? 's' : ''} ${worst}% loss`, nodeId: n.id });
+      issues.push({ crit: worst >= 50, name: n.name, val: `${worst}% loss`, nodeId: n.id });
     }
   }
   bar.classList.toggle('hidden', issues.length === 0);
   if (!issues.length) { bar.innerHTML = ''; return; }
+  const hasCrit = issues.some(i => i.crit);
+  bar.classList.toggle('has-crit', hasCrit);
   bar.innerHTML = `
-    <span class="att-label">&#9888; Needs attention (${issues.length})</span>
+    <span class="att-label">${_svgIcon('warn')}<span>Attention (${issues.length})</span></span>
     ${issues.slice(0, 8).map(it => `
       <button type="button" class="att-chip ${it.crit ? 'crit' : ''}" onclick="openDrawer('${it.nodeId}')">
-        <span class="dot ${it.crit ? 'dot-down' : ''}" style="${it.crit ? '' : 'background:var(--amber);'}"></span>
-        ${esc(it.label)}
+        <span class="dot ${it.crit ? 'dot-down' : 'dot-warn'}"></span>
+        <strong>${esc(it.name)}</strong>
+        <span class="att-val">${esc(it.val)}</span>
       </button>
     `).join('')}
   `;
@@ -4174,13 +4506,6 @@ function renderDrawerContent(nodeId) {
 
   document.getElementById('drawerSub').textContent = `${n.public_ip || 'No IP'} • ${n.hostname || ''}`;
 
-  const tile = (act, title, desc) => `
-    <button class="action-tile" ${dis} onclick="nodeAct('${n.id}','${act}','${esc(title)} — ${esc(n.name)}')">
-      <strong>${title}</strong>
-      <span>${desc}</span>
-    </button>
-  `;
-
   const srvTunnels = n.tunnels || [];
   const tunnelsBlock = srvTunnels.length ? `
     <div>
@@ -4215,99 +4540,66 @@ function renderDrawerContent(nodeId) {
   ` : '';
 
   document.getElementById('drawerBody').innerHTML = `
-    <div id="srvChartSlot"></div>
-    ${tunnelsBlock}
     <div>
-      <div class="action-group-title">Quick Remote Command</div>
-      <div class="console-box">
-        <div class="preset-row" style="margin-bottom:0;">
-          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','uptime && free -h && df -h /')">System</button>
-          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','ip -br a')">ip -br a</button>
-          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','ss -tulpn | head -n 30')">ss -tulpn</button>
-          <button type="button" class="preset-chip" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}','dmesg -T | tail -n 20')">dmesg</button>
-        </div>
-        <div class="console-row">
-          <input id="execInput-${n.id}" ${dis} placeholder="Run command on ${esc(n.name)}..." onkeydown="if(event.key==='Enter'){event.preventDefault(); runNodeExec('${n.id}','${esc(n.name)}');}">
-          <button type="button" class="btn btn-primary btn-sm" ${dis} onclick="runNodeExec('${n.id}','${esc(n.name)}')">Run</button>
-        </div>
-      </div>
-    </div>
-    <div>
-      <div class="action-group-title">Diagnostics &amp; Benchmarks</div>
+      <div class="action-group-title">Priority Actions</div>
       <div class="action-grid">
-        ${tile('doctor', 'Run Doctor', 'Full kernel & tunnel check')}
-        ${tile('automtu', 'Auto-MTU', 'Probe & apply optimal MTU')}
-        ${tile('fixip', 'Fix IP Change', 'Update stale local IPs')}
-        ${tile('dns_test', 'DNS Speed Test', 'Benchmark DNS resolvers')}
-        ${tile('benchmark', 'Bench.sh', 'CPU, Disk I/O & network speed')}
-        ${tile('media_ip_check', 'Media IP Check', 'Streaming & region unlock test')}
-        ${tile('telegram_report', 'Telegram Checkup', 'Send checkup report now')}
-        ${tile('setup_monitoring', 'Setup Monitoring', 'Watchdog & 6h checkup')}
-      </div>
-    </div>
-
-    <div>
-      <div class="action-group-title">DNS Provider</div>
-      <div class="switch-row">
-        <select id="dnsSel-${n.id}" ${dis}>
-          <option value="dns_cloudflare">Cloudflare (1.1.1.1 / 1.0.0.1)</option>
-          <option value="dns_quad9">Quad9 (9.9.9.9 / 149.112.112.112)</option>
-          <option value="dns_google">Google (8.8.8.8 / 8.8.4.4)</option>
-          <option value="dns_restore">Restore Original DNS</option>
-        </select>
-        <button class="btn btn-primary btn-sm" ${dis} onclick="applyNodeDns('${n.id}','${esc(n.name)}')">Apply DNS</button>
-      </div>
-    </div>
-
-    <div>
-      <div class="action-group-title">Network &amp; Performance</div>
-      <div class="action-grid">
-        ${tile('optimize', 'Optimize Server', 'Full 7-step tuning')}
-        ${tile('bbr', 'Enable BBR', 'TCP BBR + fq qdisc')}
-        ${tile('forwarding_enable', 'Enable Forwarding', 'Turn on IPv4 & IPv6 forward')}
-        ${tile('forwarding', 'Check Forwarding', 'Inspect IPv4/IPv6 state')}
-        ${tile('socket_buffers', 'Socket Buffers', '256 MiB TCP & NIC tune')}
-        ${tile('tcp_cleanup', 'TCP Cleanup', 'Fast socket & conntrack')}
-        ${tile('file_limit', 'File Limits', 'Set ulimit to 1,048,576')}
-        ${tile('ipv6_on', 'Enable IPv6', 'Turn IPv6 on')}
-        ${tile('ipv6_off', 'Disable IPv6', 'Turn IPv6 off')}
-      </div>
-    </div>
-
-    <div>
-      <div class="action-group-title">System, Swap &amp; Updates</div>
-      <div class="action-grid">
-        ${tile('update_script', 'Update Script (Panel)', 'Pull gre-tunnel.sh from panel')}
-        ${tile('update_script_github', 'Update Script (GitHub)', 'Pull latest from GitHub')}
-        ${tile('update_agent', 'Update Agent', 'Pull latest gre-agent.py')}
-        ${tile('osupdate', 'OS Update', 'APT upgrade & cleanup')}
-        ${tile('cleandisk', 'Clean Disk', 'Vacuum logs & APT cache')}
-        ${tile('swap_auto', 'Auto Swap', 'Create 1–2 GB swapfile')}
-        <button class="action-tile" ${dis} onclick="customSwapPrompt('${n.id}','${esc(n.name)}')">
-          <strong>Custom Swap</strong>
-          <span>Specify size in MB</span>
+        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','osupdate','OS Update — ${esc(n.name)}')">
+          <span class="t-ico cyan">${_tIcon('update')}</span>
+          <span class="t-txt"><strong>OS Update</strong><span>APT upgrade &amp; cleanup</span></span>
         </button>
-        ${tile('swap_remove', 'Remove Swap', 'Delete managed swapfile')}
+        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','optimize','Optimize Server — ${esc(n.name)}')">
+          <span class="t-ico green">${_tIcon('tune')}</span>
+          <span class="t-txt"><strong>Optimize Server</strong><span>Full 7-step tuning</span></span>
+        </button>
+        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','bbr','Enable BBR — ${esc(n.name)}')">
+          <span class="t-ico violet">${_tIcon('speed')}</span>
+          <span class="t-txt"><strong>Enable BBR</strong><span>TCP BBR + fq qdisc</span></span>
+        </button>
+        <button class="action-tile t-tile" ${dis} onclick="openChangePassModal('${n.id}','${esc(n.name)}')">
+          <span class="t-ico amber">${_tIcon('key')}</span>
+          <span class="t-txt"><strong>Change Password</strong><span>Update root SSH password</span></span>
+        </button>
+      </div>
+    </div>
+
+    ${tunnelsBlock}
+
+    <div>
+      <div class="action-group-title">Maintenance &amp; Updates</div>
+      <div class="action-grid">
+        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','doctor','Run Doctor — ${esc(n.name)}')">
+          <span class="t-ico green">${_tIcon('shield')}</span>
+          <span class="t-txt"><strong>Run Doctor</strong><span>Kernel &amp; tunnel check</span></span>
+        </button>
+        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','cleandisk','Clean Disk — ${esc(n.name)}')">
+          <span class="t-ico slate">${_tIcon('clean')}</span>
+          <span class="t-txt"><strong>Clean Disk</strong><span>Vacuum logs &amp; APT cache</span></span>
+        </button>
+        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','update_script','Update Script — ${esc(n.name)}')">
+          <span class="t-ico cyan">${_tIcon('restart')}</span>
+          <span class="t-txt"><strong>Update Script</strong><span>Pull gre-tunnel.sh</span></span>
+        </button>
+        <button class="action-tile t-tile" ${dis} onclick="nodeAct('${n.id}','update_agent','Update Agent — ${esc(n.name)}')">
+          <span class="t-ico violet">${_tIcon('reapply')}</span>
+          <span class="t-txt"><strong>Update Agent</strong><span>Pull gre-agent.py</span></span>
+        </button>
       </div>
     </div>
 
     <div>
-      <div class="action-group-title">Daily Auto-Update Timer</div>
-      <div class="ctrl-bar c3">
-        <button class="ctrl-btn start" ${dis} onclick="nodeAct('${n.id}','auto_update_on','Enable Auto-Update — ${esc(n.name)}')">Enable</button>
-        <button class="ctrl-btn stop" ${dis} onclick="nodeAct('${n.id}','auto_update_off','Disable Auto-Update — ${esc(n.name)}')">Disable</button>
-        <button class="ctrl-btn restart" ${dis} onclick="nodeAct('${n.id}','auto_update_status','Auto-Update Status — ${esc(n.name)}')">Status</button>
-      </div>
+      <button type="button" class="more-tools-btn" ${dis} onclick="openServerToolsModal('${n.id}')">
+        <span class="more-tools-left">
+          <span class="t-ico slate">${_tIcon('ports')}</span>
+          <span class="t-txt">
+            <strong>More Server Tools</strong>
+            <span>Remote Command, DNS, Benchmarks, Network &amp; Swap</span>
+          </span>
+        </span>
+        <span class="more-tools-chev">&#9656;</span>
+      </button>
     </div>
 
-    <div>
-      <div class="action-group-title">Global "gre" CLI Shortcut</div>
-      <div class="ctrl-bar c3">
-        <button class="ctrl-btn start" ${dis} onclick="nodeAct('${n.id}','shortcut_install','Install gre CLI — ${esc(n.name)}')">Install</button>
-        <button class="ctrl-btn stop" ${dis} onclick="nodeAct('${n.id}','shortcut_remove','Remove gre CLI — ${esc(n.name)}')">Remove</button>
-        <button class="ctrl-btn restart" ${dis} onclick="nodeAct('${n.id}','shortcut_status','gre CLI Status — ${esc(n.name)}')">Status</button>
-      </div>
-    </div>
+    <div id="srvChartSlot"></div>
 
     <div>
       <div class="action-group-title">Server Identity</div>
@@ -4338,7 +4630,26 @@ function renderTunnels() {
     return hay.includes(q);
   };
 
-  const filteredPaired = (state.tunnels || []).filter(matchTunnel);
+  const isTunnelBad = (t) => {
+    const tr = getPairedTraffic(t);
+    return !tr.up || (tr.probes > 0 && (tr.pingMs === null || (tr.lossPct || 0) >= 20));
+  };
+  const allPaired = state.tunnels || [];
+  const badCnt = allPaired.filter(isTunnelBad).length;
+  const okCnt = allPaired.length - badCnt;
+  const cAll = document.getElementById('tfCountAll');
+  const cOk = document.getElementById('tfCountOk');
+  const cBad = document.getElementById('tfCountBad');
+  if (cAll) cAll.textContent = allPaired.length;
+  if (cOk) cOk.textContent = okCnt;
+  if (cBad) { cBad.textContent = badCnt; cBad.classList.toggle('warn', badCnt > 0); }
+
+  const filteredPaired = allPaired.filter(t => {
+    if (!matchTunnel(t)) return false;
+    if (tunnelHealthFilter === 'healthy' && isTunnelBad(t)) return false;
+    if (tunnelHealthFilter === 'issues' && !isTunnelBad(t)) return false;
+    return true;
+  });
 
   filteredPaired.sort((a, b) => {
     let cmp = 0;
@@ -4393,8 +4704,11 @@ function renderTunnels() {
                 </td>
                 <td><span class="pill pill-proto">${esc(t.protocol.toUpperCase())}${t.ipsec_psk ? '+IPSEC' : ''}</span></td>
                 <td>
-                  <div style="font-size:0.84rem; font-weight:600; color:var(--text);">${esc(t.kharej_name || '?')} <span style="color:var(--muted); font-weight:400;">&harr;</span> ${esc(t.iran_name || '?')}</div>
-                  <div class="mono" style="font-size:0.73rem; color:var(--muted); margin-top:2px;">${esc(t.kharej_ip)} &harr; ${esc(t.iran_ip)}</div>
+                  <div class="route-chain" title="${esc(t.kharej_ip)} ↔ ${esc(t.iran_ip)}">
+                    <span class="route-chip kh"><span class="rc-dot"></span>${esc(t.kharej_name || '?')}</span>
+                    <span class="route-beam ${tr.up ? 'live' : 'down'}"></span>
+                    <span class="route-chip ir"><span class="rc-dot"></span>${esc(t.iran_name || '?')}</span>
+                  </div>
                 </td>
                 <td>${renderPingCell(tr.up, tr.pingMs, tr.lossPct, tr.probes)}</td>
                 <td>${renderTrafficCell(tr.rxMbps, tr.txMbps, tr.totalBytes, tr.hasStats)}</td>
@@ -4518,7 +4832,7 @@ function renderTunnels() {
                     <span class="pill ${n.role === 'iran' ? 'pill-iran' : 'pill-kharej'}" style="margin-left:4px;">${n.role === 'iran' ? 'Iran' : 'Kharej'}</span>
                   </td>
                   <td>${renderPingCell(up, pMs, lPct, prb)}</td>
-                  <td>${renderTrafficCell(parseFloat(t.rx_mbps || '0') || 0, parseFloat(t.tx_mbps || '0') || 0, totB, hasStats)}</td>
+                  <td>${renderTrafficCell(n.role === 'kharej' ? (parseFloat(t.tx_mbps || '0') || 0) : (parseFloat(t.rx_mbps || '0') || 0), n.role === 'kharej' ? (parseFloat(t.rx_mbps || '0') || 0) : (parseFloat(t.tx_mbps || '0') || 0), totB, hasStats)}</td>
                   <td style="text-align:right; white-space:nowrap;" onclick="event.stopPropagation()">
                     <button class="btn btn-primary btn-xs" ${!on ? 'disabled' : ''} onclick="openNodeTunnelDrawer('${n.id}','${esc(numVal)}')">Manage</button>
                   </td>
@@ -4762,8 +5076,8 @@ function renderTunnelDrawer() {
   const pMs = (t.ping_ms !== null && t.ping_ms !== undefined) ? Number(t.ping_ms) : null;
   const lPct = (t.loss_pct !== null && t.loss_pct !== undefined) ? Number(t.loss_pct) : null;
   const prb = Number(t.probes || 0);
-  const rxM = parseFloat(t.rx_mbps || '0') || 0;
-  const txM = parseFloat(t.tx_mbps || '0') || 0;
+  const rxM = n.role === 'kharej' ? (parseFloat(t.tx_mbps || '0') || 0) : (parseFloat(t.rx_mbps || '0') || 0);
+  const txM = n.role === 'kharej' ? (parseFloat(t.rx_mbps || '0') || 0) : (parseFloat(t.tx_mbps || '0') || 0);
   const totB = Number(t.rx_bytes || 0) + Number(t.tx_bytes || 0);
   const hasStats = ('rx_bytes' in t) || ('rx_mbps' in t);
 
@@ -5709,7 +6023,6 @@ function renderCmdPalette() {
     { label: '+ New Paired Tunnel', tag: 'Action', fn: () => { closeModal('cmdModal'); openCreateTunnelModal(); } },
     { label: 'Update Server Scripts (Upload & Push gre-tunnel.sh)', tag: 'Script', fn: () => { closeModal('cmdModal'); openScriptUpdateModal(); } },
     { label: 'Bulk Actions (Update / Doctor / Optimize All)', tag: 'Bulk', fn: () => { closeModal('cmdModal'); openBulkModal(); } },
-    { label: 'Sync All Tunnel Names', tag: 'Action', fn: () => { closeModal('cmdModal'); syncAllTunnelNames(); } },
     { label: 'Download panel.db Backup', tag: 'Backup', fn: () => { closeModal('cmdModal'); window.location.href = '/api/backup/db'; } },
     { label: 'Go to Servers', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('servers'); } },
     { label: 'Go to Tunnels', tag: 'Tab', fn: () => { closeModal('cmdModal'); switchTab('tunnels'); } },
@@ -6162,6 +6475,151 @@ async function runNodeExec(nid, nodeName, presetCmd = '') {
   }
 }
 
+/* More Server Tools Modal */
+function openServerToolsModal(nodeId) {
+  const n = state.nodes.find(x => x.id === nodeId);
+  if (!n) return;
+  const on = n.status === 'online';
+  const dis = on ? '' : 'disabled';
+  document.getElementById('stModalTitle').textContent = `More Tools — ${n.name}`;
+  document.getElementById('stModalSub').textContent = `${n.public_ip || 'No IP'} • ${n.role === 'iran' ? 'Iran' : 'Kharej'}`;
+
+  const tile = (act, title, desc) => `
+    <button class="action-tile" ${dis} onclick="closeModal('serverToolsModal'); nodeAct('${n.id}','${act}','${esc(title)} — ${esc(n.name)}')">
+      <strong>${title}</strong>
+      <span>${desc}</span>
+    </button>
+  `;
+
+  document.getElementById('stModalBody').innerHTML = `
+    <div>
+      <div class="action-group-title">Quick Remote Command</div>
+      <div class="console-box">
+        <div class="preset-row" style="margin-bottom:0;">
+          <button type="button" class="preset-chip" ${dis} onclick="closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}','uptime && free -h && df -h /')">System</button>
+          <button type="button" class="preset-chip" ${dis} onclick="closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}','ip -br a')">ip -br a</button>
+          <button type="button" class="preset-chip" ${dis} onclick="closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}','ss -tulpn | head -n 30')">ss -tulpn</button>
+          <button type="button" class="preset-chip" ${dis} onclick="closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}','dmesg -T | tail -n 20')">dmesg</button>
+        </div>
+        <div class="console-row">
+          <input id="execInput-${n.id}" ${dis} placeholder="Run bash command on ${esc(n.name)}..." onkeydown="if(event.key==='Enter'){event.preventDefault(); const v=this.value; closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}',v);}">
+          <button type="button" class="btn btn-primary btn-sm" ${dis} onclick="const inp=document.getElementById('execInput-${n.id}'); const v=inp?inp.value:''; closeModal('serverToolsModal'); runNodeExec('${n.id}','${esc(n.name)}',v);">Run</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">DNS Provider</div>
+      <div class="switch-row" style="margin-bottom:8px;">
+        <select id="dnsSel-${n.id}" ${dis}>
+          <option value="dns_cloudflare">Cloudflare (1.1.1.1 / 1.0.0.1)</option>
+          <option value="dns_quad9">Quad9 (9.9.9.9 / 149.112.112.112)</option>
+          <option value="dns_google">Google (8.8.8.8 / 8.8.4.4)</option>
+          <option value="dns_restore">Restore Original DNS</option>
+        </select>
+        <button class="btn btn-primary btn-sm" ${dis} onclick="applyNodeDns('${n.id}','${esc(n.name)}'); closeModal('serverToolsModal');">Apply DNS</button>
+      </div>
+      <button class="btn btn-sm" style="width:100%;" ${dis} onclick="closeModal('serverToolsModal'); nodeAct('${n.id}','dns_test','DNS Speed Test — ${esc(n.name)}')">Run DNS Speed Test</button>
+    </div>
+
+    <div>
+      <div class="action-group-title">Benchmarks &amp; Diagnostics</div>
+      <div class="action-grid">
+        ${tile('benchmark', 'Bench.sh', 'CPU, Disk I/O & network speed')}
+        ${tile('media_ip_check', 'Media IP Check', 'Streaming & region unlock test')}
+        ${tile('automtu', 'Auto-MTU', 'Probe & apply optimal MTU')}
+        ${tile('fixip', 'Fix IP Change', 'Update stale local IPs')}
+        ${tile('telegram_report', 'Telegram Checkup', 'Send checkup report now')}
+        ${tile('update_script_github', 'Update Script (GitHub)', 'Pull latest from GitHub')}
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Advanced Network Tuning</div>
+      <div class="action-grid">
+        ${tile('forwarding_enable', 'Enable Forwarding', 'Turn on IPv4 & IPv6 forward')}
+        ${tile('socket_buffers', 'Socket Buffers', '256 MiB TCP & NIC tune')}
+        ${tile('tcp_cleanup', 'TCP Cleanup', 'Fast socket & conntrack')}
+        ${tile('file_limit', 'File Limits', 'Set ulimit to 1,048,576')}
+        ${tile('ipv6_on', 'Enable IPv6', 'Turn IPv6 on')}
+        ${tile('ipv6_off', 'Disable IPv6', 'Turn IPv6 off')}
+      </div>
+    </div>
+
+    <div>
+      <div class="action-group-title">Swap Memory</div>
+      <div class="ctrl-bar c3">
+        <button class="ctrl-btn start" ${dis} onclick="closeModal('serverToolsModal'); nodeAct('${n.id}','swap_auto','Auto Swap — ${esc(n.name)}')">Auto Swap</button>
+        <button class="ctrl-btn restart" ${dis} onclick="closeModal('serverToolsModal'); customSwapPrompt('${n.id}','${esc(n.name)}')">Custom MB</button>
+        <button class="ctrl-btn stop" ${dis} onclick="closeModal('serverToolsModal'); nodeAct('${n.id}','swap_remove','Remove Swap — ${esc(n.name)}')">Remove</button>
+      </div>
+    </div>
+  `;
+  document.getElementById('serverToolsModal').classList.remove('hidden');
+}
+
+/* Change Server Password Modal */
+let _cpCtx = null;
+
+function openChangePassModal(nodeId, nodeName) {
+  _cpCtx = { nodeId, nodeName };
+  document.getElementById('cpTitle').textContent = `Change Password — ${nodeName}`;
+  document.getElementById('cpUser').value = 'root';
+  document.getElementById('cpPass').value = '';
+  document.getElementById('cpPass2').value = '';
+  document.getElementById('cpPass').type = 'password';
+  document.getElementById('cpPass2').type = 'password';
+  document.getElementById('changePassModal').classList.remove('hidden');
+  setTimeout(() => document.getElementById('cpPass').focus(), 20);
+}
+
+function toggleChangePassMask() {
+  const a = document.getElementById('cpPass');
+  const b = document.getElementById('cpPass2');
+  const next = a.type === 'password' ? 'text' : 'password';
+  a.type = next;
+  b.type = next;
+}
+
+function genRandomPass() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+  const arr = new Uint32Array(18);
+  crypto.getRandomValues(arr);
+  const pw = Array.from(arr, x => chars[x % chars.length]).join('');
+  document.getElementById('cpPass').value = pw;
+  document.getElementById('cpPass2').value = pw;
+  document.getElementById('cpPass').type = 'text';
+  document.getElementById('cpPass2').type = 'text';
+  toast('Generated strong password');
+}
+
+async function submitChangePass() {
+  if (!_cpCtx) return;
+  const username = document.getElementById('cpUser').value.trim() || 'root';
+  const password = document.getElementById('cpPass').value;
+  const password2 = document.getElementById('cpPass2').value;
+  if (password.length < 6) { toast('Password must be at least 6 characters'); return; }
+  if (password !== password2) { toast('Passwords do not match'); return; }
+  const btn = document.getElementById('cpSubmitBtn');
+  btn.disabled = true;
+  btn.textContent = 'Updating...';
+  try {
+    const res = await api(`/api/nodes/${_cpCtx.nodeId}/change-password`, {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    closeModal('changePassModal');
+    showOutputResult(`Password Changed — ${_cpCtx.nodeName}`, res.output || 'Password updated.', !!res.ok, 'change_password');
+    document.getElementById('cpPass').value = '';
+    document.getElementById('cpPass2').value = '';
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Update Password';
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
@@ -6170,7 +6628,7 @@ document.addEventListener('keydown', (e) => {
     toggleWallboard(false);
     closeDrawer();
     closeTunnelDrawer();
-    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal', 'trafficLimitModal', 'benchModal'].forEach(closeModal);
+    ['addServerModal', 'createTunnelModal', 'portsModal', 'tunnelToolsModal', 'outputModal', 'cmdModal', 'bulkModal', 'scriptUpdateModal', 'trafficLimitModal', 'benchModal', 'changePassModal', 'serverToolsModal'].forEach(closeModal);
   }
 });
 
