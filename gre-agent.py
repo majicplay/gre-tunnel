@@ -150,6 +150,15 @@ def get_public_ip() -> str:
     return ""
 
 
+def _file_sha12(path: Path) -> str:
+    try:
+        if path.is_file():
+            return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    except Exception:
+        pass
+    return ""
+
+
 def read_cpu_sample() -> Tuple[int, int]:
     with open("/proc/stat", "r", encoding="utf-8") as f:
         parts = [int(x) for x in f.readline().split()[1:8]]
@@ -253,6 +262,8 @@ def collect_metrics(
             "rx_mbps": rx_mbps,
             "tx_mbps": tx_mbps,
             "uptime": up_str,
+            "agent_sha": _file_sha12(Path(__file__).resolve()),
+            "script_sha": _file_sha12(Path(GRE_SCRIPT) if Path(GRE_SCRIPT).is_file() else Path("/root/gre-tunnel.sh")),
         },
         cpu_now,
         (net_now[0], net_now[1], now),
@@ -958,7 +969,7 @@ def run_gre_cmd(args: List[str], timeout: int = 60) -> Tuple[bool, str]:
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**os.environ, "TERM": "xterm", "NO_COLOR": "1", "LC_ALL": "C"},
+            env={**os.environ, "TERM": "xterm", "NO_COLOR": "1", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "a", "UCF_FORCE_CONFOLD": "1"},
         )
         out = ((res.stdout or "") + ("\n" + res.stderr if res.stderr else "")).strip()
         return res.returncode == 0, out
@@ -1034,6 +1045,9 @@ def run_media_ip_check(region_choice: str = "6") -> Tuple[bool, str]:
             "Choosing:",
             "Check finished",
             "** Checking",
+            "** Test Starts At",
+            "** Version",
+            "Input Number [",
             "Media Unlock Test",
         )
         for ln in raw.splitlines():
@@ -1058,17 +1072,29 @@ def run_media_ip_check(region_choice: str = "6") -> Tuple[bool, str]:
 
 def run_fast_benchmark() -> Tuple[bool, str]:
     """Run Bench.sh (System Info + Disk I/O + ONLY the first nearest Speedtest result)."""
-    url = "https://bench.sh/"
-    digest = "fbc7d7ec27f59939ba798f456ed3d31931c6d3d4604a63e6d563b19a4974ae04"
+    urls = [
+        "https://bench.sh/",
+        "https://raw.githubusercontent.com/teddysun/across/master/bench.sh",
+    ]
     work = Path(f"/var/tmp/gre-bench-{secrets.token_hex(4)}")
     try:
         work.mkdir(parents=True, exist_ok=True)
         script = work / "bench.sh"
-        data = _http_get_bytes(url, timeout=30)
-        if hashlib.sha256(data).hexdigest() != digest:
-            # Allow updated upstream bench.sh as long as it looks like a valid bash script
-            if b"speed_test" not in data or b"io_test" not in data:
-                return False, "Downloaded bench.sh looks invalid."
+        data = b""
+        last_err = ""
+        for u in urls:
+            try:
+                # bench.sh requires a curl/wget User-Agent; otherwise it returns an HTML page
+                cand = _http_get_bytes(u, timeout=30, extra_headers={"User-Agent": "curl/8.5.0"})
+                if b"speed_test" in cand and (b"io_test" in cand or b"#!/usr/bin/env bash" in cand):
+                    data = cand
+                    break
+                last_err = f"Non-script response from {u}"
+            except Exception as exc:
+                last_err = str(exc)
+        if not data:
+            return False, f"Could not download bench.sh ({last_err})."
+
         txt = data.decode("utf-8", errors="replace")
         # Keep ONLY the first speed_test (nearest Speedtest.net server); drop all extra remote nodes
         patched_lines: List[str] = []
@@ -1106,6 +1132,76 @@ def run_fast_benchmark() -> Tuple[bool, str]:
         return False, f"Bench.sh error: {e}"
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def run_os_update() -> Tuple[bool, str]:
+    """Run a clean non-interactive apt-get update, upgrade, autoremove & autoclean."""
+    if not shutil.which("apt-get"):
+        return run_gre_cmd(["update-server"], timeout=300)
+    env = {
+        **os.environ,
+        "TERM": "xterm",
+        "LC_ALL": "C",
+        "LANG": "C",
+        "NO_COLOR": "1",
+        "DEBIAN_FRONTEND": "noninteractive",
+        "NEEDRESTART_MODE": "a",
+        "UCF_FORCE_CONFOLD": "1",
+    }
+    dpkg_opts = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+    steps = [
+        ("apt-get update", ["apt-get", "-qq", "update"]),
+        ("apt-get upgrade", ["apt-get", "-y", "-q"] + dpkg_opts + ["upgrade"]),
+        ("apt-get autoremove", ["apt-get", "-y", "-q", "autoremove"]),
+        ("apt-get autoclean", ["apt-get", "-y", "-q", "autoclean"]),
+    ]
+    upgraded = newly_installed = removed = not_upgraded = 0
+    try:
+        for label, cmd in steps:
+            res = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=240,
+                env=env,
+            )
+            combined = _clean_script_out((res.stdout or "") + "\n" + (res.stderr or ""))
+            if res.returncode != 0:
+                err_lines = [ln.strip() for ln in combined.splitlines() if ln.strip()][-12:]
+                return False, f"{label} failed:\n" + "\n".join(err_lines)
+            for m in re.finditer(
+                r"(\d+)\s+upgraded,\s+(\d+)\s+newly installed,\s+(\d+)\s+to remove\s+and\s+(\d+)\s+not upgraded",
+                combined,
+            ):
+                u, ni, rm, nu = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+                if label == "apt-get upgrade":
+                    upgraded, newly_installed, not_upgraded = u, ni, nu
+                elif label == "apt-get autoremove":
+                    removed += rm
+                else:
+                    removed += rm
+
+        reboot_req = Path("/var/run/reboot-required").is_file()
+        kernel = ""
+        try:
+            kernel = subprocess.check_output(["uname", "-r"], text=True, timeout=3).strip()
+        except Exception:
+            pass
+        lines = [
+            f"Upgraded        : {upgraded} package(s)",
+            f"Newly Installed : {newly_installed} package(s)",
+            f"Removed         : {removed} package(s)",
+            f"Held / Kept Back: {not_upgraded} package(s)",
+            f"Running Kernel  : {kernel or '-'}",
+            f"Reboot Required : {'Yes (run Safe Reboot when ready)' if reboot_req else 'No'}",
+            "Server update complete.",
+        ]
+        return True, "\n".join(lines)
+    except subprocess.TimeoutExpired:
+        return False, "OS Update timed out after 240s."
+    except Exception as e:
+        return False, f"OS Update error: {e}"
 
 
 def change_system_password(username: str, new_password: str) -> Tuple[bool, str]:
@@ -1190,6 +1286,8 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
             ok, out = await asyncio.get_running_loop().run_in_executor(None, run_media_ip_check, "6")
         elif act == "benchmark":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, run_fast_benchmark)
+        elif act == "osupdate":
+            ok, out = await asyncio.get_running_loop().run_in_executor(None, run_os_update)
         elif act == "update_script_github":
             ok, out = await asyncio.get_running_loop().run_in_executor(None, sync_script_from_github)
         elif act == "update_agent":
