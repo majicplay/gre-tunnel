@@ -258,12 +258,19 @@ def _record_metrics_snapshot(nodes: List[Dict[str, Any]], tunnels: List[Dict[str
         i_pn = str(t.get("iran_peer_number") or t.get("peer_number"))
         kt = next((x for x in (kn or {}).get("tunnels", []) if str(x.get("num")) == k_pn), None)
         it = next((x for x in (in_ or {}).get("tunnels", []) if str(x.get("num")) == i_pn), None)
-        ref = kt or it or {}
+        # From user/Iran perspective: Iran RX = Download, Iran TX = Upload (Kharej is the opposite)
+        if it and ("rx_mbps" in it or "rx_bytes" in it):
+            rx = _parse_float_pct(it.get("rx_mbps"))
+            tx = _parse_float_pct(it.get("tx_mbps"))
+        elif kt and ("rx_mbps" in kt or "rx_bytes" in kt):
+            rx = _parse_float_pct(kt.get("tx_mbps"))
+            tx = _parse_float_pct(kt.get("rx_mbps"))
+        else:
+            rx = tx = 0.0
+        ref = it or kt or {}
         pref = kt if (kt and (kt.get("probes") or 0) > 0) else (it if (it and (it.get("probes") or 0) > 0) else ref)
         ping_ms = pref.get("ping_ms")
         loss_pct = pref.get("loss_pct") if pref.get("loss_pct") is not None else (0.0 if ping_ms is not None else 100.0)
-        rx = _parse_float_pct(ref.get("rx_mbps"))
-        tx = _parse_float_pct(ref.get("tx_mbps"))
         tun_rows.append((now, int(t["id"]), float(ping_ms) if ping_ms is not None else None, float(loss_pct), rx, tx))
 
     conn = sqlite3.connect(db_path, timeout=10)
@@ -1114,6 +1121,11 @@ class ExecShellReq(BaseModel):
     timeout: int = 25
 
 
+class ChangePasswordReq(BaseModel):
+    username: str = "root"
+    password: str
+
+
 class PortProfileReq(BaseModel):
     name: str
     proto: str = "both"
@@ -1713,6 +1725,25 @@ async def api_node_exec(node_id: str, req: ExecShellReq, _user: str = Depends(re
     ok, out, _ = await manager.send_rpc(node_id, "exec_shell", {"command": cmd, "timeout": min(30, max(3, req.timeout))}, timeout=35.0)
     n = db.get_node(node_id) or {"name": node_id}
     db.add_log("web", "node:exec", f"{n['name']}: {cmd[:90]}", ok)
+    return {"ok": ok, "output": out}
+
+
+@app.post("/api/nodes/{node_id}/change-password")
+async def api_node_change_password(node_id: str, req: ChangePasswordReq, _user: str = Depends(require_auth)):
+    username = (req.username or "root").strip()
+    pw = req.password or ""
+    if not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", username):
+        raise HTTPException(400, "Invalid Linux username.")
+    if len(pw) < 6 or len(pw) > 128 or "\n" in pw or "\r" in pw:
+        raise HTTPException(400, "Password must be 6-128 characters with no line breaks.")
+    ok, out, _ = await manager.send_rpc(
+        node_id,
+        "change_password",
+        {"username": username, "password": pw},
+        timeout=20.0,
+    )
+    n = db.get_node(node_id) or {"name": node_id}
+    db.add_log("web", "node:change_password", f"{n['name']}: updated password for {username}", ok)
     return {"ok": ok, "output": out}
 
 
