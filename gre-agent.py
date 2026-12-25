@@ -264,6 +264,8 @@ def collect_metrics(
             "uptime": up_str,
             "agent_sha": _file_sha12(Path(__file__).resolve()),
             "script_sha": _file_sha12(Path(GRE_SCRIPT) if Path(GRE_SCRIPT).is_file() else Path("/root/gre-tunnel.sh")),
+            "rx_bytes_total": net_now[0],
+            "tx_bytes_total": net_now[1],
         },
         cpu_now,
         (net_now[0], net_now[1], now),
@@ -1229,6 +1231,150 @@ def change_system_password(username: str, new_password: str) -> Tuple[bool, str]
         return False, str(e)
 
 
+def get_port_stats() -> Tuple[bool, str, Dict[str, Any]]:
+    """Collect nftables byte/packet counters and active conntrack connection counts per forwarded port."""
+    stats: Dict[str, Dict[str, Any]] = {}
+
+    def _entry(proto: str, port: str) -> Dict[str, Any]:
+        k = f"{proto.lower()}:{port}"
+        if k not in stats:
+            stats[k] = {"proto": proto.lower(), "port": str(port), "bytes": 0, "packets": 0, "conns": 0}
+        return stats[k]
+
+    # 1. Parse nftables counters on DNAT/forward rules
+    if shutil.which("nft"):
+        try:
+            res = subprocess.run(["nft", "list", "ruleset"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6)
+            if res.returncode == 0:
+                for line in (res.stdout or "").splitlines():
+                    if "dnat" not in line and "dport" not in line:
+                        continue
+                    m_p = re.search(r"\b(tcp|udp)\s+dport\s+\{?\s*([0-9,\s-]+?)\s*\}?", line)
+                    m_c = re.search(r"counter\s+packets\s+(\d+)\s+bytes\s+(\d+)", line)
+                    if m_p and m_c:
+                        proto = m_p.group(1).lower()
+                        pkts, bts = int(m_c.group(1)), int(m_c.group(2))
+                        for tok in re.split(r"[,\s]+", m_p.group(2).strip()):
+                            if tok:
+                                e = _entry(proto, tok)
+                                e["packets"] += pkts
+                                e["bytes"] += bts
+        except Exception:
+            pass
+
+    # 2. Parse active connections from conntrack or /proc/net/nf_conntrack
+    ct_text = ""
+    if shutil.which("conntrack"):
+        try:
+            r2 = subprocess.run(["conntrack", "-L", "-n"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            if r2.returncode == 0:
+                ct_text = r2.stdout or ""
+        except Exception:
+            pass
+    if not ct_text and Path("/proc/net/nf_conntrack").is_file():
+        try:
+            ct_text = Path("/proc/net/nf_conntrack").read_text(encoding="utf-8", errors="ignore")[:500000]
+        except Exception:
+            pass
+    if ct_text:
+        for line in ct_text.splitlines():
+            m_proto = re.search(r"\b(tcp|udp)\b", line)
+            m_dp = re.search(r"\bdport=(\d+)\b", line)
+            if m_proto and m_dp:
+                e = _entry(m_proto.group(1), m_dp.group(1))
+                e["conns"] += 1
+
+    return True, f"Collected stats for {len(stats)} port(s).", {"stats": stats}
+
+
+def run_firewall_audit() -> Tuple[bool, str, Dict[str, Any]]:
+    """Inspect public listening sockets, active firewall (ufw/nft), and recent failed SSH logins."""
+    listening: List[Dict[str, str]] = []
+    try:
+        res = subprocess.run(["ss", "-H", "-tulnp"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6)
+        for line in (res.stdout or "").splitlines():
+            cols = line.split()
+            if len(cols) < 5:
+                continue
+            proto = cols[0]
+            local_addr = cols[4]
+            proc = cols[6] if len(cols) >= 7 else ""
+            m_proc = re.search(r'"([^"]+)"', proc)
+            pname = m_proc.group(1) if m_proc else ""
+            is_local = local_addr.startswith(("127.", "[::1]", "::1"))
+            listening.append({
+                "proto": proto,
+                "addr": local_addr,
+                "proc": pname,
+                "public": "no" if is_local else "yes",
+            })
+    except Exception:
+        pass
+
+    fw_lines: List[str] = []
+    if shutil.which("ufw"):
+        try:
+            r = subprocess.run(["ufw", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            fw_lines.append("UFW: " + ((r.stdout or "").splitlines()[0] if r.stdout else "unknown"))
+        except Exception:
+            pass
+    if shutil.which("nft"):
+        try:
+            r = subprocess.run(["nft", "list", "tables"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            tbls = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+            fw_lines.append(f"nftables: {len(tbls)} table(s)" + (f" ({', '.join(tbls[:6])})" if tbls else ""))
+        except Exception:
+            pass
+
+    failed_ssh = 0
+    recent_ips: Dict[str, int] = {}
+    auth_txt = ""
+    try:
+        rj = subprocess.run(
+            ["journalctl", "-u", "ssh", "-u", "sshd", "--since", "24 hours ago", "--no-pager", "-q"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6,
+        )
+        if rj.returncode == 0 and rj.stdout:
+            auth_txt = rj.stdout
+    except Exception:
+        pass
+    if not auth_txt and Path("/var/log/auth.log").is_file():
+        try:
+            auth_txt = Path("/var/log/auth.log").read_text(encoding="utf-8", errors="ignore")[-200000:]
+        except Exception:
+            pass
+    for ln in auth_txt.splitlines():
+        if "Failed password" in ln or "Invalid user" in ln:
+            failed_ssh += 1
+            mip = re.search(r"from\s+([0-9a-fA-F:.]+)", ln)
+            if mip:
+                ip = mip.group(1)
+                recent_ips[ip] = recent_ips.get(ip, 0) + 1
+
+    pub_ports = [x for x in listening if x["public"] == "yes"]
+    top_attackers = sorted(recent_ips.items(), key=lambda kv: kv[1], reverse=True)[:5]
+
+    out_lines = [
+        f"Public Listening Sockets : {len(pub_ports)} (total {len(listening)})",
+        f"Firewall Status          : {' | '.join(fw_lines) or 'None detected'}",
+        f"Failed SSH Logins (24h)  : {failed_ssh}",
+    ]
+    if top_attackers:
+        out_lines.append("Top Failed SSH IPs       : " + ", ".join(f"{ip} ({cnt}x)" for ip, cnt in top_attackers))
+    out_lines.append("")
+    out_lines.append("Public Ports:")
+    for x in pub_ports[:30]:
+        out_lines.append(f"  {x['proto'].upper():4s} {x['addr']:26s} {x['proc'] or '-'}")
+
+    return True, "\n".join(out_lines), {
+        "listening": listening[:60],
+        "public_count": len(pub_ports),
+        "firewall": fw_lines,
+        "failed_ssh_24h": failed_ssh,
+        "top_attackers": [{"ip": ip, "count": cnt} for ip, cnt in top_attackers],
+    }
+
+
 async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
     req_id = msg.get("id", "")
     action = msg.get("action", "")
@@ -1391,6 +1537,12 @@ async def handle_rpc(msg: Dict[str, Any]) -> Dict[str, Any]:
         uname = str(params.get("username", "root"))
         pw = str(params.get("password", ""))
         ok, out = await asyncio.get_running_loop().run_in_executor(None, change_system_password, uname, pw)
+    elif action == "port_stats":
+        ok, out, data_out = await asyncio.get_running_loop().run_in_executor(None, get_port_stats)
+        return {"type": "rpc_result", "id": req_id, "ok": ok, "output": out, "data": data_out}
+    elif action == "firewall_audit":
+        ok, out, data_out = await asyncio.get_running_loop().run_in_executor(None, run_firewall_audit)
+        return {"type": "rpc_result", "id": req_id, "ok": ok, "output": out, "data": data_out}
     else:
         out = f"Unknown RPC action: {action}"
 
@@ -1585,14 +1737,80 @@ async def agent_main() -> None:
                         except Exception:
                             pass
 
+            active_streams: Dict[str, asyncio.subprocess.Process] = {}
+
+            async def _run_stream(s_msg: Dict[str, Any]) -> None:
+                sid = str(s_msg.get("stream_id", ""))
+                cmd = str(s_msg.get("command", "")).strip()
+                tmo = max(5, min(300, int(s_msg.get("timeout", 120) or 120)))
+                if not sid or not cmd:
+                    return
+                proc: Optional[asyncio.subprocess.Process] = None
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        "bash", "-lc", cmd,
+                        stdin=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                        env={**os.environ, "TERM": "xterm", "NO_COLOR": "1", "LC_ALL": "C"},
+                    )
+                    active_streams[sid] = proc
+                    deadline = time.monotonic() + tmo
+                    assert proc.stdout is not None
+                    while not ws.closed:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                            await ws.send(json.dumps({"type": "stream_chunk", "stream_id": sid, "data": f"\n[Timed out after {tmo}s]\n"}))
+                            break
+                        try:
+                            chunk = await asyncio.wait_for(proc.stdout.read(2048), timeout=min(1.0, rem))
+                        except asyncio.TimeoutError:
+                            if proc.returncode is not None:
+                                break
+                            continue
+                        if not chunk:
+                            break
+                        await ws.send(json.dumps({"type": "stream_chunk", "stream_id": sid, "data": chunk.decode("utf-8", errors="replace")}))
+                    rc = await proc.wait()
+                    if not ws.closed:
+                        await ws.send(json.dumps({"type": "stream_end", "stream_id": sid, "code": rc}))
+                except Exception as exc:
+                    if not ws.closed:
+                        try:
+                            await ws.send(json.dumps({"type": "stream_chunk", "stream_id": sid, "data": f"[Stream error: {exc}]\n"}))
+                            await ws.send(json.dumps({"type": "stream_end", "stream_id": sid, "code": -1}))
+                        except Exception:
+                            pass
+                finally:
+                    active_streams.pop(sid, None)
+                    if proc and proc.returncode is None:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+
             async def receiver() -> None:
                 while not ws.closed:
                     raw = await ws.recv()
                     if raw is None:
                         break
                     msg = json.loads(raw)
-                    if msg.get("type") == "rpc":
+                    mtype = msg.get("type")
+                    if mtype == "rpc":
                         asyncio.create_task(_run_and_reply(msg))
+                    elif mtype == "stream_start":
+                        asyncio.create_task(_run_stream(msg))
+                    elif mtype == "stream_kill":
+                        p = active_streams.get(str(msg.get("stream_id", "")))
+                        if p and p.returncode is None:
+                            try:
+                                p.kill()
+                            except Exception:
+                                pass
 
             async def prober() -> None:
                 while not ws.closed:
