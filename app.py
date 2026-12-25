@@ -210,10 +210,50 @@ def _init_extra_tables() -> None:
                 provider TEXT DEFAULT '',
                 cost TEXT DEFAULT '',
                 renewal_date TEXT DEFAULT '',
-                notes TEXT DEFAULT ''
+                notes TEXT DEFAULT '',
+                bw_quota_gb REAL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS node_bw_usage (
+                node_id TEXT NOT NULL,
+                period TEXT NOT NULL,
+                bytes_used INTEGER DEFAULT 0,
+                last_rx INTEGER DEFAULT 0,
+                last_tx INTEGER DEFAULT 0,
+                alerted_80 INTEGER DEFAULT 0,
+                alerted_95 INTEGER DEFAULT 0,
+                PRIMARY KEY (node_id, period)
+            );
+
+            CREATE TABLE IF NOT EXISTS failover_pairs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT DEFAULT '',
+                primary_tid INTEGER NOT NULL,
+                backup_tid INTEGER NOT NULL,
+                loss_thresh INTEGER DEFAULT 30,
+                hold_sec INTEGER DEFAULT 60,
+                failback_sec INTEGER DEFAULT 300,
+                active_side TEXT DEFAULT 'primary',
+                enabled INTEGER DEFAULT 1,
+                last_switch_ts INTEGER DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS proto_schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tunnel_id INTEGER NOT NULL,
+                peak_proto TEXT NOT NULL,
+                offpeak_proto TEXT NOT NULL,
+                start_hour INTEGER NOT NULL DEFAULT 20,
+                end_hour INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER DEFAULT 1,
+                last_applied TEXT DEFAULT ''
+            );
+
             """
         )
+        cols_nm = {r[1] for r in conn.execute("PRAGMA table_info(node_meta)").fetchall()}
+        if "bw_quota_gb" not in cols_nm:
+            conn.execute("ALTER TABLE node_meta ADD COLUMN bw_quota_gb REAL DEFAULT 0")
         # Seed helpful default profiles only if empty
         cnt = conn.execute("SELECT COUNT(*) FROM port_profiles").fetchone()[0]
         if cnt == 0:
@@ -368,13 +408,14 @@ def _get_all_node_meta() -> Dict[str, Dict[str, str]]:
     conn = sqlite3.connect(db_path, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute("SELECT node_id, provider, cost, renewal_date, notes FROM node_meta").fetchall()
+        rows = conn.execute("SELECT node_id, provider, cost, renewal_date, notes, COALESCE(bw_quota_gb, 0) AS bw_quota_gb FROM node_meta").fetchall()
         return {
             r["node_id"]: {
                 "provider": r["provider"] or "",
                 "cost": r["cost"] or "",
                 "renewal_date": r["renewal_date"] or "",
                 "notes": r["notes"] or "",
+                "bw_quota_gb": float(r["bw_quota_gb"] or 0),
             }
             for r in rows
         }
@@ -382,13 +423,13 @@ def _get_all_node_meta() -> Dict[str, Dict[str, str]]:
         conn.close()
 
 
-def _set_node_meta(node_id: str, provider: str, cost: str, renewal_date: str, notes: str) -> None:
+def _set_node_meta(node_id: str, provider: str, cost: str, renewal_date: str, notes: str, bw_quota_gb: float = 0.0) -> None:
     _init_extra_tables()
     conn = sqlite3.connect(_get_db_path(), timeout=10)
     try:
         conn.execute(
-            "INSERT OR REPLACE INTO node_meta(node_id, provider, cost, renewal_date, notes) VALUES(?,?,?,?,?)",
-            (node_id, provider[:60], cost[:40], renewal_date[:20], notes[:400]),
+            "INSERT OR REPLACE INTO node_meta(node_id, provider, cost, renewal_date, notes, bw_quota_gb) VALUES(?,?,?,?,?,?)",
+            (node_id, provider[:60], cost[:40], renewal_date[:20], notes[:400], max(0.0, float(bw_quota_gb or 0))),
         )
         conn.commit()
     finally:
@@ -524,6 +565,9 @@ def _build_overview_payload(base_url: str = "") -> Dict[str, Any]:
         "node_meta": _get_all_node_meta(),
         "uptime_24h": _compute_uptime_24h(),
         "totp_enabled": db.get_setting("totp_enabled", "0") == "1",
+        "bw_usage": _get_all_bw_usage(),
+        "failover_pairs": _list_failover_pairs(),
+        "schedules": _list_proto_schedules(),
     }
 
 
@@ -556,6 +600,177 @@ def schedule_ui_broadcast():
         asyncio.get_running_loop().create_task(_broadcast_ui_debounced())
     except RuntimeError:
         pass
+
+
+
+def _current_billing_period(renewal_date: str = "") -> str:
+    import datetime as _dt
+    today = _dt.date.today()
+    day = 1
+    if renewal_date:
+        try:
+            day = max(1, min(28, _dt.date.fromisoformat(renewal_date.strip()).day))
+        except Exception:
+            day = 1
+    if today.day >= day:
+        return f"{today.year:04d}-{today.month:02d}-{day:02d}"
+    first = today.replace(day=1) - _dt.timedelta(days=1)
+    return f"{first.year:04d}-{first.month:02d}-{day:02d}"
+
+
+def _update_node_bw_usage(node_id: str, rx_total: int, tx_total: int) -> None:
+    if rx_total <= 0 and tx_total <= 0:
+        return
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return
+    meta = _get_all_node_meta().get(node_id) or {}
+    period = _current_billing_period(meta.get("renewal_date", ""))
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT bytes_used, last_rx, last_tx FROM node_bw_usage WHERE node_id = ? AND period = ?",
+            (node_id, period),
+        ).fetchone()
+        if not row:
+            conn.execute(
+                "INSERT INTO node_bw_usage(node_id, period, bytes_used, last_rx, last_tx) VALUES(?,?,?,?,?)",
+                (node_id, period, 0, rx_total, tx_total),
+            )
+        else:
+            prev_rx = int(row["last_rx"] or 0)
+            prev_tx = int(row["last_tx"] or 0)
+            d_rx = (rx_total - prev_rx) if rx_total >= prev_rx else rx_total
+            d_tx = (tx_total - prev_tx) if tx_total >= prev_tx else tx_total
+            # Guard against huge bogus jumps (>100GB in a single 5s tick)
+            delta = max(0, d_rx) + max(0, d_tx)
+            if delta > 100 * (1024 ** 3):
+                delta = 0
+            new_used = int(row["bytes_used"] or 0) + delta
+            conn.execute(
+                "UPDATE node_bw_usage SET bytes_used = ?, last_rx = ?, last_tx = ? WHERE node_id = ? AND period = ?",
+                (new_used, rx_total, tx_total, node_id, period),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_all_bw_usage() -> Dict[str, Dict[str, Any]]:
+    _init_extra_tables()
+    db_path = _get_db_path()
+    if not os.path.isfile(db_path):
+        return {}
+    meta_map = _get_all_node_meta()
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute("SELECT * FROM node_bw_usage").fetchall()
+        by_key = {(r["node_id"], r["period"]): dict(r) for r in rows}
+        out: Dict[str, Dict[str, Any]] = {}
+        all_nids = set(meta_map.keys()) | {r["node_id"] for r in rows}
+        for nid in all_nids:
+            m = meta_map.get(nid) or {}
+            per = _current_billing_period(m.get("renewal_date", ""))
+            r = by_key.get((nid, per)) or {}
+            used_gb = round(int(r.get("bytes_used") or 0) / (1024 ** 3), 2)
+            quota_gb = float(m.get("bw_quota_gb") or 0)
+            pct = round(min(100.0, (used_gb / quota_gb) * 100.0), 1) if quota_gb > 0 else 0.0
+            out[nid] = {
+                "period": per,
+                "used_gb": used_gb,
+                "quota_gb": quota_gb,
+                "pct": pct,
+                "alerted_80": int(r.get("alerted_80") or 0),
+                "alerted_95": int(r.get("alerted_95") or 0),
+            }
+        return out
+    finally:
+        conn.close()
+
+
+def _mark_bw_alerted(node_id: str, period: str, col: str) -> None:
+    if col not in ("alerted_80", "alerted_95"):
+        return
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute(f"UPDATE node_bw_usage SET {col} = 1 WHERE node_id = ? AND period = ?", (node_id, period))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _list_failover_pairs() -> List[Dict[str, Any]]:
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in conn.execute("SELECT * FROM failover_pairs ORDER BY id ASC").fetchall()]
+    finally:
+        conn.close()
+
+
+def _list_proto_schedules() -> List[Dict[str, Any]]:
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in conn.execute("SELECT * FROM proto_schedules ORDER BY id ASC").fetchall()]
+    finally:
+        conn.close()
+
+
+def _parse_port_rules_py(raw: str) -> List[Dict[str, str]]:
+    rules: List[Dict[str, str]] = []
+    seen = set()
+    clean = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", raw or "")
+    for line in clean.splitlines():
+        l = line.strip()
+        if not l or l.startswith("#"):
+            continue
+        m = re.match(r"^\d+\s+(tcp|udp|both)\s+([^\s:]+):(\d{1,5}(?:-\d{1,5})?)\s+([^\s]+)\s+(.+)$", l, re.I)
+        if m:
+            proto, listen_ip, ports = m.group(1).lower(), m.group(2), m.group(3)
+            k = (proto, listen_ip, ports)
+            if k not in seen:
+                seen.add(k)
+                rules.append({"proto": proto, "listen_ip": listen_ip, "ports": ports})
+    return rules
+
+
+async def _send_tg_alert_buttons(text: str, buttons: List[List[Dict[str, str]]]) -> None:
+    if db.get_setting("tg_alerts", "1") != "1":
+        return
+    token = (db.get_setting("tg_bot_token", "") or "").strip()
+    chat_id = (db.get_setting("tg_chat_id", "") or "").strip()
+    if not token or not chat_id:
+        return
+    import urllib.request as _ureq
+    payload = json.dumps({
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+        "reply_markup": {"inline_keyboard": buttons},
+    }).encode("utf-8")
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+
+    def _post():
+        req = _ureq.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with _ureq.urlopen(req, timeout=10) as resp:
+            return resp.read()
+
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, _post)
+    except Exception:
+        try:
+            await tg_bot.send_alert(text)
+        except Exception:
+            pass
+
+
+# Live Console Stream Registry: stream_id -> browser WebSocket
+_console_streams: Dict[str, WebSocket] = {}
 
 
 class PanelManager:
@@ -1054,6 +1269,61 @@ tg_bot = PanelTelegramBot(db, manager)
 manager.bot = tg_bot
 
 
+async def _swing_failover_pair(fid: int, target_side: str, source: str = "auto-failover") -> Tuple[bool, str]:
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute("SELECT * FROM failover_pairs WHERE id = ?", (fid,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return False, "Failover pair not found."
+    pair = dict(row)
+    from_tid = int(pair["primary_tid"] if target_side == "backup" else pair["backup_tid"])
+    to_tid = int(pair["backup_tid"] if target_side == "backup" else pair["primary_tid"])
+    t_from = db.get_paired_tunnel(from_tid)
+    t_to = db.get_paired_tunnel(to_tid)
+    if not t_from or not t_to:
+        return False, "Primary or backup tunnel no longer exists."
+
+    src_ir_nid = t_from["iran_node_id"]
+    src_ir_pn = str(t_from.get("iran_peer_number") or t_from["peer_number"])
+    dst_ir_nid = t_to["iran_node_id"]
+    dst_ir_pn = str(t_to.get("iran_peer_number") or t_to["peer_number"])
+    dst_ir_ip = t_to["iran_ip"]
+
+    ok_l, raw_ports = await manager.port_list(src_ir_nid, src_ir_pn)
+    rules = _parse_port_rules_py(raw_ports) if ok_l else []
+    moved = 0
+    for r in rules:
+        await manager.port_rule(src_ir_nid, "port-remove", src_ir_pn, r["proto"], r["listen_ip"], r["ports"], "", source=source)
+        ok_a, _ = await manager.port_rule(dst_ir_nid, "port-add", dst_ir_pn, r["proto"], dst_ir_ip, r["ports"], "", source=source)
+        if ok_a:
+            moved += 1
+
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute(
+            "UPDATE failover_pairs SET active_side = ?, last_switch_ts = ? WHERE id = ?",
+            (target_side, int(time.time()), fid),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    msg = f"Swung {pair['name'] or ('Pair #' + str(fid))} -> {target_side.upper()} (#{t_to['peer_number']}), moved {moved}/{len(rules)} port rule(s)."
+    db.add_log(source, "failover_swing", msg, True)
+    await _send_tg_alert_buttons(
+        f"🔀 <b>Port Failover Swing</b>\n{html_esc(msg)}",
+        [[
+            {"text": "🔄 Restart Primary", "callback_data": f"tun:restart:{pair['primary_tid']}"},
+            {"text": "📡 Ping Primary", "callback_data": f"tun:test:{pair['primary_tid']}"},
+        ]],
+    )
+    schedule_ui_broadcast()
+    return True, msg
+
+
 async def _watchdog_loop():
     alerted_offline = set()
     alert_cooldowns: Dict[str, float] = {}
@@ -1136,8 +1406,14 @@ async def _watchdog_loop():
                 is_lossy = probes >= 3 and (kt.get("ping_ms") is None or loss >= loss_thresh)
 
                 if is_lossy and _can_alert(f"loss:{tid}", cooldown_sec):
-                    await tg_bot.send_alert(
-                        f"📉 <b>Tunnel Packet Loss</b>\n<b>#{t['peer_number']} {html_esc(t.get('name') or '')}</b>: <b>{loss:.0f}% loss</b>."
+                    alt_p = "xgre" if (t.get("protocol") or "").lower() == "gre" else "gre"
+                    await _send_tg_alert_buttons(
+                        f"📉 <b>Tunnel Packet Loss</b>\n<b>#{t['peer_number']} {html_esc(t.get('name') or '')}</b> ({t['protocol'].upper()}): <b>{loss:.0f}% loss</b>.",
+                        [[
+                            {"text": "🔄 Restart Both", "callback_data": f"tun:restart:{tid}"},
+                            {"text": "📡 Ping", "callback_data": f"tun:test:{tid}"},
+                            {"text": f"🔀 Switch {alt_p.upper()}", "callback_data": f"tun:mode:{tid}:{alt_p}"},
+                        ]],
                     )
 
                 if auto_heal_on:
@@ -1223,6 +1499,89 @@ async def _watchdog_loop():
                         await tg_bot.send_alert("💳 <b>VPS Renewal Reminder</b>\n" + "\n".join(exp_lines))
                 except Exception:
                     pass
+
+            # 7. Monthly Bandwidth Quota Alerts (80% & 95%)
+            try:
+                bw_map = _get_all_bw_usage()
+                for n in nodes:
+                    bu = bw_map.get(n["id"])
+                    if not bu or bu["quota_gb"] <= 0:
+                        continue
+                    if bu["pct"] >= 95 and not bu["alerted_95"]:
+                        _mark_bw_alerted(n["id"], bu["period"], "alerted_95")
+                        await tg_bot.send_alert(
+                            f"🚨 <b>Bandwidth Quota 95%+</b>\n<b>{html_esc(n['name'])}</b>: <b>{bu['used_gb']:.1f} / {bu['quota_gb']:.0f} GB</b> ({bu['pct']:.1f}%)"
+                        )
+                    elif bu["pct"] >= 80 and not bu["alerted_80"]:
+                        _mark_bw_alerted(n["id"], bu["period"], "alerted_80")
+                        await tg_bot.send_alert(
+                            f"⚠️ <b>Bandwidth Quota 80%+</b>\n<b>{html_esc(n['name'])}</b>: <b>{bu['used_gb']:.1f} / {bu['quota_gb']:.0f} GB</b> ({bu['pct']:.1f}%)"
+                        )
+            except Exception:
+                pass
+
+            # 8. Active-Backup Port Failover (Auto-Swing & Failback)
+            try:
+                t_by_id = {int(t["id"]): t for t in tunnels}
+                for fp in _list_failover_pairs():
+                    if not fp.get("enabled"):
+                        continue
+                    fid = int(fp["id"])
+                    pt = t_by_id.get(int(fp["primary_tid"]))
+                    bt = t_by_id.get(int(fp["backup_tid"]))
+                    if not pt or not bt:
+                        continue
+                    kn = node_map.get(pt.get("kharej_node_id")) or {}
+                    k_pn = str(pt.get("kharej_peer_number") or pt["peer_number"])
+                    kt = next((x for x in kn.get("tunnels", []) if str(x.get("num")) == k_pn), None)
+                    p_bad = (kn.get("status") != "online") or (not kt) or (kt.get("state") != "Connected") or (
+                        int(kt.get("probes") or 0) >= 3 and (kt.get("ping_ms") is None or float(kt.get("loss_pct") or 0) >= int(fp["loss_thresh"]))
+                    )
+                    if fp["active_side"] == "primary":
+                        if p_bad:
+                            since_b = bad_tunnel_since.setdefault(-fid, now)
+                            if now - since_b >= int(fp["hold_sec"]):
+                                bad_tunnel_since.pop(-fid, None)
+                                await _swing_failover_pair(fid, "backup", source="auto-failover")
+                        else:
+                            bad_tunnel_since.pop(-fid, None)
+                    else:
+                        if not p_bad:
+                            since_ok = bad_tunnel_since.setdefault(-100000 - fid, now)
+                            if now - since_ok >= int(fp["failback_sec"]):
+                                bad_tunnel_since.pop(-100000 - fid, None)
+                                await _swing_failover_pair(fid, "primary", source="auto-failback")
+                        else:
+                            bad_tunnel_since.pop(-100000 - fid, None)
+            except Exception:
+                pass
+
+            # 9. Time-Window Protocol Scheduling
+            try:
+                cur_h = int(time.strftime("%H"))
+                for sc in _list_proto_schedules():
+                    if not sc.get("enabled"):
+                        continue
+                    sh, eh = int(sc["start_hour"]), int(sc["end_hour"])
+                    in_peak = (sh <= cur_h < eh) if sh < eh else (cur_h >= sh or cur_h < eh)
+                    want_side = "peak" if in_peak else "offpeak"
+                    if sc.get("last_applied") == want_side:
+                        continue
+                    want_proto = sc["peak_proto"] if in_peak else sc["offpeak_proto"]
+                    tid = int(sc["tunnel_id"])
+                    t_rec = db.get_paired_tunnel(tid)
+                    if not t_rec:
+                        continue
+                    if (t_rec.get("protocol") or "").lower() != want_proto.lower():
+                        await manager.switch_paired_tunnel_mode(tid, want_proto, source="scheduler")
+                    c2 = sqlite3.connect(_get_db_path(), timeout=10)
+                    try:
+                        c2.execute("UPDATE proto_schedules SET last_applied = ? WHERE id = ?", (want_side, int(sc["id"])))
+                        c2.commit()
+                    finally:
+                        c2.close()
+            except Exception:
+                pass
         except asyncio.CancelledError:
             break
         except Exception:
@@ -1278,6 +1637,7 @@ def require_auth(request: Request) -> str:
     return user
 
 
+
 class LoginReq(BaseModel):
     username: str
     password: str
@@ -1293,6 +1653,30 @@ class NodeMetaReq(BaseModel):
     cost: str = ""
     renewal_date: str = ""
     notes: str = ""
+    bw_quota_gb: float = 0.0
+
+
+class FailoverPairReq(BaseModel):
+    name: str = ""
+    primary_tid: int
+    backup_tid: int
+    loss_thresh: int = 30
+    hold_sec: int = 60
+    failback_sec: int = 300
+
+
+class ProtoScheduleReq(BaseModel):
+    tunnel_id: int
+    peak_proto: str
+    offpeak_proto: str
+    start_hour: int = 20
+    end_hour: int = 0
+
+
+class MigrateNodeReq(BaseModel):
+    new_node_id: str
+    clone_ports: bool = True
+
 
 
 class RestoreDbReq(BaseModel):
@@ -1565,12 +1949,20 @@ async def ws_agent(ws: WebSocket):
             msg = await ws.receive_json()
             mtype = msg.get("type")
             if mtype == "heartbeat":
+                m_dict = msg.get("metrics") or {}
                 db.update_node_heartbeat(
                     node_id=node_id,
                     public_ip=msg.get("public_ip") or None,
-                    metrics=msg.get("metrics") or {},
+                    metrics=m_dict,
                     tunnels=msg.get("tunnels") or [],
                 )
+                try:
+                    rx_t = int(m_dict.get("rx_bytes_total") or 0)
+                    tx_t = int(m_dict.get("tx_bytes_total") or 0)
+                    if rx_t > 0 or tx_t > 0:
+                        _update_node_bw_usage(node_id, rx_t, tx_t)
+                except Exception:
+                    pass
                 try:
                     if manager._creating_tunnels == 0: db.auto_pair_discovered_tunnels()
                 except Exception:
@@ -1580,6 +1972,14 @@ async def ws_agent(ws: WebSocket):
                 req_id = msg.get("id", "")
                 if req_id:
                     manager.resolve_rpc(req_id, msg)
+            elif mtype in ("stream_chunk", "stream_end"):
+                sid = str(msg.get("stream_id", ""))
+                bws = _console_streams.get(sid)
+                if bws:
+                    try:
+                        await bws.send_json(msg)
+                    except Exception:
+                        _console_streams.pop(sid, None)
     except WebSocketDisconnect:
         pass
     except Exception:
@@ -2104,7 +2504,7 @@ async def api_node_meta(node_id: str, req: NodeMetaReq, _user: str = Depends(req
     n = db.get_node(node_id)
     if not n:
         raise HTTPException(404, "Server not found.")
-    _set_node_meta(node_id, req.provider.strip(), req.cost.strip(), req.renewal_date.strip(), req.notes.strip())
+    _set_node_meta(node_id, req.provider.strip(), req.cost.strip(), req.renewal_date.strip(), req.notes.strip(), req.bw_quota_gb)
     db.add_log("web", "node_meta", f"Updated metadata for {n['name']}", True)
     schedule_ui_broadcast()
     return {"ok": True}
@@ -2201,3 +2601,231 @@ async def api_export_logs(format: str = "csv", limit: int = 200, _user: str = De
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="gre-activity-{ts}.csv"'},
     )
+
+
+# ==============================================================================
+# LIVE STREAMING WEB CONSOLE, FIREWALL AUDIT, PORT STATS, FAILOVER PAIRS,
+# PROTOCOL SCHEDULES & NODE MIGRATION
+# ==============================================================================
+
+@app.websocket("/ws/console/{node_id}")
+async def ws_console(ws: WebSocket, node_id: str):
+    user = _verify_session(ws.cookies.get(SESSION_COOKIE))
+    if not user:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    active_sid = ""
+    try:
+        while True:
+            msg = await ws.receive_json()
+            mtype = msg.get("type")
+            agent_ws = manager.sockets.get(node_id)
+            if not agent_ws:
+                await ws.send_json({"type": "stream_chunk", "data": "\n[Server agent is offline]\n"})
+                await ws.send_json({"type": "stream_end", "code": -1})
+                continue
+            if mtype == "start":
+                cmd = str(msg.get("command", "")).strip()
+                if not cmd:
+                    continue
+                if active_sid:
+                    _console_streams.pop(active_sid, None)
+                    try:
+                        await agent_ws.send_json({"type": "stream_kill", "stream_id": active_sid})
+                    except Exception:
+                        pass
+                active_sid = secrets.token_hex(8)
+                _console_streams[active_sid] = ws
+                tmo = max(10, min(300, int(msg.get("timeout", 120) or 120)))
+                n = db.get_node(node_id) or {"name": node_id}
+                db.add_log("web", "console_stream", f"{n['name']}: {cmd[:90]}", True)
+                await agent_ws.send_json({"type": "stream_start", "stream_id": active_sid, "command": cmd, "timeout": tmo})
+            elif mtype == "kill" and active_sid:
+                try:
+                    await agent_ws.send_json({"type": "stream_kill", "stream_id": active_sid})
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        if active_sid:
+            _console_streams.pop(active_sid, None)
+            agent_ws = manager.sockets.get(node_id)
+            if agent_ws:
+                try:
+                    await agent_ws.send_json({"type": "stream_kill", "stream_id": active_sid})
+                except Exception:
+                    pass
+
+
+@app.get("/api/nodes/{node_id}/port-stats")
+async def api_node_port_stats(node_id: str, _user: str = Depends(require_auth)):
+    ok, out, data = await manager.send_rpc(node_id, "port_stats", {}, timeout=12.0)
+    return {"ok": ok, "output": out, "stats": (data or {}).get("stats", {})}
+
+
+@app.post("/api/nodes/{node_id}/firewall-audit")
+async def api_node_firewall_audit(node_id: str, _user: str = Depends(require_auth)):
+    ok, out, data = await manager.send_rpc(node_id, "firewall_audit", {}, timeout=20.0)
+    n = db.get_node(node_id) or {"name": node_id}
+    db.add_log("web", "firewall_audit", f"{n['name']}: {(data or {}).get('public_count', 0)} public ports", ok)
+    return {"ok": ok, "output": out, "data": data or {}}
+
+
+@app.post("/api/nodes/{old_node_id}/migrate")
+async def api_migrate_node(old_node_id: str, req: MigrateNodeReq, _user: str = Depends(require_auth)):
+    old_n = db.get_node(old_node_id)
+    new_n = db.get_node(req.new_node_id)
+    if not old_n or not new_n:
+        raise HTTPException(404, "Source or replacement server not found.")
+    if old_node_id == req.new_node_id:
+        raise HTTPException(400, "Replacement server must be different from source server.")
+    if not manager.is_connected(req.new_node_id):
+        raise HTTPException(400, f"Replacement server '{new_n['name']}' is offline.")
+
+    tunnels = db.list_paired_tunnels()
+    affected = [t for t in tunnels if t["kharej_node_id"] == old_node_id or t["iran_node_id"] == old_node_id]
+    if not affected:
+        return {"ok": True, "migrated": 0, "steps": [], "output": "No paired tunnels found on source server."}
+
+    steps = []
+    ok_count = 0
+    for t in affected:
+        is_kh = t["kharej_node_id"] == old_node_id
+        kh_id = req.new_node_id if is_kh else t["kharej_node_id"]
+        ir_id = req.new_node_id if not is_kh else t["iran_node_id"]
+        new_name = (t.get("name") or "").replace(old_n["name"], new_n["name"]) or f"{new_n['name']}"
+
+        # Capture existing Iran-side port rules before migrating if possible
+        saved_rules: List[Dict[str, str]] = []
+        if req.clone_ports and manager.is_connected(t["iran_node_id"]):
+            ok_p, raw_p = await manager.port_list(t["iran_node_id"], str(t.get("iran_peer_number") or t["peer_number"]))
+            if ok_p:
+                saved_rules = _parse_port_rules_py(raw_p)
+
+        ok_c, msg_c, new_rec = await manager.create_paired_tunnel(
+            kharej_node_id=kh_id,
+            iran_node_id=ir_id,
+            protocol=t.get("protocol", "gre"),
+            profile=t.get("profile", "normal"),
+            enable_ipsec=bool(t.get("ipsec_psk")),
+            name=new_name,
+            source="migrate",
+        )
+        cloned_cnt = 0
+        if ok_c and new_rec and saved_rules:
+            dst_ir_ip = new_rec["iran_ip"]
+            dst_ir_pn = str(new_rec["peer_number"])
+            for r in saved_rules:
+                ok_a, _ = await manager.port_rule(ir_id, "port-add", dst_ir_pn, r["proto"], dst_ir_ip, r["ports"], "", source="migrate")
+                if ok_a:
+                    cloned_cnt += 1
+        if ok_c:
+            ok_count += 1
+        steps.append({
+            "old_tid": t["id"],
+            "old_label": f"#{t['peer_number']} {t.get('name') or ''}".strip(),
+            "ok": ok_c,
+            "new_peer": new_rec["peer_number"] if new_rec else None,
+            "cloned_ports": cloned_cnt,
+            "detail": (msg_c or "").splitlines()[0][:120],
+        })
+
+    db.add_log("web", "migrate_node", f"{old_n['name']} -> {new_n['name']}: {ok_count}/{len(affected)} tunnels", ok_count > 0)
+    schedule_ui_broadcast()
+    return {"ok": ok_count == len(affected), "migrated": ok_count, "total": len(affected), "steps": steps}
+
+
+@app.get("/api/failover-pairs")
+async def api_list_failover(_user: str = Depends(require_auth)):
+    return {"ok": True, "pairs": _list_failover_pairs()}
+
+
+@app.post("/api/failover-pairs")
+async def api_create_failover(req: FailoverPairReq, _user: str = Depends(require_auth)):
+    if req.primary_tid == req.backup_tid:
+        raise HTTPException(400, "Primary and backup tunnels must be different.")
+    if not db.get_paired_tunnel(req.primary_tid) or not db.get_paired_tunnel(req.backup_tid):
+        raise HTTPException(404, "Primary or backup tunnel not found.")
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute(
+            "INSERT INTO failover_pairs(name, primary_tid, backup_tid, loss_thresh, hold_sec, failback_sec) VALUES(?,?,?,?,?,?)",
+            (
+                req.name.strip()[:48] or f"T#{req.primary_tid}->T#{req.backup_tid}",
+                req.primary_tid,
+                req.backup_tid,
+                max(5, min(100, req.loss_thresh)),
+                max(15, min(600, req.hold_sec)),
+                max(30, min(3600, req.failback_sec)),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    schedule_ui_broadcast()
+    return {"ok": True}
+
+
+@app.delete("/api/failover-pairs/{fid}")
+async def api_delete_failover(fid: int, _user: str = Depends(require_auth)):
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute("DELETE FROM failover_pairs WHERE id = ?", (fid,))
+        conn.commit()
+    finally:
+        conn.close()
+    schedule_ui_broadcast()
+    return {"ok": True}
+
+
+@app.post("/api/failover-pairs/{fid}/swing")
+async def api_swing_failover(fid: int, _user: str = Depends(require_auth)):
+    pairs = _list_failover_pairs()
+    cur = next((p for p in pairs if int(p["id"]) == fid), None)
+    if not cur:
+        raise HTTPException(404, "Failover pair not found.")
+    target = "backup" if cur["active_side"] == "primary" else "primary"
+    ok, msg = await _swing_failover_pair(fid, target, source="web")
+    return {"ok": ok, "output": msg, "active_side": target}
+
+
+@app.get("/api/schedules")
+async def api_list_schedules(_user: str = Depends(require_auth)):
+    return {"ok": True, "schedules": _list_proto_schedules()}
+
+
+@app.post("/api/schedules")
+async def api_create_schedule(req: ProtoScheduleReq, _user: str = Depends(require_auth)):
+    if req.peak_proto not in VALID_MODES or req.offpeak_proto not in VALID_MODES:
+        raise HTTPException(400, "Invalid protocol selected.")
+    if not db.get_paired_tunnel(req.tunnel_id):
+        raise HTTPException(404, "Tunnel not found.")
+    _init_extra_tables()
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute(
+            "INSERT INTO proto_schedules(tunnel_id, peak_proto, offpeak_proto, start_hour, end_hour) VALUES(?,?,?,?,?)",
+            (req.tunnel_id, req.peak_proto, req.offpeak_proto, max(0, min(23, req.start_hour)), max(0, min(23, req.end_hour))),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    schedule_ui_broadcast()
+    return {"ok": True}
+
+
+@app.delete("/api/schedules/{sid}")
+async def api_delete_schedule(sid: int, _user: str = Depends(require_auth)):
+    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    try:
+        conn.execute("DELETE FROM proto_schedules WHERE id = ?", (sid,))
+        conn.commit()
+    finally:
+        conn.close()
+    schedule_ui_broadcast()
+    return {"ok": True}
