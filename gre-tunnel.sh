@@ -49,8 +49,9 @@ default_gue_port=5556
 default_geneve_port=6081
 default_l2tp_port=5000
 default_geneve_vni=1000
-tg_bot_token='9154650977:AAHi0mkPcRJFbEw5mzmKqYSaehA0gETeTP8'
-tg_chat_id='5143060814'
+# Never put a token in this file: it is public. Both come from telegram.conf, which the panel writes.
+tg_bot_token=''
+tg_chat_id=''
 tg_conf=/etc/gre-tunnel/telegram.conf
 watchdog_dir=/var/lib/gre-tunnel/watchdog
 # Cleared by a reboot, so a tunnel stopped "for this boot" starts normally next time.
@@ -64,10 +65,14 @@ report_unit=gre-tunnel-report.service
 report_timer=gre-tunnel-report.timer
 tgbot_unit=gre-tunnel-tgbot.service
 tg_state_file=/var/lib/gre-tunnel/tg-last-update-id
-panel_url='http://91.107.146.20:8088'
-panel_join_token='gre-auto-9110714620-panel'
+# The panel address comes from the installed agent, or from: gre connect-panel ADDRESS TOKEN
+panel_url=''
+panel_join_token=''
 panel_agent_unit=gre-agent.service
 panel_agent_conf=/etc/gre-panel/agent.json
+if [[ -r $panel_agent_conf ]]; then
+    panel_url=$(sed -nE 's/.*"panel_url"[[:space:]]*:[[:space:]]*"(https?:\/\/[^"[:space:]]+)".*/\1/p' "$panel_agent_conf" 2>/dev/null | head -n1) || panel_url=''
+fi
 panel_mode_file=/etc/gre-tunnel/panel-mode
 
 usage() {
@@ -8191,7 +8196,7 @@ sync_panel_agent() {
 
 auto_connect_panel() {
     (( EUID == 0 )) || return 0
-    [[ -n ${panel_url:-} && -n ${panel_join_token:-} ]] || return 0
+    [[ -n ${panel_url:-} ]] || return 0
     local force=false
     if [[ ${1-} == --force ]]; then
         force=true
@@ -8216,6 +8221,14 @@ auto_connect_panel() {
        systemctl is-active --quiet "$panel_agent_unit" 2>/dev/null; then
         systemctl disable --now "$tgbot_unit" >/dev/null 2>&1 || true
         sync_panel_agent || true
+        return 0
+    fi
+
+    # Already registered, only stopped: start it. A new registration needs a token from the panel.
+    if [[ -z ${panel_join_token:-} ]]; then
+        if [[ -z $req_role && -f $panel_agent_conf ]] && grep -q '"node_token"' "$panel_agent_conf" 2>/dev/null; then
+            systemctl restart "$panel_agent_unit" >/dev/null 2>&1 || return 1
+        fi
         return 0
     fi
 
@@ -8911,6 +8924,12 @@ case ${1-} in
             shift
             auto_connect_panel --auto "${1-}"
         else
+            if [[ ${1-} == http://* || ${1-} == https://* ]]; then
+                panel_url=${1%/} panel_join_token=${2-}
+                [[ -n $panel_join_token ]] || die 'Usage: gre connect-panel ADDRESS TOKEN [iran|kharej]'
+                shift 2
+            fi
+            [[ -n $panel_url ]] || die 'No panel is set up on this server. In the web panel choose Add Server and run the command it shows, or use: gre connect-panel ADDRESS TOKEN [iran|kharej]'
             auto_connect_panel --force "${1-}" && printf 'Connected to panel %s\n' "$panel_url"
         fi
         ;;

@@ -240,7 +240,7 @@ Forward single ports, comma-separated lists, or ranges (e.g., `443,8443,20000-20
 Automatically activated after `update-script` or tunnel installation (`sudo bash gre-tunnel.sh setup-monitoring`):
 * **Watchdog (`gre-tunnel-watchdog.timer`, every 60s):** Pings every active tunnel; after 3 consecutive failures, restarts the tunnel (and IPsec SA) and sends a Telegram alert (plus a recovery alert when back online).
 * **6-Hour Tehran Checkup (`gre-tunnel-report.timer`):** Runs at `00:00, 06:00, 12:00, 18:00 Asia/Tehran` (`20:30, 02:30, 08:30, 14:30 UTC`) and sends Ping, Jitter, Packet Loss, Download, and Upload for every tunnel.
-* **Telegram Bot (`gre-tunnel-tgbot.service`):** Supports multi-server polling with a static bot token. Send `/status` (all servers), `/status <host|ip>`, `/checkup`, or `/doctor` in Telegram.
+* **Telegram Bot (`gre-tunnel-tgbot.service`):** Supports multi-server polling with a static bot token. Send `/status` (all servers), `/status <host|ip>`, `/checkup`, or `/doctor` in Telegram. The token is not in this script. The panel writes it to `/etc/gre-tunnel/telegram.conf` (`bot_token=...` and `chat_id=...`), or you can create that file yourself, readable only by root.
 
 ### One-Command Diagnostics (`doctor`)
 ```bash
